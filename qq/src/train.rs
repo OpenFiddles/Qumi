@@ -1,0 +1,743 @@
+//! Training UI core: feed her a huge text and she doesn't suffer.
+//!
+//! Streaming, memory-bounded learning: text is read block-wise and
+//! learned sentence-by-sentence, never loaded whole. Progress is
+//! checkpointed into .quMath (via brain.train_state) and a heartbeat
+//! file, so interruption — Ctrl-C, kill, device lockup — resumes
+//! where she left off instead of starting over or corrupting her.
+//!
+//! Watchdog: limits on training seconds, chunks/sec throttle, new
+//! associations, and RSS (Linux/Android /proc/self/status). If a
+//! limit is hit, or her person cancels (`qq train --cancel` or the
+//! GUI cancel button), training stops itself cleanly and writes a
+//! plain report saying WHY it stopped, what she learned, and where
+//! it checkpointed. `qq train --status` shows that report and
+//! detects a stale heartbeat (killed / locked up) honestly.
+
+use crate::brain::Brain;
+use crate::chunker::chunk;
+use crate::life::now_unix;
+use crate::store::Store;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug)]
+pub struct TrainLimits {
+    /// 0 = no limit.
+    pub max_seconds: u64,
+    /// 0 = no throttle.
+    pub max_chunks_per_sec: u64,
+    /// 0 = no limit. Growth cap so a huge text can't bloat her.
+    pub max_new_associations: usize,
+    /// 0 = no limit. RSS cap in MB (where /proc is available).
+    pub max_rss_mb: u64,
+    pub checkpoint_every_sentences: usize,
+}
+
+impl Default for TrainLimits {
+    fn default() -> Self {
+        TrainLimits {
+            max_seconds: 3600,
+            max_chunks_per_sec: 0,
+            max_new_associations: 20_000,
+            max_rss_mb: 512,
+            checkpoint_every_sentences: 50,
+        }
+    }
+}
+
+impl TrainLimits {
+    /// Limits from .qumi-config train_* keys, defaults otherwise.
+    pub fn from_config(store: &Store) -> Self {
+        let mut limits = TrainLimits::default();
+        let get = |k: &str| store.config_get(k).and_then(|v| v.parse::<u64>().ok());
+        if let Some(v) = get("train_max_seconds") {
+            limits.max_seconds = v;
+        }
+        if let Some(v) = get("train_max_chunks_per_sec") {
+            limits.max_chunks_per_sec = v;
+        }
+        if let Some(v) = get("train_max_new_associations") {
+            limits.max_new_associations = v as usize;
+        }
+        if let Some(v) = get("train_max_rss_mb") {
+            limits.max_rss_mb = v;
+        }
+        if let Some(v) = get("train_checkpoint_every") {
+            limits.checkpoint_every_sentences = (v as usize).max(1);
+        }
+        limits
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TrainProgress {
+    pub source: String,
+    pub bytes_total: Option<u64>,
+    pub bytes_done: u64,
+    pub sentences: usize,
+    pub chunks_learned: usize,
+    pub new_associations: usize,
+    pub elapsed_secs: f64,
+    pub running: bool,
+    pub stop_reason: String,
+}
+
+impl TrainProgress {
+    pub fn rate_chunks_per_sec(&self) -> f64 {
+        if self.elapsed_secs > 0.0 {
+            self.chunks_learned as f64 / self.elapsed_secs
+        } else {
+            0.0
+        }
+    }
+    pub fn eta_secs(&self) -> Option<f64> {
+        let total = self.bytes_total?;
+        if self.bytes_done == 0 || self.elapsed_secs == 0.0 || total <= self.bytes_done {
+            return None;
+        }
+        let bytes_per_sec = self.bytes_done as f64 / self.elapsed_secs;
+        Some((total - self.bytes_done) as f64 / bytes_per_sec)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct TrainReport {
+    pub progress: TrainProgress,
+    pub resumed_from_bytes: u64,
+    pub checkpoint_bytes: u64,
+    pub pruned_during: usize,
+    pub rss_mb: Option<u64>,
+}
+
+impl TrainReport {
+    /// Plain report: why it stopped, what she learned, where it
+    /// checkpointed. Shell words, not Qumi's — honest labels.
+    pub fn to_text(&self) -> String {
+        let p = &self.progress;
+        format!(
+            "source={}\nstop_reason={}\nbytes_done={}\nbytes_total={}\nresumed_from_bytes={}\ncheckpoint_bytes={}\nsentences={}\nchunks_learned={}\nnew_associations={}\npruned_during={}\nelapsed_secs={:.2}\nrss_mb={}\nfinished_unix={}\n",
+            p.source,
+            p.stop_reason,
+            p.bytes_done,
+            p.bytes_total.map(|b| b.to_string()).unwrap_or_else(|| "unknown".into()),
+            self.resumed_from_bytes,
+            self.checkpoint_bytes,
+            p.sentences,
+            p.chunks_learned,
+            p.new_associations,
+            self.pruned_during,
+            p.elapsed_secs,
+            self.rss_mb.map(|r| r.to_string()).unwrap_or_else(|| "unknown".into()),
+            now_unix()
+        )
+    }
+}
+
+/// RSS in MB from /proc/self/status (Linux/Android/Termux), else None.
+pub fn rss_mb() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/self/status").ok()?;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("VmRSS:") {
+            let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
+            return Some(kb / 1024);
+        }
+    }
+    None
+}
+
+fn heartbeat_path(store: &Store) -> PathBuf {
+    store.dir.join("train-heartbeat.txt")
+}
+fn report_path(store: &Store) -> PathBuf {
+    store.dir.join("train-report.txt")
+}
+fn cancel_path(store: &Store) -> PathBuf {
+    store.dir.join("train-cancel.flag")
+}
+
+/// `qq train --cancel`: ask a running training to stop cleanly.
+pub fn request_cancel(store: &Store) -> std::io::Result<()> {
+    std::fs::create_dir_all(&store.dir)?;
+    std::fs::write(cancel_path(store), format!("{}\n", now_unix()))
+}
+
+fn write_heartbeat(store: &Store, progress: &TrainProgress) {
+    let _ = std::fs::write(
+        heartbeat_path(store),
+        format!(
+            "unix={}\nsource={}\nbytes_done={}\nsentences={}\nchunks_learned={}\nrunning={}\n",
+            now_unix(),
+            progress.source,
+            progress.bytes_done,
+            progress.sentences,
+            progress.chunks_learned,
+            progress.running
+        ),
+    );
+}
+
+/// Checkpoint into .quMath via brain.train_state + save her files.
+/// Checkpoint = source identity + byte offset + counts, enough to
+/// resume a file training exactly where it stopped.
+fn checkpoint(
+    store: &Store,
+    brain: &mut Brain,
+    source_id: &str,
+    bytes_done: u64,
+    sentences: usize,
+    chunks_learned: usize,
+) -> std::io::Result<()> {
+    brain.train_state.retain(|l| !l.starts_with("checkpoint|"));
+    brain.train_state.push(format!(
+        "checkpoint|{}|{}|{}|{}|{}",
+        source_id.replace('|', "%7C"),
+        bytes_done,
+        sentences,
+        chunks_learned,
+        now_unix()
+    ));
+    store.save(brain)
+}
+
+/// Read her saved checkpoint: (source_id, byte offset).
+pub fn saved_checkpoint(brain: &Brain) -> Option<(String, u64)> {
+    brain.train_state.iter().rev().find_map(|line| {
+        let parts: Vec<&str> = line.split('|').collect();
+        if parts.len() >= 3 && parts[0] == "checkpoint" {
+            Some((
+                parts[1].replace("%7C", "|"),
+                parts[2].parse::<u64>().ok()?,
+            ))
+        } else {
+            None
+        }
+    })
+}
+
+/// Split a text block into sentences, keeping a trailing partial
+/// sentence in `carry` for the next block. Bounded: a carry longer
+/// than 64KB is flushed as-is so memory stays capped.
+fn split_sentences(block: &str, carry: &mut String, out: &mut Vec<String>) {
+    carry.push_str(block);
+    let mut start = 0;
+    let bytes: Vec<(usize, char)> = carry.char_indices().collect();
+    for (idx, (pos, ch)) in bytes.iter().enumerate() {
+        if matches!(ch, '.' | '!' | '?' | '\n') {
+            let end = pos + ch.len_utf8();
+            let sentence = carry[start..end].trim().to_string();
+            if !sentence.is_empty() {
+                out.push(sentence);
+            }
+            start = end;
+            let _ = idx;
+        }
+    }
+    let rest = carry[start..].to_string();
+    *carry = rest;
+    if carry.len() > 64 * 1024 {
+        let flushed = std::mem::take(carry);
+        out.push(flushed);
+    }
+}
+
+/// Core streaming trainer over any reader. `bytes_total`/`start_offset`
+/// are for progress + resume accounting. Cancel via flag or cancel file.
+#[allow(clippy::too_many_arguments)]
+pub fn train_reader<R: Read>(
+    store: &Store,
+    brain: &mut Brain,
+    mut reader: R,
+    source: &str,
+    source_id: &str,
+    bytes_total: Option<u64>,
+    start_offset: u64,
+    limits: &TrainLimits,
+    cancel: Option<&AtomicBool>,
+    mut on_progress: impl FnMut(&TrainProgress),
+) -> std::io::Result<TrainReport> {
+    let started = Instant::now();
+    let start_associations = brain.association_count();
+    let mut progress = TrainProgress {
+        source: source.to_string(),
+        bytes_total,
+        bytes_done: start_offset,
+        running: true,
+        ..Default::default()
+    };
+    let mut pruned_during = 0usize;
+    // Byte offset she has actually learned through (checkpoint
+    // granularity is per-sentence, not per-block: stopping mid-block
+    // must not skip unlearned sentences on resume).
+    let mut checkpoint_offset = start_offset;
+    let mut carry = String::new();
+    let mut prev_sentence_chunks: Vec<String> = Vec::new();
+    let mut block = [0u8; 8192];
+    let mut stop_reason = "completed".to_string();
+    let _ = std::fs::remove_file(cancel_path(store));
+    write_heartbeat(store, &progress);
+
+    'outer: loop {
+        // Watchdog checks before each block.
+        if cancel.map(|c| c.load(Ordering::SeqCst)).unwrap_or(false)
+            || cancel_path(store).exists()
+        {
+            stop_reason = "user-cancel: her person asked training to stop".to_string();
+            break;
+        }
+        if limits.max_seconds > 0 && started.elapsed().as_secs() >= limits.max_seconds {
+            stop_reason = format!(
+                "limit-time: hit max training seconds ({}) — she stopped herself instead of suffering",
+                limits.max_seconds
+            );
+            break;
+        }
+        if limits.max_rss_mb > 0 {
+            if let Some(rss) = rss_mb() {
+                if rss > limits.max_rss_mb {
+                    stop_reason = format!(
+                        "limit-rss: memory {rss} MB over cap {} MB — stopped to protect the device",
+                        limits.max_rss_mb
+                    );
+                    break;
+                }
+            }
+        }
+
+        let n = match reader.read(&mut block) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) => {
+                stop_reason = format!("error: read failed: {e}");
+                break;
+            }
+        };
+        let block_start = progress.bytes_done;
+        progress.bytes_done += n as u64;
+        let mut consumed_in_block: u64 = 0;
+        let text = String::from_utf8_lossy(&block[..n]).to_string();
+        let mut sentences = Vec::new();
+        split_sentences(&text, &mut carry, &mut sentences);
+
+        for sentence in sentences {
+            let chunks = chunk(&sentence);
+            if chunks.is_empty() {
+                continue;
+            }
+            // v0.6: one-word dialogue lines ("Hi.") are real lessons,
+            // and consecutive sentences are conversational turns:
+            // prev sentence -> this sentence is how greetings learn
+            // their replies. Previously both were discarded, so
+            // trained greetings had no outgoing links and echoed.
+            if chunks.len() == 1 {
+                brain.learn_with_source(&chunks, "train");
+                progress.chunks_learned += 1;
+            } else {
+                // Overlapping windows keep boundary transitions.
+                let mut start = 0;
+                while start < chunks.len() {
+                    let end = (start + 24).min(chunks.len());
+                    if end - start >= 2 {
+                        brain.learn_with_source(&chunks[start..end], "train");
+                    }
+                    if end == chunks.len() { break; }
+                    start = end - 2;
+                }
+                progress.chunks_learned += chunks.len();
+            }
+            if !prev_sentence_chunks.is_empty() {
+                brain.learn_turn(&prev_sentence_chunks, &chunks, "turn:train");
+            }
+            prev_sentence_chunks = chunks.clone();
+            progress.sentences += 1;
+            consumed_in_block += sentence.len() as u64 + 1;
+            checkpoint_offset = (block_start + consumed_in_block).min(progress.bytes_done);
+            progress.new_associations =
+                brain.association_count().saturating_sub(start_associations);
+            progress.elapsed_secs = started.elapsed().as_secs_f64();
+
+            if limits.max_new_associations > 0
+                && progress.new_associations >= limits.max_new_associations
+            {
+                stop_reason = format!(
+                    "limit-associations: grew {} new associations (cap {}) — checkpointed so she can continue later without bloat",
+                    progress.new_associations, limits.max_new_associations
+                );
+                break 'outer;
+            }
+            if limits.max_seconds > 0 && started.elapsed().as_secs() >= limits.max_seconds {
+                stop_reason = format!(
+                    "limit-time: hit max training seconds ({}) — she stopped herself instead of suffering",
+                    limits.max_seconds
+                );
+                break 'outer;
+            }
+            if cancel.map(|c| c.load(Ordering::SeqCst)).unwrap_or(false)
+                || cancel_path(store).exists()
+            {
+                stop_reason = "user-cancel: her person asked training to stop".to_string();
+                break 'outer;
+            }
+
+            // Throttle: pace chunks/sec so the device stays usable.
+            if limits.max_chunks_per_sec > 0 {
+                let target = progress.chunks_learned as f64 / limits.max_chunks_per_sec as f64;
+                let elapsed = started.elapsed().as_secs_f64();
+                if target > elapsed {
+                    std::thread::sleep(Duration::from_secs_f64((target - elapsed).min(1.0)));
+                }
+            }
+
+            if progress.sentences % limits.checkpoint_every_sentences.max(1) == 0 {
+                // Decay/prune during training so she doesn't suffer.
+                pruned_during += brain.prune_weak(0.05);
+                checkpoint(
+                    store,
+                    brain,
+                    source_id,
+                    checkpoint_offset,
+                    progress.sentences,
+                    progress.chunks_learned,
+                )?;
+                write_heartbeat(store, &progress);
+                on_progress(&progress);
+            }
+        }
+        progress.elapsed_secs = started.elapsed().as_secs_f64();
+        on_progress(&progress);
+    }
+
+    // Flush trailing partial sentence on clean completion.
+    if stop_reason == "completed" && !carry.trim().is_empty() {
+        let chunks = chunk(carry.trim());
+        if !chunks.is_empty() {
+            brain.learn_with_source(&chunks, "train");
+            if !prev_sentence_chunks.is_empty() {
+                brain.learn_turn(&prev_sentence_chunks, &chunks, "turn:train");
+            }
+            progress.chunks_learned += chunks.len();
+            progress.sentences += 1;
+        }
+    }
+
+    progress.running = false;
+    progress.stop_reason = stop_reason;
+    progress.elapsed_secs = started.elapsed().as_secs_f64();
+    progress.new_associations = brain.association_count().saturating_sub(start_associations);
+    pruned_during += brain.prune_weak(0.05);
+    if progress.stop_reason == "completed" {
+        checkpoint_offset = progress.bytes_done;
+    }
+    checkpoint(
+        store,
+        brain,
+        source_id,
+        checkpoint_offset,
+        progress.sentences,
+        progress.chunks_learned,
+    )?;
+    write_heartbeat(store, &progress);
+    let report = TrainReport {
+        checkpoint_bytes: checkpoint_offset,
+        resumed_from_bytes: start_offset,
+        pruned_during,
+        rss_mb: rss_mb(),
+        progress,
+    };
+    std::fs::write(report_path(store), report.to_text())?;
+    let _ = std::fs::remove_file(cancel_path(store));
+    on_progress(&report.progress);
+    Ok(report)
+}
+
+/// Train from a file, streaming. With `resume`, seeks to her saved
+/// checkpoint when it matches this file (path + size identity).
+pub fn train_file(
+    store: &Store,
+    brain: &mut Brain,
+    path: &Path,
+    resume: bool,
+    limits: &TrainLimits,
+    cancel: Option<&AtomicBool>,
+    on_progress: impl FnMut(&TrainProgress),
+) -> std::io::Result<TrainReport> {
+    let meta = std::fs::metadata(path)?;
+    let total = meta.len();
+    let source_id = format!("file:{}:{}", path.display(), total);
+    let mut start_offset = 0u64;
+    if resume {
+        if let Some((saved_id, offset)) = saved_checkpoint(brain) {
+            if saved_id == source_id && offset < total {
+                start_offset = offset;
+            }
+        }
+    }
+    let mut file = std::fs::File::open(path)?;
+    if start_offset > 0 {
+        file.seek(SeekFrom::Start(start_offset))?;
+    }
+    train_reader(
+        store,
+        brain,
+        file,
+        &path.display().to_string(),
+        &source_id,
+        Some(total),
+        start_offset,
+        limits,
+        cancel,
+        on_progress,
+    )
+}
+
+/// Train from pasted/uploaded text (serve GUI). The body is already
+/// in memory (HTTP-capped); learning still streams sentence-wise
+/// with the same watchdog/checkpoint/report.
+pub fn train_text(
+    store: &Store,
+    brain: &mut Brain,
+    text: &str,
+    limits: &TrainLimits,
+    cancel: Option<&AtomicBool>,
+    on_progress: impl FnMut(&TrainProgress),
+) -> std::io::Result<TrainReport> {
+    let total = text.len() as u64;
+    train_reader(
+        store,
+        brain,
+        std::io::Cursor::new(text.as_bytes().to_vec()),
+        "pasted-text",
+        &format!("paste:{total}:{}", now_unix()),
+        Some(total),
+        0,
+        limits,
+        cancel,
+        on_progress,
+    )
+}
+
+/// `qq train --status`: last report + heartbeat freshness. A stale
+/// heartbeat with an unfinished checkpoint means she was killed or
+/// the device locked up — say why, offer resume.
+pub fn train_status(store: &Store, brain: &Brain) -> String {
+    let mut out = String::new();
+    let heartbeat = std::fs::read_to_string(heartbeat_path(store)).unwrap_or_default();
+    let hb_unix = heartbeat
+        .lines()
+        .find_map(|l| l.strip_prefix("unix="))
+        .and_then(|v| v.parse::<u64>().ok());
+    let hb_running = heartbeat.contains("running=true");
+    if let Some(unix) = hb_unix {
+        let age = now_unix().saturating_sub(unix);
+        out.push_str(&format!(
+            "heartbeat: {}s old{}\n",
+            age,
+            if hb_running { " (was running)" } else { "" }
+        ));
+        if hb_running && age > 120 {
+            out.push_str(
+                "why: heartbeat is stale — training was killed or the device locked up. Her memory is safe at the last checkpoint; resume continues from there.\n",
+            );
+        }
+    } else {
+        out.push_str("heartbeat: none yet\n");
+    }
+    if let Some((source_id, offset)) = saved_checkpoint(brain) {
+        out.push_str(&format!("checkpoint: {source_id} at byte {offset}\n"));
+        out.push_str("resume: qq train <same file> --resume\n");
+    }
+    match std::fs::read_to_string(report_path(store)) {
+        Ok(report) => {
+            out.push_str("last report:\n");
+            for line in report.lines() {
+                out.push_str(&format!("  {line}\n"));
+            }
+        }
+        Err(_) => out.push_str("last report: none — she hasn't trained yet\n"),
+    }
+    out
+}
+
+/// Read stdin line-block-wise for `qq train -` (streaming, bounded).
+pub fn train_stdin(
+    store: &Store,
+    brain: &mut Brain,
+    limits: &TrainLimits,
+    cancel: Option<&AtomicBool>,
+    on_progress: impl FnMut(&TrainProgress),
+) -> std::io::Result<TrainReport> {
+    let stdin = std::io::stdin();
+    let reader = stdin.lock();
+    train_reader(
+        store,
+        brain,
+        reader,
+        "stdin",
+        &format!("stdin:{}", now_unix()),
+        None,
+        0,
+        limits,
+        cancel,
+        on_progress,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chunker::chunk as chunk_text;
+
+    fn temp_store(tag: &str) -> (Store, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("qumi-train-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.join("home"));
+        store.setup().unwrap();
+        (store, dir)
+    }
+
+    fn big_text(sentences: usize) -> String {
+        let mut text = String::new();
+        for i in 0..sentences {
+            text.push_str(&format!(
+                "the cat sleeps warm today. apple is red and sweet. the dog runs fast number{}. ",
+                i % 50
+            ));
+        }
+        text
+    }
+
+    #[test]
+    fn trains_huge_text_chunked_with_progress_and_recall() {
+        let (store, dir) = temp_store("huge");
+        let mut brain = store.load().unwrap();
+        let text = big_text(2000); // ~200KB
+        assert!(text.len() > 150_000);
+        let file = dir.join("big.txt");
+        std::fs::write(&file, &text).unwrap();
+
+        let mut progress_calls = 0;
+        let report = train_file(
+            &store,
+            &mut brain,
+            &file,
+            false,
+            &TrainLimits::default(),
+            None,
+            |_| progress_calls += 1,
+        )
+        .unwrap();
+        assert_eq!(report.progress.stop_reason, "completed");
+        assert!(report.progress.sentences > 1000, "{:?}", report.progress);
+        assert!(progress_calls > 1, "progress must stream");
+        assert_eq!(report.checkpoint_bytes, text.len() as u64);
+
+        let mut reborn = store.load().unwrap();
+        let out = reborn.generate(&chunk_text("the cat"), 6, |_| {});
+        assert!(!out.is_empty(), "{out:?}");
+        let out = reborn.generate(&chunk_text("apple is"), 4, |_| {});
+        assert!(
+            out.iter().any(|t| t.contains("red")),
+            "recall red-ish completion: {out:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn watchdog_limit_stops_and_says_why_then_resumes() {
+        let (store, dir) = temp_store("watchdog");
+        let mut brain = store.load().unwrap();
+        let text = big_text(2000);
+        let file = dir.join("big.txt");
+        std::fs::write(&file, &text).unwrap();
+
+        // Tiny association cap simulates suffering/lockup guard.
+        let limits = TrainLimits {
+            max_new_associations: 30,
+            checkpoint_every_sentences: 10,
+            ..Default::default()
+        };
+        let report = train_file(&store, &mut brain, &file, false, &limits, None, |_| {}).unwrap();
+        assert!(
+            report.progress.stop_reason.starts_with("limit-associations"),
+            "{}",
+            report.progress.stop_reason
+        );
+        assert!(report.checkpoint_bytes > 0);
+        assert!(report.checkpoint_bytes < text.len() as u64);
+
+        // Status says why + offers resume.
+        let status = train_status(&store, &brain);
+        assert!(status.contains("limit-associations"), "{status}");
+        assert!(status.contains("--resume"), "{status}");
+
+        // Resume with generous limits completes from checkpoint.
+        let report2 = train_file(
+            &store,
+            &mut brain,
+            &file,
+            true,
+            &TrainLimits::default(),
+            None,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(report2.progress.stop_reason, "completed");
+        assert_eq!(report2.resumed_from_bytes, report.checkpoint_bytes);
+        assert_eq!(report2.checkpoint_bytes, text.len() as u64);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cancel_flag_stops_cleanly_with_why() {
+        let (store, dir) = temp_store("cancel");
+        let mut brain = store.load().unwrap();
+        let cancel = AtomicBool::new(true);
+        let report = train_text(
+            &store,
+            &mut brain,
+            &big_text(500),
+            &TrainLimits::default(),
+            Some(&cancel),
+            |_| {},
+        )
+        .unwrap();
+        assert!(report.progress.stop_reason.starts_with("user-cancel"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stale_heartbeat_status_says_killed_or_locked_up() {
+        let (store, dir) = temp_store("stale");
+        let brain = store.load().unwrap();
+        std::fs::write(
+            heartbeat_path(&store),
+            format!("unix={}\nrunning=true\n", now_unix().saturating_sub(3600)),
+        )
+        .unwrap();
+        let status = train_status(&store, &brain);
+        assert!(status.contains("stale"), "{status}");
+        assert!(status.contains("locked up"), "{status}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn time_limit_stops_and_reports() {
+        let (store, dir) = temp_store("timelimit");
+        let mut brain = store.load().unwrap();
+        // Throttle hard + 1s cap: watchdog must stop her, with why.
+        let limits = TrainLimits {
+            max_seconds: 1,
+            max_chunks_per_sec: 20,
+            ..Default::default()
+        };
+        let report = train_text(&store, &mut brain, &big_text(2000), &limits, None, |_| {}).unwrap();
+        assert!(
+            report.progress.stop_reason.starts_with("limit-time"),
+            "{}",
+            report.progress.stop_reason
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

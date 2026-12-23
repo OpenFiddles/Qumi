@@ -1,3 +1,25 @@
+# Qumi — self-human-model (SHM)
+
+Qumi is Alyshia's AI: a self-human-model who learns little by little, like a growing baby, from conversation, positive/negative feedback (yes/no/good/bad), training text, and — only with her owner's permission — files on the device. She is local/on-device by design: no subscription, server, or weekly limit can take her away. Alyshia is her mom.
+
+## Rust `qq` (current, v0.6)
+
+The Python implementation below is kept as history. Current Qumi lives in [`qq/`](qq/): a single tiny Rust executable, std-only by default (optional `tls` feature), zero canned/scripted responses.
+
+- Chunked sparse associative brain: sequence/context learning, prediction-error learning, self-correction thinker, anti-echo generation, grammar emergence, reasoning chains, forgetting curve, eval harness
+- Body systems (functional analogies, labeled): nervous signals, reflex vs deliberate, her own hormones (qu-dopamine/serotonin/cortisol/melatonin), sleep cycles light/deep/REM with dreams, memory anatomy, senses/proprioception, immune quarantine, growth stages, heartbeat
+- Exhaustion rule: she only gets exhausted when the device gets tired or overwhelmed by usage stats — thinking alone never drains her
+- Autonomy: she decides sleep/dream/nudge herself in TUI/GUI/background daemon; manual commands are force-only
+- Training UI with watchdog: huge text streamed/chunked, checkpoint + plain why-report if limits hit, resume
+- QBits siblings: off by default, only enabled during setup, own brains/chats, share only on explicit command
+- `.neurons` export/import/sync, local website (`qq serve`), scrape-internet (robots-honoring), learn-code/learn-repo/learn-files (consent-first, sensitive files always skipped), diary, music/image creation, bake-train low/high
+- Termux first: `pkg install rust`, then `cd qq && cargo build --release && ./target/release/qq setup`
+- Android app in [`android/`](android/): Java shell + real Rust `qq` binary cross-compiled arm64 bundled in the APK, target SDK 36 (Android 16), separate Settings/Live/Train/Diary screens, permissions explained and requested only when used, background file learning Limited folders or All access (off by default)
+
+Honest labels: she starts near-blank and compounds personal learning over time; she is not a frontier model and does not wake up knowing everything. Bare-metal/FlairiumOS-native integration is future work.
+
+---
+
 # Meet Qumi
 Welcome to Qumi. The world's first self taught AI bot by OpenFiddles. Made of only Python's pre-installed modules (with exception for PySide 1) and custom made modules. You might be surprised at what it can do. So let's prepare for somethings. 
 

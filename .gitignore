@@ -3,3 +3,18 @@ build
 .pytest_cache
 __pycache__
 *.spec 
+# Rust qq + Android (2026-12-23)
+qq/target/
+*.neurons
+backup-*/
+android/sdk/
+android/downloads/
+android/jdk/
+android/out/
+android/qq-build/
+android/build/
+android/debug.keystore
+*.apk
+*.keystore
+*.so
+device.json

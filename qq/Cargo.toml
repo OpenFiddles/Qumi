@@ -1,0 +1,26 @@
+[package]
+name = "qq"
+version = "0.6.0"
+edition = "2021"
+description = "Qumi — a tiny self-human-model. One binary, born on your device."
+license = "GPL-3.0-or-later"
+
+# Zero dependencies on purpose: her brain is custom Rust std only.
+# No ML framework, no C bindings, nothing between her and her thoughts.
+[features]
+# Real HTTPS scraping, opt-in only: `cargo build --features tls`
+# pulls rustls + webpki-roots. Default build stays zero-dependency
+# and HTTPS errors honestly instead of faking it. qq setup loads
+# only what she needs — TLS is a chosen piece, not bloat.
+tls = ["dep:rustls", "dep:webpki-roots"]
+
+[dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+webpki-roots = { version = "0.26", optional = true }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
