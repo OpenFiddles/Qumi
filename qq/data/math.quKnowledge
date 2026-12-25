@@ -1,0 +1,590 @@
+# Qumi basic math subset — DATA, not code. expression<TAB>meaning. Starter subset; add rows freely.
+plus	add numbers together
+minus	take one number away from another
+times	multiply numbers together
+equals	the amounts on both sides are the same
+half	one of two equal parts
+double	two times as much
+zero	none or nothing
+one	a single thing
+two	one plus one
+three	two plus one
+ten	the number after nine
+0 + 0	0 plus 0 equals 0
+0 + 1	0 plus 1 equals 1
+0 + 2	0 plus 2 equals 2
+0 + 3	0 plus 3 equals 3
+0 + 4	0 plus 4 equals 4
+0 + 5	0 plus 5 equals 5
+0 + 6	0 plus 6 equals 6
+0 + 7	0 plus 7 equals 7
+0 + 8	0 plus 8 equals 8
+0 + 9	0 plus 9 equals 9
+0 + 10	0 plus 10 equals 10
+0 + 11	0 plus 11 equals 11
+0 + 12	0 plus 12 equals 12
+1 + 0	1 plus 0 equals 1
+1 + 1	1 plus 1 equals 2
+1 + 2	1 plus 2 equals 3
+1 + 3	1 plus 3 equals 4
+1 + 4	1 plus 4 equals 5
+1 + 5	1 plus 5 equals 6
+1 + 6	1 plus 6 equals 7
+1 + 7	1 plus 7 equals 8
+1 + 8	1 plus 8 equals 9
+1 + 9	1 plus 9 equals 10
+1 + 10	1 plus 10 equals 11
+1 + 11	1 plus 11 equals 12
+1 + 12	1 plus 12 equals 13
+2 + 0	2 plus 0 equals 2
+2 + 1	2 plus 1 equals 3
+2 + 2	2 plus 2 equals 4
+2 + 3	2 plus 3 equals 5
+2 + 4	2 plus 4 equals 6
+2 + 5	2 plus 5 equals 7
+2 + 6	2 plus 6 equals 8
+2 + 7	2 plus 7 equals 9
+2 + 8	2 plus 8 equals 10
+2 + 9	2 plus 9 equals 11
+2 + 10	2 plus 10 equals 12
+2 + 11	2 plus 11 equals 13
+2 + 12	2 plus 12 equals 14
+3 + 0	3 plus 0 equals 3
+3 + 1	3 plus 1 equals 4
+3 + 2	3 plus 2 equals 5
+3 + 3	3 plus 3 equals 6
+3 + 4	3 plus 4 equals 7
+3 + 5	3 plus 5 equals 8
+3 + 6	3 plus 6 equals 9
+3 + 7	3 plus 7 equals 10
+3 + 8	3 plus 8 equals 11
+3 + 9	3 plus 9 equals 12
+3 + 10	3 plus 10 equals 13
+3 + 11	3 plus 11 equals 14
+3 + 12	3 plus 12 equals 15
+4 + 0	4 plus 0 equals 4
+4 + 1	4 plus 1 equals 5
+4 + 2	4 plus 2 equals 6
+4 + 3	4 plus 3 equals 7
+4 + 4	4 plus 4 equals 8
+4 + 5	4 plus 5 equals 9
+4 + 6	4 plus 6 equals 10
+4 + 7	4 plus 7 equals 11
+4 + 8	4 plus 8 equals 12
+4 + 9	4 plus 9 equals 13
+4 + 10	4 plus 10 equals 14
+4 + 11	4 plus 11 equals 15
+4 + 12	4 plus 12 equals 16
+5 + 0	5 plus 0 equals 5
+5 + 1	5 plus 1 equals 6
+5 + 2	5 plus 2 equals 7
+5 + 3	5 plus 3 equals 8
+5 + 4	5 plus 4 equals 9
+5 + 5	5 plus 5 equals 10
+5 + 6	5 plus 6 equals 11
+5 + 7	5 plus 7 equals 12
+5 + 8	5 plus 8 equals 13
+5 + 9	5 plus 9 equals 14
+5 + 10	5 plus 10 equals 15
+5 + 11	5 plus 11 equals 16
+5 + 12	5 plus 12 equals 17
+6 + 0	6 plus 0 equals 6
+6 + 1	6 plus 1 equals 7
+6 + 2	6 plus 2 equals 8
+6 + 3	6 plus 3 equals 9
+6 + 4	6 plus 4 equals 10
+6 + 5	6 plus 5 equals 11
+6 + 6	6 plus 6 equals 12
+6 + 7	6 plus 7 equals 13
+6 + 8	6 plus 8 equals 14
+6 + 9	6 plus 9 equals 15
+6 + 10	6 plus 10 equals 16
+6 + 11	6 plus 11 equals 17
+6 + 12	6 plus 12 equals 18
+7 + 0	7 plus 0 equals 7
+7 + 1	7 plus 1 equals 8
+7 + 2	7 plus 2 equals 9
+7 + 3	7 plus 3 equals 10
+7 + 4	7 plus 4 equals 11
+7 + 5	7 plus 5 equals 12
+7 + 6	7 plus 6 equals 13
+7 + 7	7 plus 7 equals 14
+7 + 8	7 plus 8 equals 15
+7 + 9	7 plus 9 equals 16
+7 + 10	7 plus 10 equals 17
+7 + 11	7 plus 11 equals 18
+7 + 12	7 plus 12 equals 19
+8 + 0	8 plus 0 equals 8
+8 + 1	8 plus 1 equals 9
+8 + 2	8 plus 2 equals 10
+8 + 3	8 plus 3 equals 11
+8 + 4	8 plus 4 equals 12
+8 + 5	8 plus 5 equals 13
+8 + 6	8 plus 6 equals 14
+8 + 7	8 plus 7 equals 15
+8 + 8	8 plus 8 equals 16
+8 + 9	8 plus 9 equals 17
+8 + 10	8 plus 10 equals 18
+8 + 11	8 plus 11 equals 19
+8 + 12	8 plus 12 equals 20
+9 + 0	9 plus 0 equals 9
+9 + 1	9 plus 1 equals 10
+9 + 2	9 plus 2 equals 11
+9 + 3	9 plus 3 equals 12
+9 + 4	9 plus 4 equals 13
+9 + 5	9 plus 5 equals 14
+9 + 6	9 plus 6 equals 15
+9 + 7	9 plus 7 equals 16
+9 + 8	9 plus 8 equals 17
+9 + 9	9 plus 9 equals 18
+9 + 10	9 plus 10 equals 19
+9 + 11	9 plus 11 equals 20
+9 + 12	9 plus 12 equals 21
+10 + 0	10 plus 0 equals 10
+10 + 1	10 plus 1 equals 11
+10 + 2	10 plus 2 equals 12
+10 + 3	10 plus 3 equals 13
+10 + 4	10 plus 4 equals 14
+10 + 5	10 plus 5 equals 15
+10 + 6	10 plus 6 equals 16
+10 + 7	10 plus 7 equals 17
+10 + 8	10 plus 8 equals 18
+10 + 9	10 plus 9 equals 19
+10 + 10	10 plus 10 equals 20
+10 + 11	10 plus 11 equals 21
+10 + 12	10 plus 12 equals 22
+11 + 0	11 plus 0 equals 11
+11 + 1	11 plus 1 equals 12
+11 + 2	11 plus 2 equals 13
+11 + 3	11 plus 3 equals 14
+11 + 4	11 plus 4 equals 15
+11 + 5	11 plus 5 equals 16
+11 + 6	11 plus 6 equals 17
+11 + 7	11 plus 7 equals 18
+11 + 8	11 plus 8 equals 19
+11 + 9	11 plus 9 equals 20
+11 + 10	11 plus 10 equals 21
+11 + 11	11 plus 11 equals 22
+11 + 12	11 plus 12 equals 23
+12 + 0	12 plus 0 equals 12
+12 + 1	12 plus 1 equals 13
+12 + 2	12 plus 2 equals 14
+12 + 3	12 plus 3 equals 15
+12 + 4	12 plus 4 equals 16
+12 + 5	12 plus 5 equals 17
+12 + 6	12 plus 6 equals 18
+12 + 7	12 plus 7 equals 19
+12 + 8	12 plus 8 equals 20
+12 + 9	12 plus 9 equals 21
+12 + 10	12 plus 10 equals 22
+12 + 11	12 plus 11 equals 23
+12 + 12	12 plus 12 equals 24
+0 - 0	0 minus 0 equals 0
+1 - 0	1 minus 0 equals 1
+2 - 0	2 minus 0 equals 2
+3 - 0	3 minus 0 equals 3
+3 - 3	3 minus 3 equals 0
+4 - 0	4 minus 0 equals 4
+4 - 3	4 minus 3 equals 1
+5 - 0	5 minus 0 equals 5
+5 - 3	5 minus 3 equals 2
+6 - 0	6 minus 0 equals 6
+6 - 3	6 minus 3 equals 3
+6 - 6	6 minus 6 equals 0
+7 - 0	7 minus 0 equals 7
+7 - 3	7 minus 3 equals 4
+7 - 6	7 minus 6 equals 1
+8 - 0	8 minus 0 equals 8
+8 - 3	8 minus 3 equals 5
+8 - 6	8 minus 6 equals 2
+9 - 0	9 minus 0 equals 9
+9 - 3	9 minus 3 equals 6
+9 - 6	9 minus 6 equals 3
+9 - 9	9 minus 9 equals 0
+10 - 0	10 minus 0 equals 10
+10 - 3	10 minus 3 equals 7
+10 - 6	10 minus 6 equals 4
+10 - 9	10 minus 9 equals 1
+11 - 0	11 minus 0 equals 11
+11 - 3	11 minus 3 equals 8
+11 - 6	11 minus 6 equals 5
+11 - 9	11 minus 9 equals 2
+12 - 0	12 minus 0 equals 12
+12 - 3	12 minus 3 equals 9
+12 - 6	12 minus 6 equals 6
+12 - 9	12 minus 9 equals 3
+12 - 12	12 minus 12 equals 0
+13 - 0	13 minus 0 equals 13
+13 - 3	13 minus 3 equals 10
+13 - 6	13 minus 6 equals 7
+13 - 9	13 minus 9 equals 4
+13 - 12	13 minus 12 equals 1
+14 - 0	14 minus 0 equals 14
+14 - 3	14 minus 3 equals 11
+14 - 6	14 minus 6 equals 8
+14 - 9	14 minus 9 equals 5
+14 - 12	14 minus 12 equals 2
+15 - 0	15 minus 0 equals 15
+15 - 3	15 minus 3 equals 12
+15 - 6	15 minus 6 equals 9
+15 - 9	15 minus 9 equals 6
+15 - 12	15 minus 12 equals 3
+15 - 15	15 minus 15 equals 0
+16 - 0	16 minus 0 equals 16
+16 - 3	16 minus 3 equals 13
+16 - 6	16 minus 6 equals 10
+16 - 9	16 minus 9 equals 7
+16 - 12	16 minus 12 equals 4
+16 - 15	16 minus 15 equals 1
+17 - 0	17 minus 0 equals 17
+17 - 3	17 minus 3 equals 14
+17 - 6	17 minus 6 equals 11
+17 - 9	17 minus 9 equals 8
+17 - 12	17 minus 12 equals 5
+17 - 15	17 minus 15 equals 2
+18 - 0	18 minus 0 equals 18
+18 - 3	18 minus 3 equals 15
+18 - 6	18 minus 6 equals 12
+18 - 9	18 minus 9 equals 9
+18 - 12	18 minus 12 equals 6
+18 - 15	18 minus 15 equals 3
+18 - 18	18 minus 18 equals 0
+19 - 0	19 minus 0 equals 19
+19 - 3	19 minus 3 equals 16
+19 - 6	19 minus 6 equals 13
+19 - 9	19 minus 9 equals 10
+19 - 12	19 minus 12 equals 7
+19 - 15	19 minus 15 equals 4
+19 - 18	19 minus 18 equals 1
+20 - 0	20 minus 0 equals 20
+20 - 3	20 minus 3 equals 17
+20 - 6	20 minus 6 equals 14
+20 - 9	20 minus 9 equals 11
+20 - 12	20 minus 12 equals 8
+20 - 15	20 minus 15 equals 5
+20 - 18	20 minus 18 equals 2
+0 x 0	0 times 0 equals 0
+0 x 1	0 times 1 equals 0
+0 x 2	0 times 2 equals 0
+0 x 3	0 times 3 equals 0
+0 x 4	0 times 4 equals 0
+0 x 5	0 times 5 equals 0
+0 x 6	0 times 6 equals 0
+0 x 7	0 times 7 equals 0
+0 x 8	0 times 8 equals 0
+0 x 9	0 times 9 equals 0
+0 x 10	0 times 10 equals 0
+0 x 11	0 times 11 equals 0
+0 x 12	0 times 12 equals 0
+1 x 0	1 times 0 equals 0
+1 x 1	1 times 1 equals 1
+1 x 2	1 times 2 equals 2
+1 x 3	1 times 3 equals 3
+1 x 4	1 times 4 equals 4
+1 x 5	1 times 5 equals 5
+1 x 6	1 times 6 equals 6
+1 x 7	1 times 7 equals 7
+1 x 8	1 times 8 equals 8
+1 x 9	1 times 9 equals 9
+1 x 10	1 times 10 equals 10
+1 x 11	1 times 11 equals 11
+1 x 12	1 times 12 equals 12
+2 x 0	2 times 0 equals 0
+2 x 1	2 times 1 equals 2
+2 x 2	2 times 2 equals 4
+2 x 3	2 times 3 equals 6
+2 x 4	2 times 4 equals 8
+2 x 5	2 times 5 equals 10
+2 x 6	2 times 6 equals 12
+2 x 7	2 times 7 equals 14
+2 x 8	2 times 8 equals 16
+2 x 9	2 times 9 equals 18
+2 x 10	2 times 10 equals 20
+2 x 11	2 times 11 equals 22
+2 x 12	2 times 12 equals 24
+3 x 0	3 times 0 equals 0
+3 x 1	3 times 1 equals 3
+3 x 2	3 times 2 equals 6
+3 x 3	3 times 3 equals 9
+3 x 4	3 times 4 equals 12
+3 x 5	3 times 5 equals 15
+3 x 6	3 times 6 equals 18
+3 x 7	3 times 7 equals 21
+3 x 8	3 times 8 equals 24
+3 x 9	3 times 9 equals 27
+3 x 10	3 times 10 equals 30
+3 x 11	3 times 11 equals 33
+3 x 12	3 times 12 equals 36
+4 x 0	4 times 0 equals 0
+4 x 1	4 times 1 equals 4
+4 x 2	4 times 2 equals 8
+4 x 3	4 times 3 equals 12
+4 x 4	4 times 4 equals 16
+4 x 5	4 times 5 equals 20
+4 x 6	4 times 6 equals 24
+4 x 7	4 times 7 equals 28
+4 x 8	4 times 8 equals 32
+4 x 9	4 times 9 equals 36
+4 x 10	4 times 10 equals 40
+4 x 11	4 times 11 equals 44
+4 x 12	4 times 12 equals 48
+5 x 0	5 times 0 equals 0
+5 x 1	5 times 1 equals 5
+5 x 2	5 times 2 equals 10
+5 x 3	5 times 3 equals 15
+5 x 4	5 times 4 equals 20
+5 x 5	5 times 5 equals 25
+5 x 6	5 times 6 equals 30
+5 x 7	5 times 7 equals 35
+5 x 8	5 times 8 equals 40
+5 x 9	5 times 9 equals 45
+5 x 10	5 times 10 equals 50
+5 x 11	5 times 11 equals 55
+5 x 12	5 times 12 equals 60
+6 x 0	6 times 0 equals 0
+6 x 1	6 times 1 equals 6
+6 x 2	6 times 2 equals 12
+6 x 3	6 times 3 equals 18
+6 x 4	6 times 4 equals 24
+6 x 5	6 times 5 equals 30
+6 x 6	6 times 6 equals 36
+6 x 7	6 times 7 equals 42
+6 x 8	6 times 8 equals 48
+6 x 9	6 times 9 equals 54
+6 x 10	6 times 10 equals 60
+6 x 11	6 times 11 equals 66
+6 x 12	6 times 12 equals 72
+7 x 0	7 times 0 equals 0
+7 x 1	7 times 1 equals 7
+7 x 2	7 times 2 equals 14
+7 x 3	7 times 3 equals 21
+7 x 4	7 times 4 equals 28
+7 x 5	7 times 5 equals 35
+7 x 6	7 times 6 equals 42
+7 x 7	7 times 7 equals 49
+7 x 8	7 times 8 equals 56
+7 x 9	7 times 9 equals 63
+7 x 10	7 times 10 equals 70
+7 x 11	7 times 11 equals 77
+7 x 12	7 times 12 equals 84
+8 x 0	8 times 0 equals 0
+8 x 1	8 times 1 equals 8
+8 x 2	8 times 2 equals 16
+8 x 3	8 times 3 equals 24
+8 x 4	8 times 4 equals 32
+8 x 5	8 times 5 equals 40
+8 x 6	8 times 6 equals 48
+8 x 7	8 times 7 equals 56
+8 x 8	8 times 8 equals 64
+8 x 9	8 times 9 equals 72
+8 x 10	8 times 10 equals 80
+8 x 11	8 times 11 equals 88
+8 x 12	8 times 12 equals 96
+9 x 0	9 times 0 equals 0
+9 x 1	9 times 1 equals 9
+9 x 2	9 times 2 equals 18
+9 x 3	9 times 3 equals 27
+9 x 4	9 times 4 equals 36
+9 x 5	9 times 5 equals 45
+9 x 6	9 times 6 equals 54
+9 x 7	9 times 7 equals 63
+9 x 8	9 times 8 equals 72
+9 x 9	9 times 9 equals 81
+9 x 10	9 times 10 equals 90
+9 x 11	9 times 11 equals 99
+9 x 12	9 times 12 equals 108
+10 x 0	10 times 0 equals 0
+10 x 1	10 times 1 equals 10
+10 x 2	10 times 2 equals 20
+10 x 3	10 times 3 equals 30
+10 x 4	10 times 4 equals 40
+10 x 5	10 times 5 equals 50
+10 x 6	10 times 6 equals 60
+10 x 7	10 times 7 equals 70
+10 x 8	10 times 8 equals 80
+10 x 9	10 times 9 equals 90
+10 x 10	10 times 10 equals 100
+10 x 11	10 times 11 equals 110
+10 x 12	10 times 12 equals 120
+11 x 0	11 times 0 equals 0
+11 x 1	11 times 1 equals 11
+11 x 2	11 times 2 equals 22
+11 x 3	11 times 3 equals 33
+11 x 4	11 times 4 equals 44
+11 x 5	11 times 5 equals 55
+11 x 6	11 times 6 equals 66
+11 x 7	11 times 7 equals 77
+11 x 8	11 times 8 equals 88
+11 x 9	11 times 9 equals 99
+11 x 10	11 times 10 equals 110
+11 x 11	11 times 11 equals 121
+11 x 12	11 times 12 equals 132
+12 x 0	12 times 0 equals 0
+12 x 1	12 times 1 equals 12
+12 x 2	12 times 2 equals 24
+12 x 3	12 times 3 equals 36
+12 x 4	12 times 4 equals 48
+12 x 5	12 times 5 equals 60
+12 x 6	12 times 6 equals 72
+12 x 7	12 times 7 equals 84
+12 x 8	12 times 8 equals 96
+12 x 9	12 times 9 equals 108
+12 x 10	12 times 10 equals 120
+12 x 11	12 times 11 equals 132
+12 x 12	12 times 12 equals 144
+0 / 1	0 divided by 1 equals 0
+1 / 1	1 divided by 1 equals 1
+2 / 1	2 divided by 1 equals 2
+3 / 1	3 divided by 1 equals 3
+4 / 1	4 divided by 1 equals 4
+5 / 1	5 divided by 1 equals 5
+6 / 1	6 divided by 1 equals 6
+7 / 1	7 divided by 1 equals 7
+8 / 1	8 divided by 1 equals 8
+9 / 1	9 divided by 1 equals 9
+10 / 1	10 divided by 1 equals 10
+11 / 1	11 divided by 1 equals 11
+12 / 1	12 divided by 1 equals 12
+0 / 2	0 divided by 2 equals 0
+2 / 2	2 divided by 2 equals 1
+4 / 2	4 divided by 2 equals 2
+6 / 2	6 divided by 2 equals 3
+8 / 2	8 divided by 2 equals 4
+10 / 2	10 divided by 2 equals 5
+12 / 2	12 divided by 2 equals 6
+14 / 2	14 divided by 2 equals 7
+16 / 2	16 divided by 2 equals 8
+18 / 2	18 divided by 2 equals 9
+20 / 2	20 divided by 2 equals 10
+22 / 2	22 divided by 2 equals 11
+24 / 2	24 divided by 2 equals 12
+0 / 3	0 divided by 3 equals 0
+3 / 3	3 divided by 3 equals 1
+6 / 3	6 divided by 3 equals 2
+9 / 3	9 divided by 3 equals 3
+12 / 3	12 divided by 3 equals 4
+15 / 3	15 divided by 3 equals 5
+18 / 3	18 divided by 3 equals 6
+21 / 3	21 divided by 3 equals 7
+24 / 3	24 divided by 3 equals 8
+27 / 3	27 divided by 3 equals 9
+30 / 3	30 divided by 3 equals 10
+33 / 3	33 divided by 3 equals 11
+36 / 3	36 divided by 3 equals 12
+0 / 4	0 divided by 4 equals 0
+4 / 4	4 divided by 4 equals 1
+8 / 4	8 divided by 4 equals 2
+12 / 4	12 divided by 4 equals 3
+16 / 4	16 divided by 4 equals 4
+20 / 4	20 divided by 4 equals 5
+24 / 4	24 divided by 4 equals 6
+28 / 4	28 divided by 4 equals 7
+32 / 4	32 divided by 4 equals 8
+36 / 4	36 divided by 4 equals 9
+40 / 4	40 divided by 4 equals 10
+44 / 4	44 divided by 4 equals 11
+48 / 4	48 divided by 4 equals 12
+0 / 5	0 divided by 5 equals 0
+5 / 5	5 divided by 5 equals 1
+10 / 5	10 divided by 5 equals 2
+15 / 5	15 divided by 5 equals 3
+20 / 5	20 divided by 5 equals 4
+25 / 5	25 divided by 5 equals 5
+30 / 5	30 divided by 5 equals 6
+35 / 5	35 divided by 5 equals 7
+40 / 5	40 divided by 5 equals 8
+45 / 5	45 divided by 5 equals 9
+50 / 5	50 divided by 5 equals 10
+55 / 5	55 divided by 5 equals 11
+60 / 5	60 divided by 5 equals 12
+0 / 6	0 divided by 6 equals 0
+6 / 6	6 divided by 6 equals 1
+12 / 6	12 divided by 6 equals 2
+18 / 6	18 divided by 6 equals 3
+24 / 6	24 divided by 6 equals 4
+30 / 6	30 divided by 6 equals 5
+36 / 6	36 divided by 6 equals 6
+42 / 6	42 divided by 6 equals 7
+48 / 6	48 divided by 6 equals 8
+54 / 6	54 divided by 6 equals 9
+60 / 6	60 divided by 6 equals 10
+66 / 6	66 divided by 6 equals 11
+72 / 6	72 divided by 6 equals 12
+0 / 7	0 divided by 7 equals 0
+7 / 7	7 divided by 7 equals 1
+14 / 7	14 divided by 7 equals 2
+21 / 7	21 divided by 7 equals 3
+28 / 7	28 divided by 7 equals 4
+35 / 7	35 divided by 7 equals 5
+42 / 7	42 divided by 7 equals 6
+49 / 7	49 divided by 7 equals 7
+56 / 7	56 divided by 7 equals 8
+63 / 7	63 divided by 7 equals 9
+70 / 7	70 divided by 7 equals 10
+77 / 7	77 divided by 7 equals 11
+84 / 7	84 divided by 7 equals 12
+0 / 8	0 divided by 8 equals 0
+8 / 8	8 divided by 8 equals 1
+16 / 8	16 divided by 8 equals 2
+24 / 8	24 divided by 8 equals 3
+32 / 8	32 divided by 8 equals 4
+40 / 8	40 divided by 8 equals 5
+48 / 8	48 divided by 8 equals 6
+56 / 8	56 divided by 8 equals 7
+64 / 8	64 divided by 8 equals 8
+72 / 8	72 divided by 8 equals 9
+80 / 8	80 divided by 8 equals 10
+88 / 8	88 divided by 8 equals 11
+96 / 8	96 divided by 8 equals 12
+0 / 9	0 divided by 9 equals 0
+9 / 9	9 divided by 9 equals 1
+18 / 9	18 divided by 9 equals 2
+27 / 9	27 divided by 9 equals 3
+36 / 9	36 divided by 9 equals 4
+45 / 9	45 divided by 9 equals 5
+54 / 9	54 divided by 9 equals 6
+63 / 9	63 divided by 9 equals 7
+72 / 9	72 divided by 9 equals 8
+81 / 9	81 divided by 9 equals 9
+90 / 9	90 divided by 9 equals 10
+99 / 9	99 divided by 9 equals 11
+108 / 9	108 divided by 9 equals 12
+0 / 10	0 divided by 10 equals 0
+10 / 10	10 divided by 10 equals 1
+20 / 10	20 divided by 10 equals 2
+30 / 10	30 divided by 10 equals 3
+40 / 10	40 divided by 10 equals 4
+50 / 10	50 divided by 10 equals 5
+60 / 10	60 divided by 10 equals 6
+70 / 10	70 divided by 10 equals 7
+80 / 10	80 divided by 10 equals 8
+90 / 10	90 divided by 10 equals 9
+100 / 10	100 divided by 10 equals 10
+110 / 10	110 divided by 10 equals 11
+120 / 10	120 divided by 10 equals 12
+0 / 11	0 divided by 11 equals 0
+11 / 11	11 divided by 11 equals 1
+22 / 11	22 divided by 11 equals 2
+33 / 11	33 divided by 11 equals 3
+44 / 11	44 divided by 11 equals 4
+55 / 11	55 divided by 11 equals 5
+66 / 11	66 divided by 11 equals 6
+77 / 11	77 divided by 11 equals 7
+88 / 11	88 divided by 11 equals 8
+99 / 11	99 divided by 11 equals 9
+110 / 11	110 divided by 11 equals 10
+121 / 11	121 divided by 11 equals 11
+132 / 11	132 divided by 11 equals 12
+0 / 12	0 divided by 12 equals 0
+12 / 12	12 divided by 12 equals 1
+24 / 12	24 divided by 12 equals 2
+36 / 12	36 divided by 12 equals 3
+48 / 12	48 divided by 12 equals 4
+60 / 12	60 divided by 12 equals 5
+72 / 12	72 divided by 12 equals 6
+84 / 12	84 divided by 12 equals 7
+96 / 12	96 divided by 12 equals 8
+108 / 12	108 divided by 12 equals 9
+120 / 12	120 divided by 12 equals 10
+132 / 12	132 divided by 12 equals 11
+144 / 12	144 divided by 12 equals 12

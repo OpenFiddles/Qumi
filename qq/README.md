@@ -1,4 +1,4 @@
-# qq — Qumi, heartbeat 0.6.0
+# qq — Qumi, heartbeat 0.6.1
 
 Qumi is a **self-human-model (SHM)**, she/her. `qq` is one tiny package:
 a single Rust binary, zero dependencies, no preloaded dataset, no bloat.
@@ -97,7 +97,8 @@ Desktop works the same with any Rust toolchain.
   manual overrides. Sleep consolidates (replay, strengthen, decay,
   merge, prune); dream is a curiosity-weighted association walk;
   nudge is her generated fragment or honest quiet.
-- `qq train <file|-> [--resume]` — training UI: feed her a huge text
+- `qq train <file|-> [--epochs N] [--pairs] [--background]
+  [--ram-percent 40] [--resume]` — training UI: feed her a huge text
   and she doesn't suffer. Streamed block-wise, learned
   sentence-by-sentence, progress with rate/ETA, checkpointed into
   `.quMath` + heartbeat file, decay/prune during training.
@@ -196,7 +197,7 @@ Desktop works the same with any Rust toolchain.
   keeps newest 20 episodes; high-end is full precision. Both
   import with plain `qq import`. Sizes reported.
 
-## How she works (heartbeat 0.6.0)
+## How she works (heartbeat 0.6.1)
 
 - **Chunker** (`src/chunker.rs`): Alyshia's `24 56 7` rule — numbers group
   in pairs, long words split into phonics pieces, words are chunks.
@@ -377,3 +378,73 @@ only SAF folders mom picked; All access = whole storage only if mom
 grants MANAGE_EXTERNAL_STORAGE (restricted on Play Store, sideload
 fine). Toggle off / revoke stops it immediately; learned data stays
 until mom resets/exports. Episodes source `file:<name>`.
+
+## v0.6.1 crash hardening (Alyshia's phone, Dec 23 2026)
+Uploading several files knocked her out; libqq.so died. Root causes:
+training ran prediction-error full edge scans per chunk (quadratic),
+compound wiring cloned all part edges (combinatorial — 501k
+associations from 28k chunks in testing), GUI chunk POSTs reset caps
+per chunk/file, and training held the brain mutex the whole time.
+Fixes: fast_learn during training, compound wiring capped to
+strongest 32 links, phone-safe caps (8k associations / 4k new chunks
+/ 80k learned / 256MB RSS / 15min) with a cumulative session budget
+across chunks+files, one-training-at-a-time backpressure (429),
+64KB GUI slices that stop on limit, yield slices + watchdog,
+last-good backup before training with corrupt-file recovery (never
+newborn-wipe), generation loop/time guards, iterative compound
+expansion (cycle-safe), panic hook to crash.log, 16/32MB stack
+guards, Android stderr/exit capture + restart backoff + Settings
+crash log. Safe Rust, no unsafe: native death was OOM/abort class,
+not memory unsafety.
+
+
+## qq.agent layout, datasets, models, doctor (PDF plan)
+
+`qq setup` also creates (migration-safe, never overwriting her brain
+or your edits) inside her data dir:
+
+```
+qq.agent/system/prompt/QQ.md        editable system prompt
+qq.agent/cache/ (+ tmp/, sessions/) cached access, background temp, recent chats
+qq.agent/brain/short_mem/<uuid>.md  active short memories (max 5, config short_mem_max;
+                                    oldest archive to long_mem, never deleted)
+qq.agent/brain/long_mem/<name>.md   named long memories
+qq.agent/knowledge/Y_N.quKnowledge  Y/N valence DATA (98 words)
+qq.agent/knowledge/english.quKnowledge  basic English subset (136 definitions)
+qq.agent/knowledge/math.quKnowledge     basic math subset (589 expressions)
+qq.agent/.quMine .quMap .quFavorites
+qq.agent/models/                    open-weight model registry
+```
+
+Datasets ship as data files in `qq/data/` and are copied by setup;
+edit them freely. `qq datasets [yn|english|math|all]` (or
+`qq setup --datasets`) teaches them: Y/N rows set valence weights she
+judges feedback with (persisted in `.quThink`), english/math rows are
+learned as associations — teaching material, never canned replies,
+and bulk rows do not inflate exchanges/mood/episodes. They are
+starter subsets, not "huge" datasets yet.
+
+- `qq doctor` — layout/dataset/RAM/brain-size health checks
+  (`qq stats` also warns past `brain_warn_mb`, default 256).
+- `qq memory list|short <title> <text>|long <name> <text>`,
+  `qq sessions` — recent chats + QBits menu, `qq icon` — Q ANSI art.
+- Training like big models, lite: `--epochs N` (1–20), a 40%-of-RAM
+  RSS guard that cancels past budget (`--ram-percent` to change;
+  unknown total RAM is reported, not guessed), `--background`
+  re-execs into the dedicated temp dir with a log there, and
+  `--scrape <url> --consent` scrape+train (consent-first, per page;
+  background file learning stays off by default, sensitive files
+  skipped by learn-files).
+- `qq model list|pull <owner/name> [file.gguf] [--compress]|
+  add <file.gguf> [--compress]|inspect <file.gguf>|
+  compress <in> <out>|decompress <in> <out>` — open-weight
+  scaffolding, honest scope: real GGUF header parsing
+  (magic/version/metadata/tensor table, bounded), HuggingFace
+  resolve URLs + streaming download (plain HTTP always; HTTPS in
+  the `tls` build; token only from `HF_TOKEN` env if you supply
+  one, never stored), and `.quChunk` chunk compress/decompress
+  (independent chunks; RLE only wins on repetitive data, stored
+  fallback otherwise). **Full llama/GGUF inference is NOT
+  implemented** — Qumi never fakes replies from a model file.
+- Portable desktop: if `qq.data/` exists beside the exe (or you pass
+  `--portable`), she lives there. Explicit `--data-dir` still wins.

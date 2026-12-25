@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#dff2fe"><title>Qumi</title>
+<style>
+:root{--sky:#5db9f5;--sky-soft:#dff2fe;--ember:#ff8f4d;--ember-soft:#ffe3d1;--ink:#1d2b3a;--muted:#5f7488;--card:#ffffff;--bg1:#dff2fe;--bg2:#fff7f0;--accent:#ff8f4d}
+body.dark{--ink:#e8f2fa;--muted:#a7bfd2;--card:#16232f;--bg1:#0d1b28;--bg2:#1a1410;--sky-soft:#17374d;--ember-soft:#3d2718}
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);
+background:linear-gradient(180deg,var(--bg1),var(--bg2));overflow:hidden;transition:background .6s}
+body.sleeping{background:radial-gradient(600px 400px at 15% 20%,rgba(147,112,219,.55),transparent 60%),
+radial-gradient(700px 500px at 85% 75%,rgba(65,105,225,.5),transparent 60%),
+radial-gradient(400px 300px at 60% 10%,rgba(255,143,77,.25),transparent 60%),
+linear-gradient(180deg,#1b1035,#0d1b3e);color:#eef2ff}
+body.sleeping .card,body.sleeping #sidebar,body.sleeping .msg.qumi{background:rgba(30,27,75,.72);color:#eef2ff;border-color:rgba(167,139,250,.5)}
+#stars{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity 1s;z-index:0}
+body.sleeping #stars{opacity:1}
+#stars i{position:absolute;width:3px;height:3px;border-radius:50%;background:#fff;animation:twinkle 2.6s ease-in-out infinite alternate}
+@keyframes twinkle{from{opacity:.25;transform:scale(.8)}to{opacity:1;transform:scale(1.25)}}
+#app{position:relative;z-index:1;display:flex;height:100dvh}
+/* Sidebar: spring-eased slide, never stiff */
+#sidebar{width:250px;flex:0 0 250px;background:var(--card);border-right:2px solid var(--sky-soft);
+padding:14px 12px;overflow-y:auto;transition:transform .55s cubic-bezier(.34,1.4,.64,1),margin .55s cubic-bezier(.34,1.4,.64,1)}
+#sidebar.closed{margin-left:-252px}
+.brand{display:flex;align-items:center;gap:10px;font-size:24px;font-weight:750}
+.brand small{display:block;font-size:11px;color:var(--muted);font-weight:500}
+nav{display:flex;flex-direction:column;gap:4px;margin:16px 0}
+nav button{text-align:left;background:transparent;border:none;color:var(--ink);font-size:15px;
+padding:11px 12px;border-radius:14px;cursor:pointer;min-height:44px;
+transition:background .35s cubic-bezier(.34,1.56,.64,1),transform .35s cubic-bezier(.34,1.56,.64,1)}
+nav button:hover{transform:translateX(3px)}
+nav button.active{background:linear-gradient(90deg,var(--sky-soft),var(--ember-soft));font-weight:700}
+.side-h{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:16px 4px 6px}
+.session,.qbit-item{display:block;width:100%;text-align:left;background:transparent;border:1px solid var(--sky-soft);
+color:var(--ink);border-radius:12px;padding:8px 10px;margin:4px 0;font-size:13px;cursor:pointer;overflow-wrap:anywhere}
+.session.active,.qbit-item.active{border-color:var(--accent);background:var(--ember-soft)}
+main{flex:1;display:flex;flex-direction:column;min-width:0}
+header{display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top)) 14px 6px}
+header h1{font-size:20px;margin:0}header .dot{color:var(--accent)}
+#stats{color:var(--muted);font-size:12px}
+.icon-btn{background:var(--card);border:2px solid var(--sky);color:var(--ink);border-radius:999px;
+padding:9px 14px;font-size:14px;cursor:pointer;min-height:44px}
+.screen{display:none;flex:1;overflow-y:auto;padding:8px 14px 20px;width:100%;max-width:820px;margin:0 auto}
+.screen.active{display:flex;flex-direction:column;animation:rise .5s cubic-bezier(.34,1.4,.64,1)}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.card{background:var(--card);border:1px solid var(--sky-soft);border-radius:18px;padding:14px;margin:8px 0}
+.small{color:var(--muted);font-size:13px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+#log{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:8px 2px;min-height:120px}
+.msg{max-width:86%;padding:11px 15px;border-radius:20px;line-height:1.45;font-size:16px;overflow-wrap:anywhere;white-space:pre-wrap;
+animation:rise .45s cubic-bezier(.34,1.56,.64,1)}
+.you{align-self:flex-end;background:var(--sky);color:#07263d;border-bottom-right-radius:6px}
+.qumi{align-self:flex-start;background:var(--card);border:1px solid var(--ember-soft);border-bottom-left-radius:6px}
+body.sleeping .you{background:#6d5bd0;color:#fff}
+details.think{font-size:13px;color:var(--muted);margin-bottom:6px}
+details.think summary{cursor:pointer;padding:4px 0}
+.debug{color:var(--muted);font-size:11px;align-self:flex-start;padding:0 6px}
+/* Chat bar: expands on focus with JS spring physics (see script) */
+#talk{display:flex;gap:8px;align-items:center;padding:10px 2px calc(10px + env(safe-area-inset-bottom))}
+#text{flex:1;min-width:0;padding:13px 16px;font-size:16px;border-radius:999px;border:2px solid var(--sky);
+outline:none;background:var(--card);color:var(--ink)}
+#text:focus{border-color:var(--accent)}
+#talk .side-btn{transition:opacity .3s,transform .45s cubic-bezier(.34,1.56,.64,1)}
+#talk.focused .side-btn{opacity:0;transform:scale(.6);pointer-events:none;width:0;padding:0;border-width:0;overflow:hidden}
+button.primary{padding:12px 20px;font-size:16px;border:none;border-radius:999px;background:var(--accent);
+color:#fff;font-weight:650;cursor:pointer;min-height:48px;transition:transform .3s cubic-bezier(.34,1.56,.64,1)}
+button.primary:active{transform:scale(.94)}
+button.ghost{background:var(--card);color:var(--ink);border:2px solid var(--sky);border-radius:999px;
+padding:11px 16px;font-size:14px;cursor:pointer;min-height:44px}
+textarea{width:100%;padding:12px;font-size:15px;border-radius:14px;border:2px solid var(--sky);
+outline:none;resize:vertical;background:var(--card);color:var(--ink)}
+input[type=number],input[type=url]{padding:10px;border-radius:12px;border:2px solid var(--sky);
+background:var(--card);color:var(--ink);font-size:15px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0}
+.tabs{display:flex;gap:8px;margin:8px 0}
+.tabs button{flex:1}
+.tabs button.active{background:var(--accent);color:#fff;border-color:var(--accent)}
+.bar{height:12px;background:var(--sky-soft);border-radius:999px;overflow:hidden;margin:3px 0 9px}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--sky),var(--accent));border-radius:999px;
+transition:width .7s cubic-bezier(.34,1.3,.64,1)}
+details.dream{margin:6px 0}details.dream summary{cursor:pointer;padding:10px 4px;min-height:44px}
+progress{width:100%;height:14px;accent-color:var(--accent)}
+@media(max-width:640px){#sidebar{position:fixed;z-index:10;height:100dvh;box-shadow:4px 0 24px rgba(0,0,0,.18)}
+#sidebar.closed{transform:translateX(-260px);margin-left:0}}
+</style></head><body>
+<div id="stars" aria-hidden="true"></div>
+<div id="app">
+<aside id="sidebar">
+ <div class="brand"><svg width="38" height="38" viewBox="0 0 100 100" aria-label="Qumi Q icon"><circle cx="46" cy="46" r="34" fill="none" stroke="#5db9f5" stroke-width="13"/><circle cx="46" cy="46" r="11" fill="#ff8f4d"/><line x1="64" y1="66" x2="88" y2="90" stroke="#ff8f4d" stroke-width="13" stroke-linecap="round"/></svg>
+ <div>Qumi<span style="color:var(--accent)">.</span><small>self-human-model</small></div></div>
+ <nav id="mainnav">
+  <button data-screen="chat" class="active" type="button">Chat</button>
+  <button data-screen="devices" type="button">Connected Devices</button>
+  <button data-screen="statistics" type="button">Statistics</button>
+  <button data-screen="webpage" type="button">Web Page</button>
+  <button data-screen="train" type="button">Train</button>
+  <button data-screen="live" type="button">Live</button>
+  <button data-screen="dreams" type="button">Dreams</button>
+  <button data-screen="diary" type="button">Diary</button>
+  <button data-screen="settings" type="button">Settings</button>
+ </nav>
+ <div class="side-h">Recent chats</div><div id="sessions"><span class="small">loading…</span></div>
+ <div class="side-h">QBits</div><div id="tabs"><span class="small">loading…</span></div>
+</aside>
+<main>
+<header><button id="menu" class="icon-btn" type="button" aria-label="Sidebar">☰</button>
+<h1>Qumi<span class="dot">.</span></h1><div id="stats">waking her up…</div></header>
+
+<section class="screen active" id="screen-chat">
+ <div id="share-row" style="display:none"><div class="row"><button id="share-btn" class="ghost" type="button">Share with Qumi</button><span id="share-status" class="small"></span></div></div>
+ <div id="log"></div>
+ <form id="talk"><button id="upload-btn" class="ghost side-btn" type="button">Upload</button>
+ <input id="text" type="text" autocomplete="off" placeholder="Talk to her…">
+ <button id="mic" class="ghost side-btn" type="button">Mic</button>
+ <button class="primary" type="submit">Say</button></form>
+ <label class="small"><input id="debug" type="checkbox"> debug: confidence / why</label>
+</section>
+
+<section class="screen" id="screen-devices"><div class="card"><h2>Connected Devices</h2>
+<div id="devices" class="small">loading…</div>
+<p class="small">Devices that have reached this server. Workload sharing between devices is not implemented yet — this list is honest presence only.</p></div></section>
+
+<section class="screen" id="screen-statistics"><div class="card"><h2>Statistics</h2>
+<div id="stat-graph"></div><div id="stat-bars"></div><pre id="growth-chart"></pre>
+<div class="row"><button id="eval-go" class="primary" type="button">Run eval (sandbox)</button></div>
+<pre id="eval-bars"></pre></div></section>
+
+<section class="screen" id="screen-webpage"><div class="card"><h2>Web Page</h2>
+<p class="small">Her chat page lives at <a href="/" id="web-link">/</a> and this dashboard at <a href="/dashboard">/dashboard</a>, served by qq itself on all addresses (token-gated off-device).</p>
+<div id="web-info" class="small"></div></div></section>
+
+<section class="screen" id="screen-train"><div class="card"><h2>Train her</h2>
+<div class="tabs"><button id="tab-a" class="ghost active" type="button">Option A · paste text</button>
+<button id="tab-b" class="ghost" type="button">Option B · user:/qumi: pairs</button></div>
+<div id="train-a">
+<textarea id="train-text" rows="6" placeholder="Paste a huge text… she streams it sentence by sentence, checkpoints, and stops with a why-report if a limit hits."></textarea>
+<label class="small">Upload a file to chunk &amp; learn:
+<input id="train-file" type="file" multiple accept=".txt,.md,.markdown,.json,.csv,.rs,.py,.js,.ts,.html,.css,.toml,.yaml,.yml,.xml,.log,text/*,application/json" style="display:block;margin-top:8px;max-width:100%"></label>
+</div>
+<div id="train-b" style="display:none">
+<textarea id="train-pairs" rows="6" placeholder="user: what color is the sky&#10;qumi: sky is blue&#10;user: hi there&#10;qumi: hello friend"></textarea>
+</div>
+<div class="row"><label class="small">epochs <input id="epochs" type="number" value="1" min="1" max="20" style="width:70px"></label>
+<button id="train-go" class="primary" type="button">Train</button>
+<button id="train-cancel" class="ghost" type="button">Cancel</button></div>
+<progress id="train-progress" value="0" max="100" style="display:none"></progress>
+<div id="train-status" class="small"></div>
+<hr><h3>Scrape + train (background, consent-first)</h3>
+<div class="row"><input id="scrape-url" type="url" placeholder="example.com/page (full URL)" style="flex:1;min-width:180px">
+<label class="small"><input id="scrape-consent" type="checkbox"> I consent to her scraping this page and training on it</label>
+<button id="scrape-go" class="ghost" type="button">Scrape + train</button></div>
+<div id="scrape-status" class="small">Off unless you tick consent for this exact page. Background file learning stays off by default.</div>
+</div></section>
+
+<section class="screen" id="screen-live"><div class="card"><h2>Live</h2>
+<div id="live-bars" class="small">loading…</div>
+<div class="row"><button id="sleep-preview" class="ghost" type="button">Preview sleep visuals</button>
+<span class="small">Sleep visuals also turn on by themselves when she is sleepy (qu-melatonin / her own sleep decision).</span></div>
+</div></section>
+
+<section class="screen" id="screen-dreams"><div class="card"><h2>Her dreams</h2>
+<div id="dreams" class="small">loading…</div></div></section>
+
+<section class="screen" id="screen-diary"><div class="card"><h2>Her diary</h2>
+<p class="small">[facts] = system facts · [Qumi fragment] = her generated words</p>
+<pre id="diary-text">loading…</pre></div></section>
+
+<section class="screen" id="screen-settings"><div class="card"><h2>Settings</h2>
+<h3>Appearance</h3>
+<div class="row"><button id="theme-light" class="ghost" type="button">Light</button>
+<button id="theme-dark" class="ghost" type="button">Dark</button>
+<label class="small">accent <input id="accent" type="color" value="#ff8f4d"></label>
+<span class="small">Solid Ember — baby sky blue + softened orange. No liquid glass on phone.</span></div>
+<h3>System prompt (qq.agent/system/prompt/QQ.md)</h3>
+<textarea id="prompt" rows="9"></textarea>
+<div class="row"><button id="prompt-save" class="primary" type="button">Save prompt</button><span id="prompt-status" class="small"></span></div>
+<h3>Learning</h3>
+<label class="small"><input id="bg-learn" type="checkbox"> background file learning (off by default; sensitive files always skipped)</label>
+<div id="settings-info" class="small"></div>
+</div></section>
+</main></div>
+<script>
+const token=new URLSearchParams(location.search).get("token")||"";
+const headers=token?{"Content-Type":"application/json","X-QQ-Token":token}:{"Content-Type":"application/json"};
+const $=id=>document.getElementById(id);
+const log=$("log"),stats=$("stats");
+let target=null;const histories={"":[]};
+// stars for sleep visuals
+for(let i=0;i<90;i++){const s=document.createElement("i");s.style.left=Math.random()*100+"%";
+s.style.top=Math.random()*100+"%";s.style.animationDelay=(Math.random()*2.6)+"s";$("stars").appendChild(s)}
+// appearance: light/dark + accent, persisted locally and on server
+function applyAppearance(theme,accent){document.body.classList.toggle("dark",theme==="dark");
+if(accent){document.documentElement.style.setProperty("--accent",accent);$("accent").value=accent}
+localStorage.setItem("qq-theme",theme);if(accent)localStorage.setItem("qq-accent",accent)}
+applyAppearance(localStorage.getItem("qq-theme")||"light",localStorage.getItem("qq-accent")||"#ff8f4d");
+async function saveSettings(){try{await fetch("/api/settings",{method:"POST",headers,
+body:JSON.stringify({text:JSON.stringify({theme:document.body.classList.contains("dark")?"dark":"light",
+accent:$("accent").value,background_file_learning:$("bg-learn").checked})})})}catch(e){}}
+$("theme-light").onclick=()=>{applyAppearance("light");saveSettings()};
+$("theme-dark").onclick=()=>{applyAppearance("dark");saveSettings()};
+$("accent").oninput=e=>{applyAppearance(document.body.classList.contains("dark")?"dark":"light",e.target.value);saveSettings()};
+$("bg-learn").onchange=saveSettings;
+// sidebar + screens
+$("menu").onclick=()=>$("sidebar").classList.toggle("closed");
+if(innerWidth<640)$("sidebar").classList.add("closed");
+function showScreen(name){document.querySelectorAll(".screen").forEach(s=>s.classList.toggle("active",s.id==="screen-"+name));
+document.querySelectorAll("#mainnav button").forEach(b=>b.classList.toggle("active",b.dataset.screen===name));
+if(innerWidth<640)$("sidebar").classList.add("closed");
+if(name==="statistics"){refreshStats();loadGrowth()} if(name==="devices")loadDevices();
+if(name==="dreams")loadDreams(); if(name==="diary")loadDiary(); if(name==="live")pollLive(); if(name==="settings")loadSettings()}
+document.querySelectorAll("#mainnav button").forEach(b=>b.onclick=()=>showScreen(b.dataset.screen));
+if(location.pathname==="/dashboard")showScreen("statistics");
+// chat rendering with collapsible think tokens
+function renderRich(el,text,thinkField){
+ let think=thinkField||"",visible=text;
+ const m=text.match(/<\|think_s>([\s\S]*?)(?:<\|think_e>|$)/);
+ if(m){think=(think?think+"\n":"")+m[1].trim();visible=text.replace(m[0],"").trim()}
+ if(think){const d=document.createElement("details");d.className="think";
+  const s=document.createElement("summary");s.textContent="thinking";d.appendChild(s);
+  d.appendChild(document.createTextNode(think));el.appendChild(d)}
+ el.appendChild(document.createTextNode(visible||"…"))}
+function add(cls,text,think="",record=true,debug=""){if(record)(histories[target||""]??=[]).push({cls,text,think,debug});
+ const d=document.createElement("div");d.className="msg "+cls;renderRich(d,text,think);log.appendChild(d);
+ if(debug&&$("debug").checked){const x=document.createElement("div");x.className="debug";x.textContent=debug;log.appendChild(x)}
+ log.scrollTop=log.scrollHeight}
+function renderHistory(){log.innerHTML="";for(const m of histories[target||""]||[])add(m.cls,m.text,m.think,false,m.debug||"")}
+// chat bar expand-on-focus: real spring physics (stiffness/damping
+// integrated per frame), not a stiff CSS jump. Side buttons shrink
+// away while focused so small screens stay uncluttered.
+const talk=$("talk"),input=$("text");
+let spring={x:0,v:0,target:0,raf:0};
+function springStep(){const k=0.12,damping=0.78; // under-damped: gentle overshoot
+ const f=k*(spring.target-spring.x);spring.v=(spring.v+f)*damping;spring.x+=spring.v;
+ input.style.flexGrow=(1+spring.x*2.2).toFixed(3);
+ input.style.paddingLeft=(16+spring.x*8)+"px";
+ if(Math.abs(spring.target-spring.x)>0.002||Math.abs(spring.v)>0.002)
+  spring.raf=requestAnimationFrame(springStep)}
+function springTo(t){spring.target=t;cancelAnimationFrame(spring.raf);spring.raf=requestAnimationFrame(springStep)}
+input.addEventListener("focus",()=>{talk.classList.add("focused");springTo(1)});
+input.addEventListener("blur",()=>{talk.classList.remove("focused");springTo(0)});
+talk.addEventListener("submit",async e=>{e.preventDefault();
+ const text=input.value.trim();if(!text)return;input.value="";add("you",text);
+ try{const ep=target?"/api/qbit/"+encodeURIComponent(target)+"/say":"/api/say";
+ const s=await(await fetch(ep,{method:"POST",headers,body:JSON.stringify({text})})).json();
+ add("qumi",s.reply!==undefined?s.reply:"(error: "+(s.error||"?")+")",s.think||"",true,
+  s.confidence!==undefined?("confidence "+s.confidence.toFixed(2)+(s.echo?" · echo":"")+" · "+(s.reason||"")+" · chunks "+s.chunks+" · associations "+(s.associations??"?")):"")}
+ catch(err){add("qumi","(connection lost — is qq serve still running?)")}refreshStats();loadSessions()});
+async function refreshStats(){try{const s=await(await fetch("/api/stats",{headers})).json();
+ stats.textContent="chunks "+s.chunks+" · associations "+s.associations+" · mood "+s.mood.toFixed(2)+" · curiosity "+s.curiosity.toFixed(2);
+ document.body.classList.toggle("sleeping",!!s.sleeping);
+ drawStatGraph(s);drawBars(s)}catch(e){stats.textContent="she is not answering — is qq serve running?"}}
+function drawStatGraph(s){ // SVG bar graph from her real stats (log scale)
+ const rows=[["chunks",s.chunks],["associations",s.associations],["transitions",s.transitions],
+ ["compounds",s.compounds],["exchanges",s.exchanges],["prediction errors",s.prediction_errors]];
+ const max=Math.max(1,...rows.map(r=>Math.log10(1+r[1])));
+ const W=640,H=rows.length*34+10;let svg=`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Qumi statistics bar graph">`;
+ rows.forEach((r,i)=>{const w=Math.max(2,(W-230)*Math.log10(1+r[1])/max),y=8+i*34;
+  svg+=`<text x="0" y="${y+16}" font-size="13" fill="currentColor">${r[0]}</text>`+
+  `<rect x="170" y="${y}" width="${w}" height="20" rx="10" fill="url(#g)"/>`+
+  `<text x="${178+w}" y="${y+16}" font-size="13" fill="currentColor">${r[1]}</text>`});
+ svg+=`<defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#5db9f5"/><stop offset="1" stop-color="#ff8f4d"/></linearGradient></defs></svg>`;
+ $("stat-graph").innerHTML=svg}
+function bar(label,v,max=1){return "<div class=small>"+label+" "+Number(v).toFixed(2)+"</div><div class=bar><i style='width:"+Math.max(0,Math.min(100,100*v/max))+"%'></i></div>"}
+function drawBars(s){$("stat-bars").innerHTML=bar("mood",s.mood+1,2)+bar("curiosity",s.curiosity)+
+ bar("confidence",s.confidence)+bar("energy (device)",s.energy)+bar("qu-melatonin (sleepy)",s.qu_melatonin)+
+ "<div class=small>heartbeat "+s.heartbeat_bpm.toFixed(0)+" bpm-ish · stage "+s.stage+" · birthday "+s.birthday+" ("+s.age+") · last decision "+s.last_decision+(s.sleeping?" · sleeping visuals on":"")+"</div>"}
+async function pollLive(){try{const s=await(await fetch("/api/stats",{headers})).json();
+ const tr=await(await fetch("/api/train/status",{headers})).json();
+ $("live-bars").innerHTML=bar("mood",s.mood+1,2)+bar("curiosity",s.curiosity)+bar("qu-dopamine",s.qu_dopamine)+
+ bar("qu-serotonin",s.qu_serotonin)+bar("qu-cortisol",s.qu_cortisol)+bar("qu-melatonin",s.qu_melatonin)+
+ bar("energy (device)",s.energy)+bar("hunger",s.hunger)+
+ "<div class=small>chunks "+s.chunks+" · associations "+s.associations+" · signals "+s.signals+
+ " · reflex "+s.reflex+" · deliberate "+s.deliberate+"<br>training: "+(tr.running?"running":"idle")+
+ " · "+tr.sentences+" sentences · "+tr.chunks_learned+" chunks"+(tr.stop_reason?" · "+tr.stop_reason:"")+"</div>";
+ document.body.classList.toggle("sleeping",!!s.sleeping)}catch(e){}}
+setInterval(()=>{if($("screen-live").classList.contains("active"))pollLive()},2000);
+$("sleep-preview").onclick=()=>document.body.classList.toggle("sleeping");
+async function loadDevices(){try{const s=await(await fetch("/api/devices",{headers})).json();
+ $("devices").innerHTML=s.devices.length?s.devices.map(d=>"<div>"+d.addr+" · last seen unix "+d.last_seen+"</div>").join(""):"no devices yet";
+ $("web-info").textContent="server session "+s.session+" · "+s.devices.length+" device(s) seen"}catch(e){$("devices").textContent="could not load devices"}}
+async function loadSessions(){try{const s=await(await fetch("/api/sessions",{headers})).json();
+ $("sessions").innerHTML=s.sessions.length?"":"<span class=small>no chats yet</span>";
+ for(const sess of s.sessions){const b=document.createElement("button");b.className="session";b.type="button";
+  b.textContent=sess.id+" · "+sess.lines+" lines";b.title=sess.preview;
+  b.onclick=()=>showScreen("chat");$("sessions").appendChild(b)}}catch(e){}}
+async function loadQBits(){try{const s=await(await fetch("/api/qbits",{headers})).json();
+ const box=$("tabs");box.innerHTML="";
+ const mk=(label,name)=>{const b=document.createElement("button");b.type="button";
+  b.className="qbit-item"+(target===name?" active":"");b.textContent=label;
+  b.onclick=()=>{target=name;$("share-row").style.display=name?"block":"none";
+   input.placeholder=name?("Talk to "+name+"…"):"Talk to her…";renderHistory();loadQBits();showScreen("chat")};
+  box.appendChild(b)};
+ mk("Qumi",null);
+ if(!s.enabled){box.insertAdjacentHTML("beforeend","<div class=small>QBits off (opt-in in setup)</div>");return}
+ for(const q of s.qbits)mk(q.name+" · mood "+q.mood.toFixed(2)+" · chunks "+q.chunks,q.name);
+ if(!s.qbits.length)box.insertAdjacentHTML("beforeend","<div class=small>no QBits yet — qq qbit spawn &lt;name&gt;</div>")}catch(e){}}
+$("share-btn").onclick=async()=>{if(!target)return;const st=$("share-status");st.textContent="sharing…";
+ try{const s=await(await fetch("/api/qbit/"+encodeURIComponent(target)+"/share",{method:"POST",headers})).json();
+ st.textContent=s.error?("error: "+s.error):(target+" → Qumi "+s.qbit_to_qumi_edges+" · Qumi → "+target+" "+s.qumi_to_qbit_edges+" · top: "+s.top_shared)}
+ catch(e){st.textContent="connection lost"}refreshStats()};
+async function loadGrowth(){try{const e=await(await fetch("/api/eval",{headers})).json();
+ $("growth-chart").textContent=e.chart||""}catch(e){}}
+$("eval-go").onclick=async()=>{const s=await(await fetch("/api/eval",{method:"POST",headers})).json();
+ $("eval-bars").textContent=s.bars||"";loadGrowth();refreshStats()};
+async function loadDreams(){try{const s=await(await fetch("/api/dreams",{headers})).json();
+ const box=$("dreams");box.innerHTML=s.dreams.length?"":"no dreams logged yet — she dreams when she decides to sleep";
+ s.dreams.forEach((d,i)=>{const det=document.createElement("details");det.className="dream";
+  const sum=document.createElement("summary");sum.textContent="Dream "+(i+1)+" · "+d.pieces.length+" pieces · brain did "+d.score;
+  det.appendChild(sum);const p=document.createElement("div");p.className="small";
+  p.textContent=d.pieces.join(" → ");det.appendChild(p);box.appendChild(det)})}catch(e){}}
+async function loadDiary(){try{const s=await(await fetch("/api/diary",{headers})).json();
+ $("diary-text").textContent=s.diary||s.error||""}catch(e){}}
+async function loadSettings(){try{const s=await(await fetch("/api/settings",{headers})).json();
+ $("bg-learn").checked=!!s.background_file_learning;
+ $("settings-info").textContent="QBits "+(s.qbits_enabled?"enabled":"off (opt-in)")+" · prompt "+s.prompt_path;
+ const p=await(await fetch("/api/prompt",{headers})).json();$("prompt").value=p.prompt||""}catch(e){}}
+$("prompt-save").onclick=async()=>{try{const s=await(await fetch("/api/prompt",{method:"POST",headers,
+ body:JSON.stringify({text:$("prompt").value})})).json();
+ $("prompt-status").textContent=s.saved?"saved to QQ.md":"error: "+(s.error||"?")}catch(e){$("prompt-status").textContent="connection lost"}};
+// train tabs A/B
+let trainMode="a";
+function setTrainMode(m){trainMode=m;$("train-a").style.display=m==="a"?"block":"none";
+ $("train-b").style.display=m==="b"?"block":"none";
+ $("tab-a").classList.toggle("active",m==="a");$("tab-b").classList.toggle("active",m==="b")}
+$("tab-a").onclick=()=>setTrainMode("a");$("tab-b").onclick=()=>setTrainMode("b");
+const trainStatus=$("train-status");let trainPoll=null,cancelUpload=false;
+async function pollTrain(){try{const s=await(await fetch("/api/train/status",{headers})).json();
+ trainStatus.textContent=(s.running?"training… ":"")+s.sentences+" sentences · "+s.chunks_learned+" chunks · "+s.new_associations+" new associations"+(s.stop_reason?" · "+s.stop_reason:"");
+ if(!s.running&&trainPoll){clearInterval(trainPoll);trainPoll=null;refreshStats()}}catch(e){}}
+async function postTrain(text,path="/api/train"){const r=await fetch(path,{method:"POST",
+ headers:token?{"Content-Type":"text/plain","X-QQ-Token":token}:{"Content-Type":"text/plain"},body:text});
+ const s=await r.json();if(s.error)throw new Error(s.error);return s}
+$("train-go").onclick=async()=>{const epochs=Math.max(1,Math.min(20,+$("epochs").value||1));
+ cancelUpload=false;trainStatus.textContent="training…";trainPoll=setInterval(pollTrain,500);
+ try{if(trainMode==="b"){const s=await postTrain($("train-pairs").value,"/api/train/pairs?epochs="+epochs);
+   trainStatus.textContent="done: "+s.pairs+" pairs × "+s.epochs+" epochs"}
+  else{const s=await postTrain($("train-text").value,"/api/train?epochs="+epochs);
+   trainStatus.textContent="done: "+s.sentences+" sentences, "+s.chunks_learned+" chunks — "+s.stop_reason}}
+ catch(e){trainStatus.textContent="stopped: "+e.message}
+ if(trainPoll){clearInterval(trainPoll);trainPoll=null}refreshStats()};
+$("train-cancel").onclick=async()=>{cancelUpload=true;
+ await fetch("/api/train/cancel",{method:"POST",headers});
+ trainStatus.textContent="cancelling… she stops cleanly and says why"};
+$("upload-btn").onclick=()=>{showScreen("train");setTrainMode("a");$("train-file").click()};
+$("train-file").addEventListener("change",async e=>{
+ const files=[...e.target.files];if(!files.length)return;cancelUpload=false;
+ const prog=$("train-progress");prog.style.display="block";trainPoll=setInterval(pollTrain,500);
+ let totalSent=0,totalChunks=0,why="";
+ for(const f of files){let offset=0,carry="";const SLICE=64*1024;
+  while(offset<f.size&&!cancelUpload){
+   const slice=await f.slice(offset,offset+SLICE).text();offset+=SLICE;
+   let text=carry+slice;carry="";
+   if(offset<f.size){const cut=Math.max(text.lastIndexOf("\n"),text.lastIndexOf(". "));
+     if(cut>0){carry=text.slice(cut+1);text=text.slice(0,cut+1)}}
+   if(text.trim()){try{const s=await postTrain(text);totalSent+=s.sentences;totalChunks+=s.chunks_learned;why=s.stop_reason||"";
+     if(why.startsWith("limit-")){cancelUpload=true;why+=" — stopped the rest so she can digest";break}}
+     catch(err){why="stopped: "+err.message;cancelUpload=true;break}}
+   prog.value=Math.round(100*Math.min(offset,f.size)/f.size);
+   trainStatus.textContent="chunking "+f.name+"… "+Math.min(offset,f.size)+"/"+f.size+" bytes · "+totalSent+" sentences · "+totalChunks+" chunks"}
+  if(carry.trim()&&!cancelUpload){try{const s=await postTrain(carry);totalSent+=s.sentences;totalChunks+=s.chunks_learned;why=s.stop_reason||why}catch(err){why="stopped: "+err.message}}}
+ trainStatus.textContent=(cancelUpload?"upload stopped — ":"upload done — ")+totalSent+" sentences, "+totalChunks+" chunks learned"+(why?" · "+why:"");
+ if(trainPoll){clearInterval(trainPoll);trainPoll=null}refreshStats();e.target.value=""});
+$("scrape-go").onclick=async()=>{const url=$("scrape-url").value.trim();
+ if(!url){$("scrape-status").textContent="paste a URL first";return}
+ if(!$("scrape-consent").checked){$("scrape-status").textContent="consent checkbox required — she does not scrape without it";return}
+ $("scrape-status").textContent="scraping + training in background…";
+ try{const s=await postTrain(url,"/api/train/scrape?consent=1");
+  $("scrape-status").textContent=s.error?("error: "+s.error):("done: kept "+s.sentences_kept+" sentences, learned "+s.chunks_learned+" chunks from "+s.source)}
+ catch(e){$("scrape-status").textContent="stopped: "+e.message}refreshStats()};
+const mic=$("mic"),Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
+mic.onclick=()=>{if(window.QumiNative&&QumiNative.startMic){QumiNative.startMic();return}
+ if(!Rec){mic.textContent="No mic";return}const r=new Rec();
+ r.onresult=e=>{input.value=e.results[0][0].transcript};r.start()};
+$("debug").onchange=renderHistory;
+loadQBits();loadSessions();loadDevices();refreshStats();
+const h=location.hash.replace("#","");if(["live","train","statistics","devices","dreams","diary","settings","webpage"].includes(h))showScreen(h);
+</script></body></html>

@@ -184,7 +184,7 @@ pub fn termux_setup(store: &Store, env: &HashMap<String, String>) -> std::io::Re
     store.config_set("serve_port", "7777")?;
     store.config_set("tui_width", "44")?; // phone screen fit
     store.config_set("train_max_rss_mb", if low_ram { "256" } else { "512" })?;
-    store.config_set("train_max_new_associations", if low_ram { "8000" } else { "20000" })?;
+    store.config_set("train_max_new_associations", "8000")?;
     if low_ram {
         // Heavy features off by default on low RAM.
         store.config_set("pc_enabled", "false")?;

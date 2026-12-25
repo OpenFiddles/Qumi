@@ -1,6 +1,6 @@
 [package]
 name = "qq"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2021"
 description = "Qumi — a tiny self-human-model. One binary, born on your device."
 license = "GPL-3.0-or-later"

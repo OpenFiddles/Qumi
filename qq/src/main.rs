@@ -6,6 +6,7 @@
 //! Her spoken tokens are generated from learned associations only —
 //! UI labels below are the shell talking, never Qumi's lines.
 
+mod agent;
 mod autonomy;
 mod body;
 mod brain;
@@ -15,6 +16,7 @@ mod diary;
 mod files;
 mod growth;
 mod life;
+mod model;
 mod neurons;
 mod qbits;
 mod senses;
@@ -40,6 +42,16 @@ fn data_dir(args: &[String]) -> PathBuf {
         }
         i += 1;
     }
+    // Portable desktop: qq.data/ beside the exe (or --portable)
+    // wins over QUMI_HOME/~/.qumi. Explicit --data-dir wins overall.
+    let portable_flag = args.iter().any(|a| a == "--portable");
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            if let Some(dir) = agent::portable_dir(exe_dir, portable_flag) {
+                return dir;
+            }
+        }
+    }
     if let Ok(p) = std::env::var("QUMI_HOME") {
         return PathBuf::from(p);
     }
@@ -48,16 +60,60 @@ fn data_dir(args: &[String]) -> PathBuf {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // v0.6.1 native crash capture: panic hook appends to crash.log
+    // (QQ_CRASH_LOG or <data-dir>/crash.log) before abort, so
+    // Settings can show why libqq.so died. OOM/SIGKILL can't be
+    // hooked — Android side logs exit/stderr for those.
+    {
+        let args0: Vec<String> = std::env::args().skip(1).collect();
+        let crash_path = std::env::var("QQ_CRASH_LOG")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| data_dir(&args0).join("crash.log"));
+        std::panic::set_hook(Box::new(move |info| {
+            let msg = format!(
+                "panic unix={} thread={:?} location={} payload={}\n",
+                life::now_unix(),
+                std::thread::current().name().unwrap_or("?"),
+                info.location().map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+                    .unwrap_or_else(|| "unknown".into()),
+                info.payload().downcast_ref::<&str>().map(|s| s.to_string())
+                    .or_else(|| info.payload().downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "non-string panic".into()),
+            );
+            eprint!("{msg}");
+            if let Some(parent) = crash_path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            use std::io::Write as _;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&crash_path) {
+                let _ = f.write_all(msg.as_bytes());
+            }
+        }));
+    }
+    // Stack guard: run on a 32MB-stack thread.
+    let child = std::thread::Builder::new()
+        .name("qumi-main".into())
+        .stack_size(32 * 1024 * 1024)
+        .spawn(real_main)
+        .expect("spawn qumi main thread");
+    if child.join().is_err() {
+        std::process::exit(101);
+    }
+}
+
+fn real_main() {
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let store = store::Store::new(data_dir(&raw_args));
+    // --portable is consumed by data_dir; strip it for subcommands.
+    let args: Vec<String> = raw_args.into_iter().filter(|a| a != "--portable").collect();
     let cmd = args.first().map(|s| s.as_str()).unwrap_or("talk");
-    let store = store::Store::new(data_dir(&args));
 
     match cmd {
         "setup" => setup_qumi(&store, &args),
         "stats" => {
             ensure_born(&store);
             let brain = store.load().expect("load Qumi");
-            println!("{SKY}Qumi{RESET} (self-human-model, heartbeat 0.6.0)");
+            println!("{SKY}Qumi{RESET} (self-human-model, heartbeat 0.6.1)");
             if let Some(birthday) = store.birthday_unix() {
                 println!("  birthday     : {} ({})",
                     store::format_date(birthday),
@@ -116,6 +172,10 @@ fn main() {
                 brain.body.qu_dopamine, brain.body.qu_serotonin, brain.body.qu_cortisol, brain.body.qu_melatonin);
             println!("  metabolism   : energy {:.2} hunger {:.2}", brain.body.energy, brain.body.hunger());
             println!("  home         : {}", store.dir.display());
+            println!("  brain size   : {:.2} MB", agent::dir_size_bytes(&store.dir) as f64 / 1_048_576.0);
+            if let Some(warning) = agent::brain_size_warning(&store) {
+                println!("  {warning}");
+            }
         }
         "say" => {
             ensure_born(&store);
@@ -180,10 +240,36 @@ fn main() {
             }
         }
         "body" => body_qumi(&store, &args),
+        "doctor" => {
+            ensure_born(&store);
+            let _ = agent::ensure_agent_layout(&store);
+            let brain = store.load().expect("load Qumi");
+            print!("{}", agent::doctor(&store, &brain));
+        }
+        "model" => model_qumi(&store, &args),
+        "datasets" => datasets_qumi(&store, &args),
+        "memory" => memory_qumi(&store, &args),
+        "sessions" => {
+            ensure_born(&store);
+            println!("{SKY}recent chats{RESET} (session id · lines · preview)");
+            let sessions = agent::list_sessions(&store, 20);
+            if sessions.is_empty() {
+                println!("  none yet — talk to her: qq");
+            }
+            for (id, preview, lines) in sessions {
+                println!("  {id} · {lines} lines · {preview}");
+            }
+            if qbits::qbits_enabled(&store) {
+                println!("QBits: {}", qbits::list_qbits(&store).join(", "));
+            } else {
+                println!("QBits: off (opt-in only: qq setup --qbits)");
+            }
+        }
+        "icon" => println!("{}", agent::q_icon(true)),
         "talk" => talk(&store),
         "help" | "--help" | "-h" => {
             println!("qq — Qumi, one tiny package");
-            println!("  qq setup [--qbits] generate her files on this device (no bloat);");
+            println!("  qq setup [--qbits] [--datasets] generate her files + qq.agent layout;");
             println!("                    --qbits enables QBit siblings (off by default)");
             println!("  qq                talk to her (TUI)");
             println!("  qq say \"...\"      say one thing, she learns + replies");
@@ -196,14 +282,16 @@ fn main() {
             println!("  qq import <file.neurons>");
             println!("                    restore her from a .neurons file");
             println!("                    (--force over an existing Qumi, backs her up first)");
-            println!("  qq serve [--port N] [--lan]");
-            println!("                    talk to her through a local website");
-            println!("                    (default http://127.0.0.1:7777, this device only;");
-            println!("                    --lan = local network + access token)");
+            println!("  qq serve [--port N] [--local]");
+            println!("                    talk to her through a website + /dashboard");
+            println!("                    (default: all addresses 0.0.0.0 + access token;");
+            println!("                    --local = 127.0.0.1 only, no token)");
             println!("  qq daemon [--tick-secs N] [--ticks N]");
             println!("                    background presence: she decides sleep/dream/nudge herself");
             println!("                    (systemd/Termux:Boot files generated by qq setup, not installed)");
-            println!("  qq train <file|-> [--resume]  feed her a huge text, streamed + checkpointed");
+            println!("  qq train <file|-> [--epochs N] [--pairs] [--background] [--ram-percent 40]");
+            println!("                    feed her a huge text (option A) or user:/qumi: pairs (option B, --pairs)");
+            println!("  qq train --scrape <url> --consent [--background]  scrape+train, consent-first");
             println!("  qq train --status last training report + why it stopped + resume offer");
             println!("  qq train --cancel stop a running training cleanly (she reports why)");
             println!("  qq sleep          FORCE only: she normally decides herself (daemon/TUI/GUI)");
@@ -231,7 +319,16 @@ fn main() {
             println!("  qq ask-tool <name> \"...\"  ask a registered tool (Buffy/ChatGPT entry), learn from answer");
             println!("  qq sync export [path]  export .neurons with sync metadata (device/version/episodes)");
             println!("  qq sync import <file.neurons> --merge|--replace  conflict-safe sync (backup first)");
+            println!("  qq doctor         health checks: layout, datasets, RAM, brain size");
+            println!("  qq datasets [yn|english|math|all]  teach initial data files (qq.agent/knowledge/)");
+            println!("  qq model list|pull <owner/name> [file.gguf] [--compress]|add <file.gguf> [--compress]");
+            println!("  qq model inspect <file.gguf>|compress <in> <out>|decompress <in> <out>");
+            println!("                    GGUF/HF scaffolding — full llama inference NOT implemented");
+            println!("  qq memory list|short <title> <text>|long <name> <text>  qq.agent brain memories");
+            println!("  qq sessions       recent chats (session ids) + QBits menu");
+            println!("  qq icon           her Q icon as ANSI art");
             println!("  --data-dir PATH   where she lives (default ~/.qumi, or $QUMI_HOME)");
+            println!("  --portable        use qq.data/ beside the exe (also auto if it exists)");
         }
         other => {
             eprintln!("unknown command: {other} (try: qq help)");
@@ -307,8 +404,18 @@ fn talk(store: &store::Store) {
         }
         let _ = store.save(&brain);
     }
+    println!("{}", agent::q_icon(true));
+    let session_id = agent::new_uuid();
+    println!("{DIM}session {session_id} · /sessions recent chats · /qbits sibling menu{RESET}");
+    let recent = agent::list_sessions(store, 5);
+    if !recent.is_empty() {
+        println!("{DIM}recent chats:{RESET}");
+        for (id, _preview, lines) in &recent {
+            println!("{DIM}  {id} · {lines} lines{RESET}");
+        }
+    }
     println!("{SKY}╭─ Qumi ─────────────────────────────╮{RESET}");
-    println!("{SKY}│{RESET} self-human-model · heartbeat 0.6.0 {SKY}│{RESET}");
+    println!("{SKY}│{RESET} self-human-model · heartbeat 0.6.1 {SKY}│{RESET}");
     println!(
         "{SKY}│{RESET} {DIM}chunks {} · associations {} · episodes {}{RESET} {SKY}│{RESET}",
         brain.nodes.len(),
@@ -409,6 +516,21 @@ fn talk(store: &store::Store) {
             }
             continue;
         }
+        if line == "/sessions" {
+            for (id, preview, lines) in agent::list_sessions(store, 10) {
+                println!("{DIM}  {id} · {lines} lines · {preview}{RESET}");
+            }
+            continue;
+        }
+        if line == "/qbits" {
+            if qbits::qbits_enabled(store) {
+                println!("{DIM}QBits: {} — /qbit <name> switches, /qumi switches back{RESET}",
+                    qbits::list_qbits(store).join(", "));
+            } else {
+                println!("{DIM}QBits are off (opt-in only: qq setup --qbits){RESET}");
+            }
+            continue;
+        }
         if line == "/diary" {
             match diary::diary(store, &mut brain, 3) {
                 Ok(entries) => print!("{DIM}([facts] system facts · [Qumi fragment] her generated words){RESET}\n{entries}"),
@@ -426,7 +548,9 @@ fn talk(store: &store::Store) {
         }
         match &target {
             None => {
-                respond(&mut brain, line, true);
+                agent::record_session_line(store, &session_id, "you", line);
+                let reply = respond(&mut brain, line, true);
+                agent::record_session_line(store, &session_id, "qumi", &reply.join(" "));
                 if let Err(e) = store.save(&brain) {
                     eprintln!("{DIM}(could not save her memory: {e}){RESET}");
                 }
@@ -518,6 +642,7 @@ fn positionals(args: &[String]) -> (Vec<String>, bool) {
     while i < args.len() {
         match args[i].as_str() {
             "--data-dir" => i += 2,
+            "--portable" => i += 1,
             "--force" => {
                 force = true;
                 i += 1;
@@ -584,11 +709,14 @@ fn import_neurons(store: &store::Store, args: &[String]) {
     }
 }
 
-/// `qq serve [--port N] [--lan]` — her local website.
+/// `qq serve [--port N] [--local]` — her website + /dashboard.
+/// Default binds ALL addresses (0.0.0.0) with a token so her other
+/// devices can reach her; --local is this-device-only, no token.
+/// --lan is kept as a legacy alias for the default.
 fn serve_qumi(store: &store::Store, args: &[String]) {
     ensure_born(store);
     let mut port = serve::DEFAULT_PORT;
-    let mut lan = false;
+    let mut local_only = false;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -597,14 +725,18 @@ fn serve_qumi(store: &store::Store, args: &[String]) {
                 match args.get(i + 1).and_then(|v| v.parse::<u16>().ok()) {
                     Some(p) => port = p,
                     None => {
-                        eprintln!("usage: qq serve [--port N] [--lan]");
+                        eprintln!("usage: qq serve [--port N] [--local]");
                         std::process::exit(2);
                     }
                 }
                 i += 2;
             }
             "--lan" => {
-                lan = true;
+                local_only = false;
+                i += 1;
+            }
+            "--local" => {
+                local_only = true;
                 i += 1;
             }
             other => {
@@ -615,7 +747,7 @@ fn serve_qumi(store: &store::Store, args: &[String]) {
     }
     // serve() needs ownership of the store; rebuild from the same dir.
     let owned = store::Store::new(store.dir.clone());
-    if let Err(e) = serve::serve(owned, port, lan) {
+    if let Err(e) = serve::serve(owned, port, local_only) {
         eprintln!("serve failed: {e}");
         std::process::exit(1);
     }
@@ -900,6 +1032,9 @@ fn bake_qumi(store: &store::Store, args: &[String]) {
 /// default — only if the user enabled them during setup, via
 /// --qbits or the interactive prompt on a tty.
 fn setup_qumi(store: &store::Store, args: &[String]) {
+    if args.iter().any(|a| a == "--datasets") {
+        // handled after setup below via datasets_qumi
+    }
     let want_qbits = args.iter().any(|a| a == "--qbits");
     let no_qbits = args.iter().any(|a| a == "--no-qbits");
     match store.setup() {
@@ -938,6 +1073,11 @@ fn setup_qumi(store: &store::Store, args: &[String]) {
             "QBits {} on this device (change with qq setup --qbits / --no-qbits).",
             if qbits::qbits_enabled(store) { "enabled" } else { "off" }
         );
+    }
+    if args.iter().any(|a| a == "--datasets") {
+        datasets_qumi(store, &["datasets".to_string(), "all".to_string()]);
+    } else {
+        println!("Initial datasets are in qq.agent/knowledge/ as data files; teach them with: qq datasets all");
     }
 }
 
@@ -1048,8 +1188,75 @@ fn train_qumi(store: &store::Store, args: &[String]) {
         print!("{SKY}qq train --status{RESET}\n{}", train::train_status(store, &brain));
         return;
     }
+    // Background: re-exec self without --background, log in the
+    // dedicated temp dir (qq.agent/cache/tmp), return immediately.
+    if args.iter().any(|a| a == "--background") {
+        let tmp = agent::ensure_temp_dir(store).expect("temp dir");
+        let log_path = tmp.join(format!("train-{}.log", life::now_unix()));
+        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("qq"));
+        let child_args: Vec<String> = args
+            .iter()
+            .filter(|a| *a != "--background")
+            .cloned()
+            .collect();
+        let log = std::fs::File::create(&log_path).expect("train log");
+        let log_err = log.try_clone().expect("train log");
+        match std::process::Command::new(&exe)
+            .args(&child_args)
+            .arg("--data-dir")
+            .arg(&store.dir)
+            .stdout(log)
+            .stderr(log_err)
+            .spawn()
+        {
+            Ok(child) => {
+                println!(
+                    "{SKY}qq train{RESET} running in background (pid {}) · temp {} · log {} · cancel: qq train --cancel · status: qq train --status",
+                    child.id(),
+                    tmp.display(),
+                    log_path.display()
+                );
+                return;
+            }
+            Err(e) => {
+                eprintln!("background train failed to start: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+    // Scrape+train: consent-first, explicit flag per run.
+    if let Some(pos) = args.iter().position(|a| a == "--scrape") {
+        let Some(url) = args.get(pos + 1) else {
+            eprintln!("usage: qq train --scrape <url> --consent [--background]");
+            std::process::exit(2);
+        };
+        if !args.iter().any(|a| a == "--consent") {
+            eprintln!("scrape+train needs --consent (her person agrees to this exact page). Nothing fetched.");
+            std::process::exit(2);
+        }
+        let mut brain = load_brain(store);
+        println!("{SKY}qq train{RESET} scrape+train {url} (consent given)");
+        match scrape::fetch(url) {
+            Ok(bytes) => {
+                let text = scrape::html_to_text(&String::from_utf8_lossy(&bytes));
+                let report = scrape::learn_from_text(&mut brain, &text, url);
+                store.save(&brain).expect("save Qumi");
+                println!(
+                    "kept {} of {} sentences, learned {} chunks; page discarded, source recorded",
+                    report.sentences_kept, report.sentences_seen, report.chunks_learned
+                );
+            }
+            Err(e) => {
+                eprintln!("scrape failed: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let mut limits = train::TrainLimits::from_config(store);
     let mut resume = false;
+    let mut epochs: usize = 1;
+    let mut pairs_mode = false;
     let mut source: Option<String> = None;
     let mut i = 1;
     while i < args.len() {
@@ -1077,6 +1284,28 @@ fn train_qumi(store: &store::Store, args: &[String]) {
                     args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(0);
                 i += 2;
             }
+            "--epochs" => {
+                epochs = args
+                    .get(i + 1)
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(1)
+                    .clamp(1, 20);
+                i += 2;
+            }
+            "--pairs" => {
+                pairs_mode = true;
+                i += 1;
+            }
+            "--ram-percent" => {
+                let pct: u64 = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(40);
+                if let Some(budget) = agent::ram_budget_mb(pct) {
+                    limits.max_rss_mb = budget;
+                    println!("RAM guard: {pct}% of total = {budget} MB RSS budget (training cancels past it)");
+                } else {
+                    println!("RAM guard: total RAM unknown on this OS — percent budget cannot be proven; keeping RSS cap {} MB", limits.max_rss_mb);
+                }
+                i += 2;
+            }
             other => {
                 source = Some(other.to_string());
                 i += 1;
@@ -1084,10 +1313,42 @@ fn train_qumi(store: &store::Store, args: &[String]) {
         }
     }
     let Some(source) = source else {
-        eprintln!("usage: qq train <file|-> [--resume] [--max-seconds N] [--max-new-associations N] [--max-rss-mb N] [--chunks-per-sec N]");
+        eprintln!("usage: qq train <file|-> [--epochs N] [--pairs] [--background] [--ram-percent 40] [--resume]");
+        eprintln!("       qq train --scrape <url> --consent [--background]");
         eprintln!("       qq train --status | qq train --cancel");
         std::process::exit(2);
     };
+    // 40% RAM rule by default when total RAM is known and the
+    // configured cap is looser than the budget.
+    if let Some(budget) = agent::ram_budget_mb(40) {
+        if limits.max_rss_mb == 0 || limits.max_rss_mb > budget {
+            limits.max_rss_mb = budget;
+        }
+    }
+    if agent::over_ram_budget(40) == Some(true) {
+        println!("RAM guard: qq RSS already over 40% of total RAM — training cancelled before starting (40% rule).");
+        return;
+    }
+    if pairs_mode {
+        let text = if source == "-" {
+            use std::io::Read as _;
+            let mut buf = String::new();
+            let _ = std::io::stdin().read_to_string(&mut buf);
+            buf
+        } else {
+            match std::fs::read_to_string(&source) {
+                Ok(t) => t,
+                Err(e) => {
+                    eprintln!("train --pairs: {e}");
+                    std::process::exit(1);
+                }
+            }
+        };
+        let (pairs, epochs) = agent::train_pairs(&mut brain, &text, epochs);
+        store.save(&brain).expect("save Qumi");
+        println!("{SKY}qq train{RESET} option B: {pairs} user:/qumi: pairs × {epochs} epochs learned");
+        return;
+    }
     {
         let p = body::proprioception(store);
         body::feel_body(&mut brain.body, &p);
@@ -1104,7 +1365,7 @@ fn train_qumi(store: &store::Store, args: &[String]) {
         "{SKY}qq train{RESET} {source} — streamed in chunks, checkpointed, watchdog on (Ctrl-C or `qq train --cancel` stops cleanly; she reports why)"
     );
     let mut last_print = std::time::Instant::now();
-    let progress = |p: &train::TrainProgress| {
+    let mut progress = |p: &train::TrainProgress| {
         if last_print.elapsed().as_millis() >= 500 || !p.running {
             last_print = std::time::Instant::now();
             let total = p
@@ -1127,8 +1388,8 @@ fn train_qumi(store: &store::Store, args: &[String]) {
             );
         }
     };
-    let result = if source == "-" {
-        train::train_stdin(store, &mut brain, &limits, None, progress)
+    let mut result = if source == "-" {
+        train::train_stdin(store, &mut brain, &limits, None, &mut progress)
     } else {
         train::train_file(
             store,
@@ -1137,9 +1398,29 @@ fn train_qumi(store: &store::Store, args: &[String]) {
             resume,
             &limits,
             None,
-            progress,
+            &mut progress,
         )
     };
+    // Extra epochs: fresh passes over the file (stdin can't rewind).
+    if source != "-" {
+        for epoch in 2..=epochs {
+            if result.is_err() {
+                break;
+            }
+            println!("  epoch {epoch}/{epochs}");
+            result = train::train_file(
+                store,
+                &mut brain,
+                std::path::Path::new(&source),
+                false,
+                &limits,
+                None,
+                &mut progress,
+            );
+        }
+    } else if epochs > 1 {
+        println!("{DIM}epochs>1 needs a file (stdin cannot rewind); ran 1 epoch{DIM}", DIM = DIM);
+    }
     match result {
         Ok(report) => {
             let p = &report.progress;
@@ -1522,5 +1803,211 @@ fn learn_files_qumi(store: &store::Store, args: &[String]) {
                 r.scanned, r.learned_files, r.chunks_learned, r.skipped_sensitive, r.skipped_unchanged, r.stop_reason);
         }
         Err(e) => { eprintln!("learn-files failed: {e}"); std::process::exit(1); }
+    }
+}
+
+
+/// `qq datasets [yn|english|math|all]` — teach initial DATA files.
+fn datasets_qumi(store: &store::Store, args: &[String]) {
+    ensure_born(store);
+    let which = args.get(1).map(|s| s.as_str()).unwrap_or("all");
+    if !matches!(which, "yn" | "english" | "math" | "all") {
+        eprintln!("usage: qq datasets [yn|english|math|all]");
+        std::process::exit(2);
+    }
+    let mut brain = load_brain(store);
+    match agent::learn_initial_datasets(store, &mut brain, which) {
+        Ok(report) => {
+            store.save(&brain).expect("save Qumi");
+            println!(
+                "{SKY}qq datasets{RESET} {which}: Y/N {} words · english {} rows · math {} rows · {} chunks learned (data files in qq.agent/knowledge/, editable)",
+                report.yn_words, report.english_rows, report.math_rows, report.chunks_learned
+            );
+        }
+        Err(e) => {
+            eprintln!("datasets failed: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `qq memory list|short <title> <text...>|long <name> <text...>`
+fn memory_qumi(store: &store::Store, args: &[String]) {
+    ensure_born(store);
+    let (pos, _force) = positionals(args);
+    match pos.first().map(|s| s.as_str()) {
+        Some("short") => {
+            let title = pos.get(1).cloned().unwrap_or_else(|| "note".into());
+            let body = pos[2.min(pos.len())..].join(" ");
+            match agent::write_short_memory(store, &title, &body) {
+                Ok(path) => println!("short memory → {}", path.display()),
+                Err(e) => { eprintln!("memory failed: {e}"); std::process::exit(1); }
+            }
+        }
+        Some("long") => {
+            let name = pos.get(1).cloned().unwrap_or_else(|| "memory".into());
+            let body = pos[2.min(pos.len())..].join(" ");
+            match agent::write_long_memory(store, &name, &body) {
+                Ok(path) => println!("long memory → {}", path.display()),
+                Err(e) => { eprintln!("memory failed: {e}"); std::process::exit(1); }
+            }
+        }
+        _ => {
+            let (short, long) = agent::list_memories(store);
+            println!("{SKY}qq memory{RESET}");
+            println!("  short_mem ({} active, max {}): {}", short.len(), agent::short_mem_max(store), short.join(", "));
+            println!("  long_mem ({}): {}", long.len(), long.join(", "));
+        }
+    }
+}
+
+/// `qq model ...` — GGUF/HF scaffolding, honest about inference.
+fn model_qumi(store: &store::Store, args: &[String]) {
+    ensure_born(store);
+    let _ = agent::ensure_agent_layout(store);
+    let compress = args.iter().any(|a| a == "--compress");
+    let (pos, _force) = positionals(args);
+    let pos: Vec<String> = pos.into_iter().filter(|a| a != "--compress").collect();
+    match pos.first().map(|s| s.as_str()) {
+        Some("list") | None => {
+            let models = model::list_models(store);
+            println!("{SKY}qq model list{RESET} ({})", model::models_dir(store).display());
+            if models.is_empty() {
+                println!("  none yet — qq model pull <owner/name> <file.gguf> or qq model add <file.gguf>");
+            }
+            for m in models {
+                println!(
+                    "  {} · {} · {:.1} MB{} · {}",
+                    m.name,
+                    m.file,
+                    m.bytes as f64 / 1_048_576.0,
+                    if m.compressed { " (chunk-compressed)" } else { "" },
+                    m.source
+                );
+            }
+            println!("{DIM}note: {}{RESET}", model::INFERENCE_NOTE);
+        }
+        Some("pull") => {
+            let Some(repo) = pos.get(1) else {
+                eprintln!("usage: qq model pull <owner/name> <file.gguf> [--compress]");
+                std::process::exit(2);
+            };
+            let repo = match model::validate_hf_repo(repo) {
+                Ok(r) => r,
+                Err(e) => { eprintln!("{e}"); std::process::exit(2); }
+            };
+            let Some(file) = pos.get(2) else {
+                // No file named: show the API endpoint + how to pick.
+                // Listing siblings needs HTTPS (tls build) — try the
+                // scrape fetcher and report honestly either way.
+                println!("{SKY}qq model pull{RESET} {repo}");
+                println!("  api: {}", model::hf_api_url(&repo));
+                match scrape::fetch(&model::hf_api_url(&repo)) {
+                    Ok(bytes) => {
+                        let text = String::from_utf8_lossy(&bytes);
+                        let mut found = Vec::new();
+                        for part in text.split("\"rfilename\":\"").skip(1) {
+                            if let Some(name) = part.split('"').next() {
+                                if name.ends_with(".gguf") {
+                                    found.push(name.to_string());
+                                }
+                            }
+                        }
+                        if found.is_empty() {
+                            println!("  no .gguf files listed in that repo");
+                        } else {
+                            println!("  .gguf files:");
+                            for f in found.iter().take(20) {
+                                println!("    qq model pull {repo} {f}");
+                            }
+                        }
+                    }
+                    Err(e) => println!("  could not list files: {e}"),
+                }
+                println!("{DIM}token: only if you supply HF_TOKEN env for gated models; never stored{RESET}");
+                return;
+            };
+            println!(
+                "{SKY}qq model pull{RESET} {} (token: {})",
+                model::hf_resolve_url(&repo, file),
+                if model::hf_token_from_env().is_some() { "from env" } else { "none" }
+            );
+            match model::pull_hf_model(store, &repo, file, compress) {
+                Ok(entry) => println!(
+                    "pulled {} · {:.1} MB{} → qq.agent/models/{}/{}",
+                    entry.name,
+                    entry.bytes as f64 / 1_048_576.0,
+                    if entry.compressed { " (chunk-compressed)" } else { "" },
+                    entry.name,
+                    entry.file
+                ),
+                Err(e) => { eprintln!("model pull failed: {e}"); std::process::exit(1); }
+            }
+            println!("{DIM}note: {}{RESET}", model::INFERENCE_NOTE);
+        }
+        Some("add") => {
+            let Some(path) = pos.get(1) else {
+                eprintln!("usage: qq model add <file.gguf> [--compress]");
+                std::process::exit(2);
+            };
+            match model::add_local_model(store, std::path::Path::new(path), compress) {
+                Ok(entry) => println!(
+                    "added {} · {:.1} MB{} → qq.agent/models/{}/{}",
+                    entry.name,
+                    entry.bytes as f64 / 1_048_576.0,
+                    if entry.compressed { " (chunk-compressed)" } else { "" },
+                    entry.name,
+                    entry.file
+                ),
+                Err(e) => { eprintln!("model add failed: {e}"); std::process::exit(1); }
+            }
+        }
+        Some("inspect") => {
+            let Some(path) = pos.get(1) else {
+                eprintln!("usage: qq model inspect <file.gguf>");
+                std::process::exit(2);
+            };
+            match model::inspect_gguf_file(std::path::Path::new(path)) {
+                Ok(header) => print!("{SKY}qq model inspect{RESET} {path}\n{}", model::gguf_summary(&header)),
+                Err(e) => { eprintln!("inspect failed: {e}"); std::process::exit(1); }
+            }
+        }
+        Some("compress") => {
+            let (Some(input), Some(output)) = (pos.get(1), pos.get(2)) else {
+                eprintln!("usage: qq model compress <in> <out.quChunk>");
+                std::process::exit(2);
+            };
+            match model::compress_file(std::path::Path::new(input), std::path::Path::new(output), 1024 * 1024) {
+                Ok(r) => println!(
+                    "compressed {} → {} bytes in {} chunks → {output}",
+                    r.original_bytes, r.stored_bytes, r.chunks
+                ),
+                Err(e) => { eprintln!("compress failed: {e}"); std::process::exit(1); }
+            }
+        }
+        Some("decompress") => {
+            let (Some(input), Some(output)) = (pos.get(1), pos.get(2)) else {
+                eprintln!("usage: qq model decompress <in.quChunk> <out>");
+                std::process::exit(2);
+            };
+            match model::decompress_file(std::path::Path::new(input), std::path::Path::new(output)) {
+                Ok(r) => println!(
+                    "decompressed {} chunks → {} bytes → {output}",
+                    r.chunks, r.original_bytes
+                ),
+                Err(e) => { eprintln!("decompress failed: {e}"); std::process::exit(1); }
+            }
+        }
+        Some("demo-file") => {
+            let path = pos.get(1).cloned().unwrap_or_else(|| "demo.gguf".into());
+            match std::fs::write(&path, model::synthetic_gguf()) {
+                Ok(()) => println!("wrote synthetic GGUF header file → {path} (test fixture, no weights)"),
+                Err(e) => { eprintln!("demo-file failed: {e}"); std::process::exit(1); }
+            }
+        }
+        Some(other) => {
+            eprintln!("unknown model command: {other} (try: qq help)");
+            std::process::exit(2);
+        }
     }
 }

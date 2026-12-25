@@ -198,6 +198,10 @@ pub struct Brain {
     /// Her body v0.5: nervous signals, hormones, metabolism,
     /// immune quarantine, sleep phases (functional analogies).
     pub body: Body,
+    /// Data-driven Y/N valence (word -> -1..1). Born from SEED,
+    /// extended by qq.agent/knowledge/Y_N.quKnowledge (DATA file,
+    /// not baked logic) and persisted in .quThink valence= lines.
+    pub valence: HashMap<String, f32>,
     rng_state: u64,
 }
 
@@ -214,6 +218,7 @@ impl Brain {
                 word.to_string(),
                 Node::new(valence.abs(), 0),
             );
+            brain.valence.insert(word.to_string(), *valence);
         }
         brain
     }
@@ -270,6 +275,9 @@ impl Brain {
     fn is_seed(chunk: &str) -> bool {
         SEED.iter().any(|(w, _)| *w == chunk)
     }
+    pub fn is_valence_word(&self, chunk: &str) -> bool {
+        self.valence.contains_key(chunk) || Self::is_seed(chunk)
+    }
 
     /// Fold known compound chunks into a sequence, greedy left to right.
     /// Her vocabulary grows upward: "apple is" becomes one chunk once
@@ -292,15 +300,22 @@ impl Brain {
         out
     }
 
-    /// Expand compound chunks back to their parts (recursively).
+    /// Expand compound chunks back to their parts. Iterative with a
+    /// depth/output cap (v0.6.1): a corrupt compound cycle (a=a+b)
+    /// used to recurse until the native stack overflowed in libqq.so.
     pub fn expand_compounds(&self, chunks: &[String]) -> Vec<String> {
         let mut out = Vec::new();
-        for chunk in chunks {
-            match self.compounds.get(chunk) {
-                Some((left, right)) => {
-                    out.extend(self.expand_compounds(&[left.clone(), right.clone()]));
+        // (chunk, depth) stack, processed left-to-right via reverse push.
+        let mut stack: Vec<(String, usize)> =
+            chunks.iter().rev().map(|c| (c.clone(), 0usize)).collect();
+        while let Some((chunk, depth)) = stack.pop() {
+            if out.len() >= 1024 { break; }
+            match self.compounds.get(&chunk) {
+                Some((left, right)) if depth < 32 && left != &chunk && right != &chunk => {
+                    stack.push((right.clone(), depth + 1));
+                    stack.push((left.clone(), depth + 1));
                 }
-                None => out.push(chunk.clone()),
+                _ => out.push(chunk),
             }
         }
         out
@@ -330,7 +345,11 @@ impl Brain {
         // Semantic fallback ONLY when direct continuations are weak,
         // so strong sequence patterns stay clean (grammar roles).
         let direct_total: f32 = scores.values().sum();
-        if direct_total < 0.35 {
+        // v0.6.1 CPU bound: semantic/role/2-hop scans are O(edges^2)-ish;
+        // past 30k associations direct links only, so generation and
+        // prediction-error learning cannot melt a phone CPU.
+        let huge = self.edges.len() > 30_000;
+        if direct_total < 0.35 && !huge {
         for (i, chunk) in prompt.iter().enumerate() {
             let distance = prompt.len() - i;
             let out_factor = if distance <= 1 { 0.0 } else { 0.45 / distance as f32 };
@@ -360,7 +379,7 @@ impl Brain {
         // can produce novel combinations that respect the pattern she
         // learned — no hardcoded grammar, roles are hers.
         if let Some(last) = context.last() {
-            let clusters = if self.nodes.len() <= 4000 { self.role_clusters() } else { Vec::new() };
+            let clusters = if self.nodes.len() <= 4000 && !huge { self.role_clusters() } else { Vec::new() };
             for cluster in &clusters {
                 if cluster.len() < 2 {
                     continue;
@@ -381,7 +400,7 @@ impl Brain {
             // -> target, discounted. Only when direct continuations
             // are weak, so chains help her reach, not ramble.
             let direct_total: f32 = scores.values().sum();
-            if direct_total < 0.9 {
+            if direct_total < 0.9 && !huge {
                 let mids: Vec<(String, f32)> = self
                     .edges
                     .iter()
@@ -432,10 +451,10 @@ impl Brain {
             if *w <= 0.02 {
                 continue;
             }
-            if !Self::is_seed(to) && !to.contains('+') {
+            if !self.is_valence_word(to) && !to.contains('+') {
                 sig_map.entry(to.clone()).or_default().insert(format!("after:{from}"));
             }
-            if !Self::is_seed(from) && !from.contains('+') {
+            if !self.is_valence_word(from) && !from.contains('+') {
                 sig_map.entry(from.clone()).or_default().insert(format!("before:{to}"));
             }
         }
@@ -513,7 +532,7 @@ impl Brain {
         let mut fading: Vec<(String, f32)> = Vec::new();
         let mut factors: std::collections::HashMap<String, f32> = std::collections::HashMap::new();
         for (name, node) in &self.nodes {
-            if Self::is_seed(name) || node.last_seen_unix == 0 {
+            if self.is_valence_word(name) || node.last_seen_unix == 0 {
                 continue;
             }
             let age_days = now_unix.saturating_sub(node.last_seen_unix) as f32 / 86400.0;
@@ -556,7 +575,7 @@ impl Brain {
     pub fn fading_chunks(&self, now_unix: u64) -> Vec<String> {
         let mut out: Vec<(String, f32)> = Vec::new();
         for (name, node) in &self.nodes {
-            if Self::is_seed(name) || node.last_seen_unix == 0 {
+            if self.is_valence_word(name) || node.last_seen_unix == 0 {
                 continue;
             }
             let age_days = now_unix.saturating_sub(node.last_seen_unix) as f32 / 86400.0;
@@ -680,7 +699,14 @@ impl Brain {
         // Sequence learning: bigram edges + trigram transitions, in order.
         // Training/scraped text is deliberate teaching: one pass must
         // be enough to fire later (v0.6), so it lands stronger.
-        let teach = if matches!(source, "train" | "scrape" | "repo" | "code") { 1.7 } else { 1.0 };
+        let teach = if matches!(source, "train" | "scrape" | "repo" | "code")
+            || source.starts_with("dataset:")
+            || source.starts_with("train-pairs")
+        {
+            1.7
+        } else {
+            1.0
+        };
         for pair in chunks.windows(2) {
             self.strengthen(&pair[0], &pair[1], 0.35 * teach);
         }
@@ -708,7 +734,7 @@ impl Brain {
         // Chunk merging: frequent neighbours become one compound chunk.
         let mut new_compounds: Vec<(String, String, String)> = Vec::new();
         for pair in chunks.windows(2) {
-            if Self::is_seed(&pair[0]) || Self::is_seed(&pair[1]) {
+            if self.is_valence_word(&pair[0]) || self.is_valence_word(&pair[1]) {
                 continue;
             }
             let count = self
@@ -732,21 +758,29 @@ impl Brain {
             self.compounds.insert(name.clone(), (left.clone(), right.clone()));
             // Wire the compound into everything its parts already knew:
             // outgoing from the right part, incoming to the left part.
-            let outgoing: Vec<(String, f32)> = self
+            let mut outgoing: Vec<(String, f32)> = self
                 .edges
                 .iter()
                 .filter(|((from, _), w)| from == &right && **w > 0.02)
                 .map(|((_, to), w)| (to.clone(), *w))
                 .collect();
+            // v0.6.1: cap compound wiring to strongest 32 links.
+            // Uncapped, compounds cloned every edge of their parts —
+            // combinatorial association explosion (501k from 28k
+            // chunks in testing) and a native OOM kill on phone.
+            outgoing.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+            outgoing.truncate(32);
             for (to, w) in outgoing {
                 self.strengthen(&name, &to, w);
             }
-            let incoming: Vec<(String, f32)> = self
+            let mut incoming: Vec<(String, f32)> = self
                 .edges
                 .iter()
                 .filter(|((_, to), w)| to == &left && **w > 0.02)
                 .map(|((from, _), w)| (from.clone(), *w))
                 .collect();
+            incoming.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+            incoming.truncate(32);
             for (from, w) in incoming {
                 self.strengthen(&from, &name, w);
             }
@@ -772,7 +806,7 @@ impl Brain {
         // last walked (prompt context + what she generated).
         let valence: f32 = raw_chunks
             .iter()
-            .filter_map(|c| SEED.iter().find(|(w, _)| w == c).map(|(_, v)| *v))
+            .filter_map(|c| self.valence.get(c).copied().or_else(|| SEED.iter().find(|(w, _)| w == c).map(|(_, v)| *v)))
             .sum::<f32>()
             .clamp(-1.0, 1.0);
         if valence != 0.0 {
@@ -924,8 +958,17 @@ impl Brain {
         let mut context = context0.clone();
         let mut path: Vec<String> = Vec::new();
         let mut generated_counts: HashMap<String, usize> = HashMap::new();
+        // v0.6.1 loop/time guards: generation can never run away.
+        let max_tokens = max_tokens.min(64);
+        let gen_deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
 
         for _ in 0..max_tokens {
+            if std::time::Instant::now() > gen_deadline { break; }
+            // Loop detection: same token 4x running, or a 3-token
+            // pattern repeating, means she is stuck — stop cleanly.
+            let n = path.len();
+            if n >= 4 && path[n-1]==path[n-2] && path[n-2]==path[n-3] && path[n-3]==path[n-4] { break; }
+            if n >= 6 && path[n-3..n] == path[n-6..n-3] { break; }
             let mut cands = self.candidates_for(&context, &context0);
             // Loop penalty: repeating herself gets less attractive.
             for (name, score) in cands.iter_mut() {
@@ -1129,8 +1172,8 @@ impl Brain {
             .iter()
             .filter(|((a, b), n)| {
                 **n >= MERGE_THRESHOLD
-                    && !Self::is_seed(a)
-                    && !Self::is_seed(b)
+                    && !self.is_valence_word(a)
+                    && !self.is_valence_word(b)
                     && !self.compounds.contains_key(&format!("{a}+{b}"))
             })
             .map(|((a, b), _)| (a.clone(), b.clone()))
@@ -1176,7 +1219,7 @@ impl Brain {
         let mut starts: Vec<(String, f32)> = self
             .nodes
             .iter()
-            .filter(|(name, _)| !Self::is_seed(name) && !name.contains('+'))
+            .filter(|(name, _)| !self.is_valence_word(name) && !name.contains('+'))
             .map(|(name, n)| (name.clone(), n.interest + self.curiosity))
             .collect();
         starts.sort_by(|a, b| a.0.cmp(&b.0));
@@ -1245,7 +1288,7 @@ impl Brain {
         let mut ranked: Vec<(String, f32)> = self
             .nodes
             .iter()
-            .filter(|(name, _)| !Self::is_seed(name) && !name.contains('+'))
+            .filter(|(name, _)| !self.is_valence_word(name) && !name.contains('+'))
             .map(|(name, n)| (name.clone(), n.interest))
             .collect();
         ranked.sort_by(|a, b| {
@@ -1292,6 +1335,16 @@ mod tests {
         assert_eq!(brain.nodes.len(), SEED.len());
         assert!(brain.edges.is_empty());
         assert!(brain.transitions.is_empty());
+    }
+
+        #[test]
+    fn compound_cycle_does_not_stack_overflow() {
+        let mut brain = Brain::newborn(7);
+        brain.compounds.insert("a+b".into(), ("a+b".into(), "x".into()));
+        brain.compounds.insert("c+d".into(), ("e+f".into(), "g".into()));
+        brain.compounds.insert("e+f".into(), ("c+d".into(), "h".into()));
+        let out = brain.expand_compounds(&["a+b".to_string(), "c+d".to_string()]);
+        assert!(!out.is_empty() && out.len() <= 1024, "{out:?}");
     }
 
     #[test]

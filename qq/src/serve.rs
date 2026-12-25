@@ -29,22 +29,42 @@ pub const DEFAULT_PORT: u16 = 7777;
 const MAX_REQUEST_BYTES: usize = 64 * 1024;
 /// Training paste/upload cap: huge text is welcome, bounded so the
 /// device doesn't suffer. Learning itself streams sentence-wise.
-const MAX_TRAIN_BYTES: usize = 8 * 1024 * 1024;
+const MAX_TRAIN_BYTES: usize = 1024 * 1024; // v0.6.1: 1MB per POST, GUI slices 64KB
 
 pub struct ServerState {
     pub store: Store,
     pub brain: Brain,
     /// Some(token) in --lan mode; None on localhost-only.
+    #[allow(dead_code)] // gate reads Shared.token (no inner lock)
     pub token: Option<String>,
 }
 
 /// Shared server state. Brain/store behind a Mutex; training cancel
 /// + progress live outside it so the GUI cancel button works while
 /// a training request is running.
+/// Cumulative training budget across upload chunks/files (v0.6.1).
+/// v0.6 reset caps on every 256KB POST, so several files in a row
+/// had effectively no cap. One session window, one budget.
+#[derive(Clone, Default)]
+pub struct TrainSession {
+    pub window_start_unix: u64,
+    pub assoc_used: usize,
+    pub chunks_used: usize,
+    pub learned_used: usize,
+}
+
 pub struct Shared {
     pub inner: Mutex<ServerState>,
+    pub token: Option<String>,
     pub train_cancel: AtomicBool,
+    pub train_running: AtomicBool,
     pub train_progress: Mutex<crate::train::TrainProgress>,
+    pub train_session: Mutex<TrainSession>,
+    /// Connected devices: peer addr -> last-seen unix (presence only;
+    /// workload sharing is NOT implemented and the UI says so).
+    pub devices: Mutex<std::collections::HashMap<String, u64>>,
+    /// This server run's chat session id (recent-chats sidebar).
+    pub session_id: String,
 }
 
 pub type SharedState = Arc<Shared>;
@@ -53,15 +73,21 @@ pub fn make_state(store: Store, token: Option<String>) -> std::io::Result<Shared
     if !store.is_born() {
         store.setup()?;
     }
+    let _ = crate::agent::ensure_agent_layout(&store);
     let brain = store.load()?;
     Ok(Arc::new(Shared {
+        token: token.clone(),
         inner: Mutex::new(ServerState {
             store,
             brain,
             token,
         }),
         train_cancel: AtomicBool::new(false),
+        train_running: AtomicBool::new(false),
         train_progress: Mutex::new(crate::train::TrainProgress::default()),
+        train_session: Mutex::new(TrainSession::default()),
+        devices: Mutex::new(std::collections::HashMap::new()),
+        session_id: crate::agent::new_uuid(),
     }))
 }
 
@@ -84,22 +110,28 @@ pub fn generate_token() -> String {
 }
 
 /// Bind and serve forever (until Ctrl-C / process killed).
-pub fn serve(store: Store, port: u16, lan: bool) -> std::io::Result<()> {
-    let (bind, token) = if lan {
-        ("0.0.0.0", Some(generate_token()))
-    } else {
+/// Default (`local_only=false`): bind ALL addresses (0.0.0.0) with a
+/// token — reachable from her other devices on the network.
+/// `local_only=true` (--local): 127.0.0.1 only, no token.
+pub fn serve(store: Store, port: u16, local_only: bool) -> std::io::Result<()> {
+    let (bind, token) = if local_only {
         ("127.0.0.1", None)
+    } else {
+        ("0.0.0.0", Some(generate_token()))
     };
     let listener = TcpListener::bind((bind, port))?;
     let state = make_state(store, token.clone())?;
-    println!("qq serve — Qumi is awake on the web");
+    println!("{}", crate::agent::q_icon(true));
+    println!("qq serve — Qumi is awake on the web (bound to {bind}:{port})");
     if let Some(token) = &token {
-        println!("WARNING: --lan mode. Anyone on your local network who has the token can talk to her,");
+        println!("Anyone on your local network who has the token can talk to her,");
         println!("and plain HTTP is not encrypted. Trusted networks only.");
-        println!("open: http://<this-device-ip>:{port}/?token={token}");
+        println!("chat:      http://<this-device-ip>:{port}/?token={token}");
+        println!("dashboard: http://<this-device-ip>:{port}/dashboard?token={token}");
         println!("token: {token}");
     } else {
         println!("open: http://127.0.0.1:{port}  (local only — this device)");
+        println!("dashboard: http://127.0.0.1:{port}/dashboard");
         println!("in Termux: run qq serve, then open that address in your phone browser.");
     }
     serve_listener(listener, state)
@@ -111,9 +143,12 @@ pub fn serve_listener(listener: TcpListener, state: SharedState) -> std::io::Res
         match stream {
             Ok(stream) => {
                 let state = Arc::clone(&state);
-                std::thread::spawn(move || {
-                    let _ = handle_connection(stream, &state);
-                });
+                // 16MB stack guard for native recursion headroom.
+                let _ = std::thread::Builder::new()
+                    .stack_size(16 * 1024 * 1024)
+                    .spawn(move || {
+                        let _ = handle_connection(stream, &state);
+                    });
             }
             Err(_) => continue,
         }
@@ -122,6 +157,11 @@ pub fn serve_listener(listener: TcpListener, state: SharedState) -> std::io::Res
 }
 
 fn handle_connection(mut stream: TcpStream, state: &SharedState) -> std::io::Result<()> {
+    if let Ok(peer) = stream.peer_addr() {
+        if let Ok(mut devices) = state.devices.lock() {
+            devices.insert(peer.ip().to_string(), crate::life::now_unix());
+        }
+    }
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
 
@@ -194,6 +234,7 @@ fn respond(
         404 => "Not Found",
         405 => "Method Not Allowed",
         413 => "Payload Too Large",
+        429 => "Too Many Requests",
         _ => "Error",
     };
     let head = format!(
@@ -221,8 +262,9 @@ pub fn handle_request(
 
     // Token gate (--lan mode): header or ?token= must match.
     {
-        let guard = state.inner.lock().unwrap();
-        if let Some(expected) = &guard.token {
+        // No inner lock here: page/status/cancel must answer while
+        // training holds the brain mutex (v0.6.1 responsiveness).
+        if let Some(expected) = &state.token {
             let from_query = query
                 .split('&')
                 .find_map(|kv| kv.strip_prefix("token="));
@@ -237,7 +279,252 @@ pub fn handle_request(
     }
 
     match (method, path) {
-        ("GET", "/") | ("GET", "/index.html") => (200, "text/html; charset=utf-8", chat_page()),
+        ("GET", "/") | ("GET", "/index.html") | ("GET", "/dashboard") => {
+            (200, "text/html; charset=utf-8", chat_page())
+        }
+        ("GET", "/api/devices") => {
+            let devices = state.devices.lock().unwrap();
+            let mut items: Vec<String> = devices
+                .iter()
+                .map(|(addr, seen)| {
+                    format!("{{\"addr\":\"{}\",\"last_seen\":{}}}", json_escape(addr), seen)
+                })
+                .collect();
+            items.sort();
+            (
+                200,
+                "application/json",
+                format!(
+                    "{{\"session\":\"{}\",\"devices\":[{}],\"workload_sharing\":\"not-implemented\"}}",
+                    state.session_id,
+                    items.join(",")
+                ),
+            )
+        }
+        ("GET", "/api/sessions") => {
+            let guard = state.inner.lock().unwrap();
+            let items: Vec<String> = crate::agent::list_sessions(&guard.store, 20)
+                .iter()
+                .map(|(id, preview, lines)| {
+                    format!(
+                        "{{\"id\":\"{}\",\"preview\":\"{}\",\"lines\":{}}}",
+                        json_escape(id),
+                        json_escape(preview),
+                        lines
+                    )
+                })
+                .collect();
+            (
+                200,
+                "application/json",
+                format!(
+                    "{{\"current\":\"{}\",\"sessions\":[{}]}}",
+                    state.session_id,
+                    items.join(",")
+                ),
+            )
+        }
+        ("GET", "/api/dreams") => {
+            let guard = state.inner.lock().unwrap();
+            let items: Vec<String> = guard
+                .brain
+                .dream_log
+                .iter()
+                .map(|path| {
+                    // "How well her brain did": share of dream steps
+                    // that follow a real learned association.
+                    let linked = path
+                        .windows(2)
+                        .filter(|w| guard.brain.edge_weight(&w[0], &w[1]) > 0.02)
+                        .count();
+                    let score = if path.len() > 1 {
+                        format!("{}/{} linked steps", linked, path.len() - 1)
+                    } else {
+                        "single piece".to_string()
+                    };
+                    format!(
+                        "{{\"pieces\":[{}],\"score\":\"{}\"}}",
+                        path.iter()
+                            .map(|c| format!("\"{}\"", json_escape(c)))
+                            .collect::<Vec<_>>()
+                            .join(","),
+                        score
+                    )
+                })
+                .collect();
+            (
+                200,
+                "application/json",
+                format!("{{\"dreams\":[{}]}}", items.join(",")),
+            )
+        }
+        ("GET", "/api/settings") => {
+            let guard = state.inner.lock().unwrap();
+            (
+                200,
+                "application/json",
+                format!(
+                    "{{\"theme\":\"{}\",\"accent\":\"{}\",\"background_file_learning\":{},\"qbits_enabled\":{},\"prompt_path\":\"{}\"}}",
+                    json_escape(&guard.store.config_get("appearance_theme").unwrap_or_else(|| "light".into())),
+                    json_escape(&guard.store.config_get("appearance_accent").unwrap_or_else(|| "#ff8f4d".into())),
+                    guard.store.config_get("background_file_learning").as_deref() == Some("true"),
+                    crate::qbits::qbits_enabled(&guard.store),
+                    json_escape(&crate::agent::prompt_path(&guard.store).display().to_string())
+                ),
+            )
+        }
+        ("POST", "/api/settings") => {
+            // Body: {"text":"{\"theme\":...}"} (small JSON-in-JSON
+            // so the existing text parser stays the one parser).
+            let inner = parse_json_text(body).unwrap_or_default();
+            let guard = state.inner.lock().unwrap();
+            let pick = |key: &str| -> Option<String> {
+                let pat = format!("\"{key}\":");
+                let rest = inner.split(&pat).nth(1)?.trim_start();
+                if let Some(stripped) = rest.strip_prefix('"') {
+                    stripped.split('"').next().map(|v| v.to_string())
+                } else {
+                    Some(rest.split([',', '}']).next().unwrap_or("").trim().to_string())
+                }
+            };
+            if let Some(theme) = pick("theme") {
+                if theme == "light" || theme == "dark" {
+                    let _ = guard.store.config_set("appearance_theme", &theme);
+                }
+            }
+            if let Some(accent) = pick("accent") {
+                if accent.starts_with('#') && accent.len() == 7
+                    && accent[1..].chars().all(|c| c.is_ascii_hexdigit())
+                {
+                    let _ = guard.store.config_set("appearance_accent", &accent);
+                }
+            }
+            if let Some(bg) = pick("background_file_learning") {
+                let _ = guard.store.config_set(
+                    "background_file_learning",
+                    if bg == "true" { "true" } else { "false" },
+                );
+            }
+            (200, "application/json", "{\"saved\":true}".to_string())
+        }
+        ("GET", "/api/prompt") => {
+            let guard = state.inner.lock().unwrap();
+            (
+                200,
+                "application/json",
+                format!(
+                    "{{\"prompt\":\"{}\"}}",
+                    json_escape(&crate::agent::read_prompt(&guard.store))
+                ),
+            )
+        }
+        ("POST", "/api/prompt") => {
+            let text = match parse_json_text(body) {
+                Some(t) => t,
+                None => {
+                    return (
+                        400,
+                        "application/json",
+                        "{\"error\":\"expected JSON text\"}".to_string(),
+                    )
+                }
+            };
+            let guard = state.inner.lock().unwrap();
+            match crate::agent::write_prompt(&guard.store, &text) {
+                Ok(()) => (200, "application/json", "{\"saved\":true}".to_string()),
+                Err(e) => (
+                    500,
+                    "application/json",
+                    format!("{{\"error\":\"{}\"}}", json_escape(&e.to_string())),
+                ),
+            }
+        }
+        ("GET", "/api/stats.svg") => {
+            let guard = state.inner.lock().unwrap();
+            (200, "image/svg+xml", stats_svg(&guard.brain))
+        }
+        ("POST", "/api/train/pairs") => {
+            // Option B: user:/qumi: expected pairs, epochs passes.
+            let text = parse_json_text(body)
+                .unwrap_or_else(|| String::from_utf8_lossy(body).to_string());
+            let epochs = query_epochs(query);
+            if crate::agent::parse_pairs(&text).is_empty() {
+                return (
+                    400,
+                    "application/json",
+                    "{\"error\":\"no user:/qumi: pairs found\"}".to_string(),
+                );
+            }
+            let mut guard = state.inner.lock().unwrap();
+            let (pairs, epochs) = crate::agent::train_pairs(&mut guard.brain, &text, epochs);
+            let ServerState { store, brain, .. } = &*guard;
+            let _ = store.save(brain);
+            (
+                200,
+                "application/json",
+                format!("{{\"pairs\":{pairs},\"epochs\":{epochs}}}"),
+            )
+        }
+        ("POST", "/api/train/scrape") => {
+            // Scrape+train: consent-first, explicit per request.
+            if !query.split('&').any(|kv| kv == "consent=1") {
+                return (
+                    400,
+                    "application/json",
+                    "{\"error\":\"consent required: add consent=1 only when her person agreed to scrape this exact page\"}".to_string(),
+                );
+            }
+            let url = parse_json_text(body)
+                .unwrap_or_else(|| String::from_utf8_lossy(body).trim().to_string());
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return (
+                    400,
+                    "application/json",
+                    "{\"error\":\"expected an http(s) URL\"}".to_string(),
+                );
+            }
+            if state
+                .train_running
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                return (
+                    429,
+                    "application/json",
+                    "{\"error\":\"busy: already training\"}".to_string(),
+                );
+            }
+            // Fetch outside the brain lock (this connection thread is
+            // the background worker), then learn + save.
+            let fetched = crate::scrape::fetch(&url);
+            let result = match fetched {
+                Ok(bytes) => {
+                    let text = crate::scrape::html_to_text(&String::from_utf8_lossy(&bytes));
+                    let mut guard = state.inner.lock().unwrap();
+                    let report = crate::scrape::learn_from_text(&mut guard.brain, &text, &url);
+                    let ServerState { store, brain, .. } = &*guard;
+                    let _ = store.save(brain);
+                    (
+                        200,
+                        "application/json",
+                        format!(
+                            "{{\"source\":\"{}\",\"sentences_seen\":{},\"sentences_kept\":{},\"chunks_learned\":{}}}",
+                            json_escape(&url),
+                            report.sentences_seen,
+                            report.sentences_kept,
+                            report.chunks_learned
+                        ),
+                    )
+                }
+                Err(e) => (
+                    502,
+                    "application/json",
+                    format!("{{\"error\":\"{}\"}}", json_escape(&e)),
+                ),
+            };
+            state.train_running.store(false, Ordering::SeqCst);
+            result
+        }
         ("GET", "/api/nudge") => {
             let mut guard = state.inner.lock().unwrap();
             // GUI tick: she decides for herself (sleep/dream/nudge/
@@ -311,15 +598,64 @@ pub fn handle_request(
                     "{\"error\":\"empty training text\"}".to_string(),
                 );
             }
+            // Backpressure: one training at a time, ever. Concurrent
+            // uploads queue in the GUI, not in her brain.
+            if state
+                .train_running
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                return (
+                    429,
+                    "application/json",
+                    "{\"error\":\"busy: she is already chunking one file — wait for it to finish\" }".replace(" }","}"),
+                );
+            }
             state.train_cancel.store(false, Ordering::SeqCst);
             let mut guard = state.inner.lock().unwrap();
-            let limits = crate::train::TrainLimits::from_config(&guard.store);
+            let mut limits =
+                crate::train::TrainLimits::from_config(&guard.store).phone_safe();
+            // Session budget across chunks/files in a 15-min window.
+            {
+                let now = crate::life::now_unix();
+                let mut sess = state.train_session.lock().unwrap();
+                if sess.window_start_unix == 0
+                    || now.saturating_sub(sess.window_start_unix) > 900
+                {
+                    *sess = TrainSession { window_start_unix: now, ..Default::default() };
+                }
+                let rem_assoc = limits.max_new_associations.saturating_sub(sess.assoc_used);
+                let rem_chunks = limits.max_new_chunks.saturating_sub(sess.chunks_used);
+                let rem_learned = limits.max_chunks_learned.saturating_sub(sess.learned_used);
+                if rem_assoc == 0 || rem_chunks == 0 || rem_learned == 0 {
+                    state.train_running.store(false, Ordering::SeqCst);
+                    return (
+                        429,
+                        "application/json",
+                        "{\"error\":\"limit-session: training budget for this sitting is used up — let her sleep/digest, then train more\"}".to_string(),
+                    );
+                }
+                limits.max_new_associations = rem_assoc;
+                limits.max_new_chunks = rem_chunks;
+                limits.max_chunks_learned = rem_learned;
+                let elapsed_window = now.saturating_sub(sess.window_start_unix);
+                limits.max_seconds = limits.max_seconds.saturating_sub(elapsed_window).max(30);
+            }
             let progress_slot = &state.train_progress;
+            // Epochs: repeat passes over the same text (1..=20).
+            // Each pass still respects limits/session budget checks
+            // already applied above; later passes mostly strengthen.
+            let epochs = query_epochs(query);
+            let epoch_text = if epochs > 1 {
+                std::iter::repeat(text.as_str()).take(epochs).collect::<Vec<_>>().join("\n")
+            } else {
+                text.clone()
+            };
             let ServerState { store, brain, .. } = &mut *guard;
             match crate::train::train_text(
                 store,
                 brain,
-                &text,
+                &epoch_text,
                 &limits,
                 Some(&state.train_cancel),
                 |progress| {
@@ -329,6 +665,13 @@ pub fn handle_request(
                 },
             ) {
                 Ok(report) => {
+                    {
+                        let mut sess = state.train_session.lock().unwrap();
+                        sess.assoc_used += report.progress.new_associations;
+                        sess.chunks_used += report.progress.new_chunks;
+                        sess.learned_used += report.progress.chunks_learned;
+                    }
+                    state.train_running.store(false, Ordering::SeqCst);
                     let p = &report.progress;
                     (
                         200,
@@ -345,14 +688,17 @@ pub fn handle_request(
                         ),
                     )
                 }
-                Err(e) => (
+                Err(e) => {
+                    state.train_running.store(false, Ordering::SeqCst);
+                    (
                     500,
                     "application/json",
                     format!(
                         "{{\"error\":\"training failed: {}\"}}",
                         json_escape(&e.to_string())
                     ),
-                ),
+                    )
+                }
             }
         }
         ("GET", "/api/eval") => {
@@ -405,7 +751,43 @@ pub fn handle_request(
                     thought = true;
                 }
             });
-            let reply = tokens.join(" ");
+            let (token_think, reply) = crate::agent::split_think(&tokens.join(" "));
+            // Think detail from her real generation steps, wrapped
+            // for the collapsible UI (never a canned line).
+            let think_text: Vec<String> = guard
+                .brain
+                .last_thoughts
+                .iter()
+                .map(|t| {
+                    let cands: Vec<String> = t
+                        .candidates
+                        .iter()
+                        .take(4)
+                        .map(|(c, w)| format!("{c} {w:.2}"))
+                        .collect();
+                    format!(
+                        "{} -> {} (confidence {:.2}{})",
+                        t.context.join(" "),
+                        t.chosen.clone().unwrap_or_else(|| "…".into()),
+                        t.confidence,
+                        if cands.is_empty() {
+                            String::new()
+                        } else {
+                            format!("; weighed {}", cands.join(", "))
+                        }
+                    )
+                })
+                .collect();
+            let think_text = match token_think {
+                Some(t) if !t.is_empty() => {
+                    let mut all = vec![format!("<|think_s>{t}<|think_e>")];
+                    all.extend(think_text);
+                    all
+                }
+                _ => think_text,
+            };
+            crate::agent::record_session_line(&guard.store, &state.session_id, "you", &text);
+            crate::agent::record_session_line(&guard.store, &state.session_id, "qumi", &reply);
             let save_result = {
                 let ServerState { store, brain, .. } = &*guard;
                 store.save(brain)
@@ -421,8 +803,9 @@ pub fn handle_request(
                 );
             }
             let body = format!(
-                "{{\"reply\":\"{}\",\"thought\":{},\"confidence\":{:.4},\"echo\":{},\"reason\":\"{}\",\"mood\":{:.4},\"curiosity\":{:.4},\"chunks\":{},\"associations\":{},\"exchanges\":{}}}",
+                "{{\"reply\":\"{}\",\"think\":\"{}\",\"thought\":{},\"confidence\":{:.4},\"echo\":{},\"reason\":\"{}\",\"mood\":{:.4},\"curiosity\":{:.4},\"chunks\":{},\"associations\":{},\"exchanges\":{}}}",
                 json_escape(&reply),
+                json_escape(&think_text.join("\n")),
                 thought,
                 guard.brain.last_confidence,
                 guard.brain.last_echo,
@@ -606,7 +989,7 @@ pub fn handle_request(
 
 fn stats_json(store: &Store, brain: &Brain) -> String {
     format!(
-        "{{\"name\":\"Qumi\",\"kind\":\"self-human-model\",\"chunks\":{},\"associations\":{},\"transitions\":{},\"compounds\":{},\"prediction_errors\":{},\"confidence\":{:.4},\"exchanges\":{},\"mood\":{:.4},\"curiosity\":{:.4},\"sources\":{},\"episodes_since_sleep\":{},\"last_decision\":\"{}\",\"birthday\":\"{}\",\"age\":\"{}\",\"roles\":\"{}\",\"fading\":\"{}\",\"eval_runs\":{},\"stage\":\"{}\",\"heartbeat_bpm\":{:.1},\"energy\":{:.4},\"hunger\":{:.4},\"qu_dopamine\":{:.4},\"qu_serotonin\":{:.4},\"qu_cortisol\":{:.4},\"qu_melatonin\":{:.4},\"signals\":{},\"reflex\":{},\"deliberate\":{}}}",
+        "{{\"name\":\"Qumi\",\"kind\":\"self-human-model\",\"chunks\":{},\"associations\":{},\"transitions\":{},\"compounds\":{},\"prediction_errors\":{},\"confidence\":{:.4},\"exchanges\":{},\"mood\":{:.4},\"curiosity\":{:.4},\"sources\":{},\"episodes_since_sleep\":{},\"last_decision\":\"{}\",\"birthday\":\"{}\",\"age\":\"{}\",\"roles\":\"{}\",\"fading\":\"{}\",\"eval_runs\":{},\"stage\":\"{}\",\"heartbeat_bpm\":{:.1},\"energy\":{:.4},\"hunger\":{:.4},\"qu_dopamine\":{:.4},\"qu_serotonin\":{:.4},\"qu_cortisol\":{:.4},\"qu_melatonin\":{:.4},\"signals\":{},\"reflex\":{},\"deliberate\":{},\"sleeping\":{}}}",
         brain.nodes.len(),
         brain.edges.len(),
         brain.transitions.len(),
@@ -655,7 +1038,13 @@ fn stats_json(store: &Store, brain: &Brain) -> String {
         brain.body.qu_melatonin,
         brain.body.signals_total,
         brain.body.reflex_count,
-        brain.body.deliberate_count
+        brain.body.deliberate_count,
+        brain.body.qu_melatonin > 0.65
+            || brain
+                .decision_log
+                .last()
+                .map(|d| d.action == crate::brain::SelfAction::Sleep)
+                .unwrap_or(false)
     )
 }
 
@@ -735,190 +1124,55 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
-/// Her web face: one self-contained page generated by qq.
-/// Baby sky blue + softened fiery orange. No external assets, no artwork.
+/// Epochs from ?epochs=N (clamped 1..=20, default 1).
+fn query_epochs(query: &str) -> usize {
+    query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("epochs="))
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(1)
+        .clamp(1, 20)
+}
+
+/// Server-side SVG bar graph of her real stats (log scale).
+pub fn stats_svg(brain: &Brain) -> String {
+    let rows: [(&str, usize); 6] = [
+        ("chunks", brain.nodes.len()),
+        ("associations", brain.edges.len()),
+        ("transitions", brain.transitions.len()),
+        ("compounds", brain.compounds.len()),
+        ("exchanges", brain.exchanges as usize),
+        ("prediction errors", brain.prediction_errors as usize),
+    ];
+    let max = rows
+        .iter()
+        .map(|(_, v)| (1.0 + *v as f64).log10())
+        .fold(1.0f64, f64::max);
+    let mut out = String::from(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 640 214\" role=\"img\" aria-label=\"Qumi statistics\">",
+    );
+    out.push_str("<defs><linearGradient id=\"g\" x1=\"0\" x2=\"1\"><stop offset=\"0\" stop-color=\"#5db9f5\"/><stop offset=\"1\" stop-color=\"#ff8f4d\"/></linearGradient></defs>");
+    for (i, (label, value)) in rows.iter().enumerate() {
+        let w = (410.0 * (1.0 + *value as f64).log10() / max).max(2.0);
+        let y = 8 + i * 34;
+        out.push_str(&format!(
+            "<text x=\"0\" y=\"{}\" font-size=\"13\">{label}</text><rect x=\"170\" y=\"{y}\" width=\"{w:.0}\" height=\"20\" rx=\"10\" fill=\"url(#g)\"/><text x=\"{:.0}\" y=\"{}\" font-size=\"13\">{value}</text>",
+            y + 16,
+            178.0 + w,
+            y + 16
+        ));
+    }
+    out.push_str("</svg>");
+    out
+}
+
+/// Her web face + dashboard: one self-contained page generated by qq
+/// (src/dashboard.html). Solid Ember: baby sky blue + softened
+/// orange, light/dark + accent, sleep gradient+stars, spring chat
+/// bar, sidebar with recent chats/QBits, train tabs A/B. No
+/// external assets, no liquid glass.
 fn chat_page() -> String {
-    r##"<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#dff2fe"><title>Qumi</title>
-<style>
-:root{--sky:#5db9f5;--sky-soft:#dff2fe;--ember:#ff8f4d;--ember-soft:#ffe3d1;--ink:#1d2b3a;--muted:#5f7488;--card:#fff}
-*{box-sizing:border-box}html,body{height:100%}
-body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:linear-gradient(180deg,var(--sky-soft),#fff7f0);color:var(--ink);display:flex;flex-direction:column;overflow-x:hidden}
-header{padding:calc(10px + env(safe-area-inset-top)) 16px 4px;text-align:center}
-h1{margin:0;font-size:30px}h1 .dot{color:var(--ember)}header p{margin:2px 0;color:var(--muted);font-size:13px}
-#stats{text-align:center;color:var(--muted);font-size:12px;padding:2px 10px 6px}
-nav{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:4px 10px}
-nav a{color:var(--ink);background:#fff;border:2px solid var(--sky);border-radius:999px;padding:9px 16px;font-size:14px;text-decoration:none;min-height:44px;display:flex;align-items:center}
-.wrap{max-width:720px;width:100%;margin:0 auto;padding:0 12px}
-details{margin:4px 0}summary{cursor:pointer;color:var(--muted);font-size:14px;padding:10px 2px;min-height:44px}
-.panel{background:#fff;border:1px solid var(--sky);border-radius:16px;padding:12px}
-#log{flex:1;overflow-y:auto;padding:10px 12px;max-width:720px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:8px;min-height:120px}
-.msg{max-width:86%;padding:11px 15px;border-radius:20px;line-height:1.45;font-size:16px;overflow-wrap:anywhere;white-space:pre-wrap}
-.you{align-self:flex-end;background:var(--sky);color:#07263d;border-bottom-right-radius:6px}
-.qumi{align-self:flex-start;background:var(--card);border:1px solid var(--ember-soft);border-bottom-left-radius:6px;box-shadow:0 1px 4px rgba(255,143,77,.2)}
-.think{color:var(--muted)}.debug{color:var(--muted);font-size:11px;align-self:flex-start;padding:0 6px}
-form{position:sticky;bottom:0;display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));max-width:720px;width:100%;margin:0 auto;background:linear-gradient(180deg,transparent,#fff7f0 30%)}
-input[type=text]{flex:1;min-width:0;padding:13px 16px;font-size:16px;border-radius:999px;border:2px solid var(--sky);outline:none;background:#fff}
-input:focus,textarea:focus{border-color:var(--ember)}
-button{padding:12px 20px;font-size:16px;border:none;border-radius:999px;background:var(--ember);color:#fff;font-weight:650;cursor:pointer;min-height:48px}
-button:active{transform:scale(.97)}button.ghost{background:#fff;color:var(--ink);border:2px solid var(--sky)}
-textarea{width:100%;padding:12px;font-size:15px;border-radius:14px;border:2px solid var(--sky);outline:none;resize:vertical}
-.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0}
-.small{color:var(--muted);font-size:13px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
-#tabs{display:none;gap:8px;flex-wrap:wrap}.tab{padding:9px 14px;font-size:14px;min-height:44px}
-progress{width:100%;height:14px;accent-color:var(--ember)}
-#bottomnav{position:sticky;bottom:0;display:flex;gap:6px;justify-content:space-around;background:#fff;border-top:2px solid var(--sky-soft);padding:8px 8px calc(8px + env(safe-area-inset-bottom));z-index:5}
-#bottomnav button{flex:1;padding:10px 4px;font-size:14px;background:#fff;color:var(--ink);border:2px solid var(--sky)}
-#bottomnav button.active{background:var(--ember);color:#fff;border-color:var(--ember)}
-.screen{display:none;flex:1;overflow-y:auto;width:100%}
-.screen.active{display:flex;flex-direction:column}
-.bar{height:12px;background:var(--sky-soft);border-radius:999px;overflow:hidden;margin:3px 0 9px}
-.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--sky),var(--ember));border-radius:999px;transition:width .4s}
-#upload-toast{display:none;margin:0 12px;padding:8px 12px;background:#fff;border:1px solid var(--ember-soft);border-radius:14px;font-size:13px;color:var(--muted)}
-#upload-btn,#mic{padding:12px 12px;font-size:14px}#gear{position:absolute;top:calc(10px + env(safe-area-inset-top));right:12px;padding:9px 14px;font-size:14px}
-</style></head><body>
-<header><h1>Qumi<span class="dot">.</span></h1><p>self-human-model · learns little by little</p><button id="gear" class="ghost" type="button" aria-label="Settings">Settings</button></header>
-<div id="stats">waking her up…</div><label class="small" style="display:block;text-align:center"><input id="debug" type="checkbox"> debug: confidence / why</label>
-<div class="wrap">
-<details id="growth"><summary>Her growth — eval, roles, fading memories</summary><div class="panel">
-<div id="growth-stats" class="small">loading…</div><div id="live-bars"></div><pre id="growth-chart"></pre>
-<button id="eval-go" type="button">Run eval (sandbox)</button><pre id="eval-bars"></pre></div></details>
-<div id="tabs"></div>
-<div id="share-row" style="display:none"><div class="row"><button id="share-btn" class="ghost" type="button">Share with Qumi</button><span id="share-status" class="small"></span></div></div>
-</div>
-<div id="log"></div>
-<div class="wrap">
-<details id="train"><summary>Train her — upload a file or paste text, she chunks it and doesn't suffer</summary>
-<textarea id="train-text" rows="5" placeholder="Paste a huge text… she streams it sentence by sentence, checkpoints, and stops with a why-report if a limit hits."></textarea>
-<div class="row"><button id="train-go" type="button">Train pasted text</button>
-<button id="train-cancel" class="ghost" type="button">Cancel</button></div>
-<label class="small">Upload a file to chunk &amp; learn (.txt .md .json .csv code…):
-<input id="train-file" type="file" multiple accept=".txt,.md,.markdown,.json,.csv,.rs,.py,.js,.ts,.html,.css,.toml,.yaml,.yml,.xml,.log,text/*,application/json" style="display:block;margin-top:8px;font-size:14px;max-width:100%"></label>
-<progress id="train-progress" value="0" max="100" style="display:none"></progress>
-<div id="train-status" class="small"></div></details>
-<details id="diary"><summary>Her diary — facts vs her own fragments</summary>
-<pre id="diary-text" class="panel">loading…</pre></details>
-</div>
-<div id="upload-toast"></div><form id="talk"><button id="upload-btn" class="ghost" type="button">Upload</button><input id="text" type="text" autocomplete="off" placeholder="Talk to her…">
-<button id="mic" class="ghost" type="button">Mic</button><button type="submit">Say</button></form>
-<nav id="bottomnav"><button data-screen="chat" class="active" type="button">Chat</button><button data-screen="live" type="button">Live</button><button data-screen="train" type="button">Train</button><button data-screen="diary" type="button">Diary</button><button id="nav-settings" type="button">Settings</button></nav>
-<script>
-const token=new URLSearchParams(location.search).get("token")||"";
-const headers=token?{"Content-Type":"application/json","X-QQ-Token":token}:{"Content-Type":"application/json"};
-const log=document.getElementById("log"),stats=document.getElementById("stats");
-let target=null;const histories={"":[]};
-// Declutter (v0.6): Chat | Live | Train | Diary screens, Settings is
-// a separate native screen. Move existing panels into screens.
-const screens={};
-for(const name of ["chat","live","train","diary"]){const d=document.createElement("section");d.className="screen"+(name==="chat"?" active":"");d.id="screen-"+name;document.body.insertBefore(d,document.getElementById("bottomnav"));screens[name]=d}
-screens.chat.append(document.getElementById("tabs"),document.getElementById("share-row"),document.getElementById("log"),document.getElementById("upload-toast"),document.getElementById("talk"));
-screens.live.append(document.getElementById("stats"),document.querySelector('label:has(#debug)')||document.getElementById("debug"),document.getElementById("growth"));
-document.getElementById("growth").open=true;
-screens.train.append(document.getElementById("train"));document.getElementById("train").open=true;
-screens.diary.append(document.getElementById("diary"));document.getElementById("diary").open=true;
-function showScreen(name){for(const k in screens)screens[k].classList.toggle("active",k===name);
- document.querySelectorAll("#bottomnav button[data-screen]").forEach(b=>b.classList.toggle("active",b.dataset.screen===name));
- if(name==="live"){refreshStats();loadGrowth();pollLive()}}
-document.querySelectorAll("#bottomnav button[data-screen]").forEach(b=>b.onclick=()=>showScreen(b.dataset.screen));
-function openSettings(){if(window.QumiNative&&QumiNative.openSettings)QumiNative.openSettings();else alert("Settings lives in the Android app (gear). In a browser: qq setup / .qumi-config.")}
-document.getElementById("gear").onclick=openSettings;
-document.getElementById("nav-settings").onclick=openSettings;
-document.getElementById("upload-btn").onclick=()=>document.getElementById("train-file").click();
-async function pollLive(){if(!screens.live.classList.contains("active"))return;
- try{const s=await(await fetch("/api/stats",{headers})).json();
- const tr=await(await fetch("/api/train/status",{headers})).json();
- const bar=(label,v,max=1)=>"<div class=small>"+label+" "+Number(v).toFixed(2)+"</div><div class=bar><i style='width:"+Math.max(0,Math.min(100,100*v/max))+"%'></i></div>";
- document.getElementById("live-bars").innerHTML=
-  bar("mood",s.mood+1,2)+bar("curiosity",s.curiosity)+bar("qu-dopamine",s.qu_dopamine)+
-  bar("qu-serotonin",s.qu_serotonin)+bar("qu-cortisol",s.qu_cortisol)+bar("qu-melatonin",s.qu_melatonin)+
-  bar("energy (device)",s.energy)+bar("hunger",s.hunger)+
-  "<div class=small>heartbeat "+s.heartbeat_bpm.toFixed(0)+" bpm-ish · stage "+s.stage+
-  " · chunks "+s.chunks+" · associations "+s.associations+" · transitions "+s.transitions+
-  "<br>signals "+s.signals+" · reflex "+s.reflex+" · deliberate "+s.deliberate+
-  " · confidence "+s.confidence.toFixed(2)+" · last decision "+s.last_decision+
-  "<br>training: "+(tr.running?"running":"idle")+" · "+tr.sentences+" sentences · "+tr.chunks_learned+" chunks"+(tr.stop_reason?" · "+tr.stop_reason:"")+"</div>";
- }catch(e){}}
-setInterval(pollLive,2000);
-function add(cls,text,thought,record=true,debug=""){if(record)(histories[target||""]??=[]).push({cls,text,thought,debug});
- const d=document.createElement("div");d.className="msg "+cls;
- if(thought){const t=document.createElement("span");t.className="think";t.textContent="… ";d.appendChild(t)}
- d.appendChild(document.createTextNode(text));log.appendChild(d);
- if(debug&&document.getElementById("debug").checked){const x=document.createElement("div");x.className="debug";x.textContent=debug;log.appendChild(x)}
- log.scrollTop=log.scrollHeight}
-function renderHistory(){log.innerHTML="";for(const m of histories[target||""]||[])add(m.cls,m.text,m.thought,false,m.debug||"")}
-async function refreshStats(){try{const s=await(await fetch("/api/stats",{headers})).json();
- stats.textContent="chunks "+s.chunks+" · associations "+s.associations+" · mood "+s.mood.toFixed(2)+" · curiosity "+s.curiosity.toFixed(2)+(s.birthday?" · birthday "+s.birthday+" ("+s.age+")":"")}catch(e){stats.textContent="she is not answering — is qq serve running?"}}
-document.getElementById("talk").addEventListener("submit",async e=>{e.preventDefault();
- const input=document.getElementById("text"),text=input.value.trim();if(!text)return;input.value="";add("you",text,false);
- try{const ep=target?"/api/qbit/"+encodeURIComponent(target)+"/say":"/api/say";
- const s=await(await fetch(ep,{method:"POST",headers,body:JSON.stringify({text})})).json();
- add("qumi",s.reply!==undefined?(s.reply||"…"):("(error: "+(s.error||"?")+")"),s.thought,true,
-  s.confidence!==undefined?("confidence "+s.confidence.toFixed(2)+(s.echo?" · echo":"")+" · "+(s.reason||"")+" · chunks "+s.chunks+" · associations "+(s.associations??"?")):"")}
- catch(err){add("qumi","(connection lost — is qq serve still running?)",false)}refreshStats()});
-async function loadQBits(){try{const s=await(await fetch("/api/qbits",{headers})).json();
- if(!s.enabled||!s.qbits.length)return;const tabs=document.getElementById("tabs");
- tabs.style.display="flex";tabs.innerHTML="";
- const mk=(label,name)=>{const b=document.createElement("button");b.type="button";b.className="tab"+(target===name?"":" ghost");b.textContent=label;
- b.onclick=()=>{target=name;document.getElementById("share-row").style.display=name?"block":"none";
- document.getElementById("text").placeholder=name?("Talk to "+name+"…"):"Talk to her…";renderHistory();loadQBits()};tabs.appendChild(b)};
- mk("Qumi",null);for(const q of s.qbits)mk(q.name+" · mood "+q.mood.toFixed(2),q.name)}catch(e){}}
-document.getElementById("share-btn").onclick=async()=>{if(!target)return;const st=document.getElementById("share-status");st.textContent="sharing…";
- try{const s=await(await fetch("/api/qbit/"+encodeURIComponent(target)+"/share",{method:"POST",headers})).json();
- st.textContent=s.error?("error: "+s.error):(target+" → Qumi "+s.qbit_to_qumi_edges+" · Qumi → "+target+" "+s.qumi_to_qbit_edges+" · top: "+s.top_shared)}
- catch(e){st.textContent="connection lost"}refreshStats()};
-async function loadGrowth(){try{const s=await(await fetch("/api/stats",{headers})).json();
- document.getElementById("growth-stats").textContent="role clusters: "+(s.roles||"none yet")+" · fading: "+(s.fading||"nothing")+" · eval runs: "+s.eval_runs;
- const e=await(await fetch("/api/eval",{headers})).json();document.getElementById("growth-chart").textContent=e.chart||""}catch(e){}}
-document.getElementById("eval-go").onclick=async()=>{const s=await(await fetch("/api/eval",{method:"POST",headers})).json();
- document.getElementById("eval-bars").textContent=s.bars||"";loadGrowth();refreshStats()};
-fetch("/api/diary",{headers}).then(r=>r.json()).then(s=>{document.getElementById("diary-text").textContent=s.diary||s.error||""}).catch(()=>{});
-const mic=document.getElementById("mic"),Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
-mic.onclick=()=>{if(window.QumiNative&&QumiNative.startMic){QumiNative.startMic();return}if(!Rec){mic.textContent="No mic";return}const r=new Rec();r.onresult=e=>{document.getElementById("text").value=e.results[0][0].transcript};r.start()};
-const trainStatus=document.getElementById("train-status"),trainProgress=document.getElementById("train-progress");
-let trainPoll=null,cancelUpload=false;
-async function pollTrain(){try{const s=await(await fetch("/api/train/status",{headers})).json();
- trainStatus.textContent=(s.running?"training… ":"")+s.sentences+" sentences · "+s.chunks_learned+" chunks · "+s.new_associations+" new associations"+(s.stop_reason?" · "+s.stop_reason:"");
- if(!s.running&&trainPoll){clearInterval(trainPoll);trainPoll=null;refreshStats()}}catch(e){}}
-async function postTrain(text){const r=await fetch("/api/train",{method:"POST",headers:token?{"Content-Type":"text/plain","X-QQ-Token":token}:{"Content-Type":"text/plain"},body:text});
- const s=await r.json();if(s.error)throw new Error(s.error);return s}
-document.getElementById("train-go").onclick=async()=>{const text=document.getElementById("train-text").value;
- if(!text.trim()){trainStatus.textContent="paste some text first";return}
- cancelUpload=false;trainStatus.textContent="training…";trainPoll=setInterval(pollTrain,500);
- try{const s=await postTrain(text);trainStatus.textContent="done: "+s.sentences+" sentences, "+s.chunks_learned+" chunks — "+s.stop_reason}
- catch(e){trainStatus.textContent="stopped: "+e.message+" — check status for why"}
- if(trainPoll){clearInterval(trainPoll);trainPoll=null}refreshStats()};
-// Upload: read each file in 256KB slices, cut at sentence boundaries,
-// POST chunk by chunk. Whole file never sits in RAM; she chunks/learns
-// each piece, watchdog + why-report come back per chunk.
-document.getElementById("train-file").addEventListener("change",async e=>{
- const files=[...e.target.files];if(!files.length)return;cancelUpload=false;
- trainProgress.style.display="block";trainPoll=setInterval(pollTrain,500);const toast=document.getElementById("upload-toast");toast.style.display="block";toast.textContent="chunking upload…";
- let totalSent=0,totalChunks=0,why="";
- for(const f of files){let offset=0,carry="";const SLICE=256*1024;
-  while(offset<f.size&&!cancelUpload){
-   const slice=await f.slice(offset,offset+SLICE).text();offset+=SLICE;
-   let text=carry+slice;carry="";
-   if(offset<f.size){const cut=Math.max(text.lastIndexOf("\n"),text.lastIndexOf(". "));
-     if(cut>0){carry=text.slice(cut+1);text=text.slice(0,cut+1)}}
-   if(text.trim()){try{const s=await postTrain(text);totalSent+=s.sentences;totalChunks+=s.chunks_learned;why=s.stop_reason||""}
-     catch(err){why="stopped: "+err.message;cancelUpload=true;break}}
-   trainProgress.value=Math.round(100*Math.min(offset,f.size)/f.size);
-   trainStatus.textContent="chunking "+f.name+"… "+Math.min(offset,f.size)+"/"+f.size+" bytes · "+totalSent+" sentences · "+totalChunks+" chunks";
-  }
-  if(carry.trim()&&!cancelUpload){try{const s=await postTrain(carry);totalSent+=s.sentences;totalChunks+=s.chunks_learned;why=s.stop_reason||why}catch(err){why="stopped: "+err.message}}
- }
- trainStatus.textContent=(cancelUpload?"upload stopped — ":"upload done — ")+totalSent+" sentences, "+totalChunks+" chunks learned"+(why?" · "+why:"");toast.textContent=trainStatus.textContent;setTimeout(()=>toast.style.display="none",6000);
- if(trainPoll){clearInterval(trainPoll);trainPoll=null}refreshStats();e.target.value=""});
-document.getElementById("debug").onchange=renderHistory;
-document.getElementById("train-cancel").onclick=async()=>{cancelUpload=true;
- await fetch("/api/train/cancel",{method:"POST",headers});
- trainStatus.textContent="cancelling… she stops cleanly and says why"};
-loadQBits();loadGrowth();refreshStats();const h=location.hash.replace("#","");if(["live","train","diary"].includes(h))showScreen(h);
-</script></body></html>
-"##
-    .to_string()
+    include_str!("dashboard.html").to_string()
 }
 
 #[cfg(test)]
@@ -1049,6 +1303,31 @@ mod tests {
         let (_, _, page) = handle_request("GET", "/", None, b"", &state);
         assert!(page.contains("id=\"train-text\""), "training panel missing");
         assert!(page.contains("/api/train"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn train_backpressure_and_status_responsive() {
+        let (state, dir) = temp_state("backpressure", None);
+        // Simulate a training already running.
+        state.train_running.store(true, Ordering::SeqCst);
+        let (status, _, resp) = handle_request(
+            "POST", "/api/train", None, b"the cat sleeps warm today.", &state);
+        assert_eq!(status, 429, "{resp}");
+        // Status + page answer without the brain mutex.
+        let (status, _, resp) = handle_request("GET", "/api/train/status", None, b"", &state);
+        assert_eq!(status, 200, "{resp}");
+        let (status, _, _) = handle_request("GET", "/", None, b"", &state);
+        assert_eq!(status, 200);
+        state.train_running.store(false, Ordering::SeqCst);
+        // Sequential chunk POSTs share one session budget: after a
+        // big chunk, session usage is recorded (not reset per POST).
+        let big = "alpha beta gamma delta epsilon zeta eta theta. ".repeat(2000);
+        let (status, _, resp) = handle_request("POST", "/api/train", None, big.as_bytes(), &state);
+        assert_eq!(status, 200, "{resp}");
+        let sess = state.train_session.lock().unwrap().clone();
+        assert!(sess.learned_used > 0, "session budget recorded");
+        assert!(!state.train_running.load(Ordering::SeqCst), "released after train");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1206,6 +1485,77 @@ mod tests {
         stream.read_to_string(&mut resp).unwrap();
         assert!(resp.contains("200 OK"), "{resp}");
         assert!(resp.contains("\"reply\":"), "{resp}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dashboard_sidebar_stats_sleep_think_and_train_tabs() {
+        let (state, dir) = temp_state("dashboard", None);
+        let (status, _, page) = handle_request("GET", "/dashboard", None, b"", &state);
+        assert_eq!(status, 200);
+        for needle in [
+            "Connected Devices", "Statistics", "Web Page", "Settings",
+            "Recent chats", "QBits", "Option A", "Option B", "user:/qumi:",
+            "body.sleeping", "stars", "springStep", "think_s",
+            "theme-dark", "accent", "/api/devices", "/api/dreams",
+            "/api/train/pairs", "/api/train/scrape", "consent",
+        ] {
+            assert!(page.contains(needle), "dashboard missing {needle}");
+        }
+        // devices/sessions/dreams/settings/prompt/svg endpoints
+        let (status, _, body) = handle_request("GET", "/api/devices", None, b"", &state);
+        assert_eq!(status, 200);
+        assert!(body.contains("workload_sharing"), "{body}");
+        let _ = say(&state, "apple is red and sweet");
+        let (status, _, body) = handle_request("GET", "/api/sessions", None, b"", &state);
+        assert_eq!(status, 200);
+        assert!(body.contains("sessions"), "{body}");
+        let (status, ctype, body) = handle_request("GET", "/api/stats.svg", None, b"", &state);
+        assert_eq!((status, ctype), (200, "image/svg+xml"));
+        assert!(body.contains("<svg") && body.contains("chunks"), "{body}");
+        let (status, _, body) = handle_request("GET", "/api/dreams", None, b"", &state);
+        assert_eq!(status, 200);
+        assert!(body.contains("dreams"), "{body}");
+        let (status, _, _) = handle_request(
+            "POST", "/api/settings", None,
+            b"{\"text\":\"{\\\"theme\\\":\\\"dark\\\",\\\"accent\\\":\\\"#5db9f5\\\",\\\"background_file_learning\\\":false}\"}",
+            &state,
+        );
+        assert_eq!(status, 200);
+        let (_, _, body) = handle_request("GET", "/api/settings", None, b"", &state);
+        assert!(body.contains("\"theme\":\"dark\""), "{body}");
+        assert!(body.contains("\"background_file_learning\":false"), "{body}");
+        let (status, _, _) = handle_request(
+            "POST", "/api/prompt", None, b"{\"text\":\"# edited prompt\"}", &state,
+        );
+        assert_eq!(status, 200);
+        let (_, _, body) = handle_request("GET", "/api/prompt", None, b"", &state);
+        assert!(body.contains("edited prompt"), "{body}");
+        // stats carries sleeping flag for sleep visuals
+        let (_, _, body) = handle_request("GET", "/api/stats", None, b"", &state);
+        assert!(body.contains("\"sleeping\":"), "{body}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn train_pairs_epochs_and_scrape_consent_gate() {
+        let (state, dir) = temp_state("pairs", None);
+        let (status, _, body) = handle_request(
+            "POST", "/api/train/pairs?epochs=3", None,
+            b"user: what color is the sky\nqumi: sky is blue\n", &state,
+        );
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"pairs\":1") && body.contains("\"epochs\":3"), "{body}");
+        let (status, _, _) = handle_request(
+            "POST", "/api/train/pairs", None, b"no pairs here", &state,
+        );
+        assert_eq!(status, 400);
+        // Scrape without consent is refused before any fetch.
+        let (status, _, body) = handle_request(
+            "POST", "/api/train/scrape", None, b"https://example.com/", &state,
+        );
+        assert_eq!(status, 400);
+        assert!(body.contains("consent"), "{body}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

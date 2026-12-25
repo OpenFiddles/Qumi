@@ -78,6 +78,7 @@ impl Store {
                 );
                 report.push_str(&format!("recorded her birthday: {}\n", format_date(birthday)));
             }
+            report.push_str(&crate::agent::ensure_agent_layout(self)?);
             report.push_str(&self.generate_daemon_files()?);
             return Ok(report);
         }
@@ -105,6 +106,7 @@ impl Store {
             self.dir.display()
         ));
         report.push_str("She starts knowing only weighted positive/negative words. Talk to her; she learns little by little.\n");
+        report.push_str(&crate::agent::ensure_agent_layout(self)?);
         report.push_str(&self.generate_daemon_files()?);
         Ok(report)
     }
@@ -297,6 +299,11 @@ impl Store {
                         .iter()
                         .map(|line| format!("eval={}\n", esc(line)))
                         .collect::<String>()
+                    + &{
+                        let mut v: Vec<_> = brain.valence.iter().collect();
+                        v.sort_by(|a, b| a.0.cmp(b.0));
+                        v.iter().map(|(w, val)| format!("valence={}\t{:.4}\n", esc(w), val)).collect::<String>()
+                    }
                     + &brain
                         .body
                         .to_lines()
@@ -352,7 +359,114 @@ impl Store {
         write_atomic(&self.file(".qumi-config"), &(lines.join("\n") + "\n"))
     }
 
+    /// Core files that make her herself.
+    pub const CORE_FILES: [&str; 6] =
+        [".qumi", ".qumi-config", ".quPhonics", ".quKnowledge", ".quMath", ".quThink"];
+
+    /// Rotate a last-good backup (v0.6.1 crash recovery). Called
+    /// before training and after setup; copies only files that exist
+    /// and validate, via tmp+rename so a kill mid-copy keeps the
+    /// previous backup intact.
+    pub fn backup_last_good(&self) -> std::io::Result<()> {
+        if !self.is_born() || Self::validate_dir(&self.dir).is_err() {
+            return Ok(());
+        }
+        let bak = self.dir.join("last-good");
+        fs::create_dir_all(&bak)?;
+        for name in Self::CORE_FILES {
+            let src = self.file(name);
+            if src.exists() {
+                let tmp = bak.join(format!("{name}.tmp"));
+                fs::copy(&src, &tmp)?;
+                fs::rename(&tmp, bak.join(name))?;
+            }
+        }
+        let _ = fs::write(
+            bak.join("backup-unix.txt"),
+            format!("{}\n", crate::life::now_unix()),
+        );
+        Ok(())
+    }
+
+    /// Validate a brain dir: born, phonics+knowledge present and
+    /// parseable, no truncated final line. Err = corrupt/truncated.
+    pub fn validate_dir(dir: &Path) -> Result<(usize, usize), String> {
+        if !dir.join(".qumi").exists() {
+            return Err("missing .qumi".into());
+        }
+        let phonics = fs::read_to_string(dir.join(".quPhonics"))
+            .map_err(|e| format!(".quPhonics unreadable: {e}"))?;
+        let knowledge = fs::read_to_string(dir.join(".quKnowledge"))
+            .map_err(|e| format!(".quKnowledge unreadable: {e}"))?;
+        let mut nodes = 0usize;
+        for line in phonics.lines() {
+            let parts: Vec<&str> = line.split('\t').collect();
+            if parts.len() == 4 && parts[0] == "compound" {
+            } else if (parts.len() == 3 || parts.len() == 5)
+                && parts[1].parse::<f32>().is_ok()
+            {
+                nodes += 1;
+            } else if !line.trim().is_empty() {
+                return Err(format!("malformed .quPhonics line: {}", &line[..line.len().min(60)]));
+            }
+        }
+        let mut assoc = 0usize;
+        for line in knowledge.lines() {
+            let parts: Vec<&str> = line.split('\t').collect();
+            let ok = (parts.len() == 3 && parts[2].parse::<f32>().is_ok())
+                || (parts.len() == 5 && parts[0] == "tri" && parts[4].parse::<f32>().is_ok())
+                || (parts.len() == 4 && parts[0] == "pair" && parts[3].parse::<u64>().is_ok());
+            if ok {
+                assoc += 1;
+            } else if !line.trim().is_empty() {
+                return Err(format!("malformed .quKnowledge line: {}", &line[..line.len().min(60)]));
+            }
+        }
+        if nodes < 8 {
+            return Err(format!("only {nodes} chunks — truncated or wiped"));
+        }
+        Ok((nodes, assoc))
+    }
+
+    /// If her files are corrupt/truncated and a valid last-good
+    /// backup exists, restore it (never newborn-wipe) and leave a
+    /// recovery report. Returns a human note when recovery happened.
+    pub fn recover_if_corrupt(&self) -> Option<String> {
+        if !self.is_born() {
+            return None;
+        }
+        let problem = Self::validate_dir(&self.dir).err()?;
+        let bak = self.dir.join("last-good");
+        let (nodes, assoc) = Self::validate_dir(&bak).ok()?;
+        // Keep the corrupt files for inspection, restore last-good.
+        let stamp = crate::life::now_unix();
+        let quarantine = self.dir.join(format!("corrupt-{stamp}"));
+        let _ = fs::create_dir_all(&quarantine);
+        for name in Self::CORE_FILES {
+            let cur = self.file(name);
+            if cur.exists() {
+                let _ = fs::copy(&cur, quarantine.join(name));
+            }
+            let src = bak.join(name);
+            if src.exists() {
+                let tmp = self.dir.join(format!("{name}.restore-tmp"));
+                if fs::copy(&src, &tmp).is_ok() {
+                    let _ = fs::rename(&tmp, &cur);
+                }
+            }
+        }
+        let note = format!(
+            "recovered from last-good backup at unix {stamp}: problem was [{problem}]; restored {nodes} chunks / {assoc} associations; corrupt files kept in {}\n",
+            quarantine.display()
+        );
+        let _ = fs::write(self.file("recovery-report.txt"), &note);
+        Some(note)
+    }
+
     pub fn load(&self) -> std::io::Result<Brain> {
+        // v0.6.1: corrupt/truncated files restore last-good instead
+        // of waking up wiped/newborn.
+        let _recovered = self.recover_if_corrupt();
         let mut brain = Brain::newborn(0x5155_4d49);
         brain.nodes.clear();
 
@@ -482,6 +596,14 @@ impl Store {
                         }
                         "body" => {
                             brain.body.from_lines(&[unesc(v)]);
+                        }
+                        "valence" => {
+                            let parts: Vec<&str> = v.split('\t').collect();
+                            if parts.len() == 2 {
+                                if let Ok(val) = parts[1].parse::<f32>() {
+                                    brain.valence.insert(unesc(parts[0]), val.clamp(-1.0, 1.0));
+                                }
+                            }
                         }
                         _ => {}
                     }
@@ -712,6 +834,26 @@ mod tests {
         assert_eq!(format_date(0), "1970-01-01");
         assert_eq!(age_text(0, 90061), "1 day 1 hour old");
         assert_eq!(age_text(0, 3660), "1 hour 1 minute old");
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn corrupt_files_restore_last_good_never_wipe() {
+        let store = temp_store("corrupt");
+        store.setup().unwrap();
+        let mut brain = store.load().unwrap();
+        for _ in 0..3 {
+            brain.learn(&chunk("apple is red"));
+        }
+        store.save(&brain).unwrap();
+        store.backup_last_good().unwrap();
+        // Simulate kill mid-write / truncation.
+        fs::write(store.dir.join(".quKnowledge"), "apple\tis\t1.0\nTRUNCATED-GARBAGE").unwrap();
+        fs::write(store.dir.join(".quPhonics"), "apple\t0.5").unwrap();
+        let reborn = store.load().unwrap();
+        assert!(reborn.nodes.len() >= 8, "not wiped: {}", reborn.nodes.len());
+        assert!(reborn.edge_weight("apple", "is") > 0.5, "memory restored");
+        assert!(store.dir.join("recovery-report.txt").exists());
         let _ = fs::remove_dir_all(&store.dir);
     }
 

@@ -31,6 +31,10 @@ pub struct TrainLimits {
     pub max_chunks_per_sec: u64,
     /// 0 = no limit. Growth cap so a huge text can't bloat her.
     pub max_new_associations: usize,
+    /// 0 = no limit. New vocabulary chunks cap per run (v0.6.1).
+    pub max_new_chunks: usize,
+    /// 0 = no limit. Total chunks learned cap per run (v0.6.1).
+    pub max_chunks_learned: usize,
     /// 0 = no limit. RSS cap in MB (where /proc is available).
     pub max_rss_mb: u64,
     pub checkpoint_every_sentences: usize,
@@ -38,12 +42,18 @@ pub struct TrainLimits {
 
 impl Default for TrainLimits {
     fn default() -> Self {
+        // v0.6.1 phone-safe defaults. v0.6 allowed 20k new
+        // associations + 512MB RSS + 1h PER UPLOAD CHUNK, and every
+        // GUI chunk/file reset the budget — several files in a row
+        // blew straight past what a cheap TCL can hold (OOM kill).
         TrainLimits {
-            max_seconds: 3600,
-            max_chunks_per_sec: 0,
-            max_new_associations: 20_000,
-            max_rss_mb: 512,
-            checkpoint_every_sentences: 50,
+            max_seconds: 900,
+            max_chunks_per_sec: 6000,
+            max_new_associations: 8_000,
+            max_new_chunks: 4_000,
+            max_chunks_learned: 80_000,
+            max_rss_mb: 256,
+            checkpoint_every_sentences: 200,
         }
     }
 }
@@ -65,10 +75,42 @@ impl TrainLimits {
         if let Some(v) = get("train_max_rss_mb") {
             limits.max_rss_mb = v;
         }
+        if let Some(v) = get("train_max_new_chunks") {
+            limits.max_new_chunks = v as usize;
+        }
+        if let Some(v) = get("train_max_chunks_learned") {
+            limits.max_chunks_learned = v as usize;
+        }
         if let Some(v) = get("train_checkpoint_every") {
             limits.checkpoint_every_sentences = (v as usize).max(1);
         }
         limits
+    }
+
+    /// Clamp to phone-safe ceilings no matter what config says.
+    /// Used by the serve/upload path (her phone).
+    pub fn phone_safe(mut self) -> Self {
+        let d = TrainLimits::default();
+        if self.max_seconds == 0 || self.max_seconds > d.max_seconds {
+            self.max_seconds = d.max_seconds;
+        }
+        if self.max_new_associations == 0 || self.max_new_associations > d.max_new_associations {
+            self.max_new_associations = d.max_new_associations;
+        }
+        if self.max_new_chunks == 0 || self.max_new_chunks > d.max_new_chunks {
+            self.max_new_chunks = d.max_new_chunks;
+        }
+        if self.max_chunks_learned == 0 || self.max_chunks_learned > d.max_chunks_learned {
+            self.max_chunks_learned = d.max_chunks_learned;
+        }
+        if self.max_rss_mb == 0 || self.max_rss_mb > d.max_rss_mb {
+            self.max_rss_mb = d.max_rss_mb;
+        }
+        if self.max_chunks_per_sec == 0 || self.max_chunks_per_sec > d.max_chunks_per_sec {
+            self.max_chunks_per_sec = d.max_chunks_per_sec;
+        }
+        self.checkpoint_every_sentences = self.checkpoint_every_sentences.clamp(20, 500);
+        self
     }
 }
 
@@ -80,6 +122,7 @@ pub struct TrainProgress {
     pub sentences: usize,
     pub chunks_learned: usize,
     pub new_associations: usize,
+    pub new_chunks: usize,
     pub elapsed_secs: f64,
     pub running: bool,
     pub stop_reason: String,
@@ -118,7 +161,7 @@ impl TrainReport {
     pub fn to_text(&self) -> String {
         let p = &self.progress;
         format!(
-            "source={}\nstop_reason={}\nbytes_done={}\nbytes_total={}\nresumed_from_bytes={}\ncheckpoint_bytes={}\nsentences={}\nchunks_learned={}\nnew_associations={}\npruned_during={}\nelapsed_secs={:.2}\nrss_mb={}\nfinished_unix={}\n",
+            "source={}\nstop_reason={}\nbytes_done={}\nbytes_total={}\nresumed_from_bytes={}\ncheckpoint_bytes={}\nsentences={}\nchunks_learned={}\nnew_associations={}\nnew_chunks={}\npruned_during={}\nelapsed_secs={:.2}\nrss_mb={}\nfinished_unix={}\n",
             p.source,
             p.stop_reason,
             p.bytes_done,
@@ -128,6 +171,7 @@ impl TrainReport {
             p.sentences,
             p.chunks_learned,
             p.new_associations,
+            p.new_chunks,
             self.pruned_during,
             p.elapsed_secs,
             self.rss_mb.map(|r| r.to_string()).unwrap_or_else(|| "unknown".into()),
@@ -223,17 +267,19 @@ pub fn saved_checkpoint(brain: &Brain) -> Option<(String, u64)> {
 fn split_sentences(block: &str, carry: &mut String, out: &mut Vec<String>) {
     carry.push_str(block);
     let mut start = 0;
-    let bytes: Vec<(usize, char)> = carry.char_indices().collect();
-    for (idx, (pos, ch)) in bytes.iter().enumerate() {
+    // v0.6.1: no per-block char_indices Vec allocation.
+    let mut scan = 0usize;
+    while scan < carry.len() {
+        let ch = carry[scan..].chars().next().unwrap_or(' ');
         if matches!(ch, '.' | '!' | '?' | '\n') {
-            let end = pos + ch.len_utf8();
+            let end = scan + ch.len_utf8();
             let sentence = carry[start..end].trim().to_string();
             if !sentence.is_empty() {
                 out.push(sentence);
             }
             start = end;
-            let _ = idx;
         }
+        scan += ch.len_utf8();
     }
     let rest = carry[start..].to_string();
     *carry = rest;
@@ -258,8 +304,17 @@ pub fn train_reader<R: Read>(
     cancel: Option<&AtomicBool>,
     mut on_progress: impl FnMut(&TrainProgress),
 ) -> std::io::Result<TrainReport> {
+    // v0.6.1: last-good backup before any training, and fast_learn
+    // ON during training. Without fast_learn, every chunk ran
+    // prediction-error candidates() = full edge scans, so cost grew
+    // quadratically with associations — CPU melt, mutex held the
+    // whole time, Android killed libqq.so. This was the crash.
+    let _ = store.backup_last_good();
+    let prev_fast_learn = brain.fast_learn;
+    brain.fast_learn = true;
     let started = Instant::now();
     let start_associations = brain.association_count();
+    let start_chunks = brain.nodes.len();
     let mut progress = TrainProgress {
         source: source.to_string(),
         bytes_total,
@@ -322,7 +377,8 @@ pub fn train_reader<R: Read>(
         split_sentences(&text, &mut carry, &mut sentences);
 
         for sentence in sentences {
-            let chunks = chunk(&sentence);
+            let mut chunks = chunk(&sentence);
+            chunks.truncate(512); // one monster line can't blow her up
             if chunks.is_empty() {
                 continue;
             }
@@ -356,7 +412,42 @@ pub fn train_reader<R: Read>(
             checkpoint_offset = (block_start + consumed_in_block).min(progress.bytes_done);
             progress.new_associations =
                 brain.association_count().saturating_sub(start_associations);
+            progress.new_chunks = brain.nodes.len().saturating_sub(start_chunks);
             progress.elapsed_secs = started.elapsed().as_secs_f64();
+
+            if limits.max_new_chunks > 0 && progress.new_chunks >= limits.max_new_chunks {
+                stop_reason = format!(
+                    "limit-chunks: grew {} new chunks (cap {}) — checkpointed, let her sleep/digest before more",
+                    progress.new_chunks, limits.max_new_chunks
+                );
+                break 'outer;
+            }
+            if limits.max_chunks_learned > 0
+                && progress.chunks_learned >= limits.max_chunks_learned
+            {
+                stop_reason = format!(
+                    "limit-learned: learned {} chunks this run (cap {}) — checkpointed, she needs rest",
+                    progress.chunks_learned, limits.max_chunks_learned
+                );
+                break 'outer;
+            }
+            // Watchdog + yield slice every 20 sentences: RSS/time/
+            // cancel checked inside blocks too, and the server/OS
+            // gets breathing room so she stays responsive.
+            if progress.sentences % 20 == 0 {
+                if limits.max_rss_mb > 0 {
+                    if let Some(rss) = rss_mb() {
+                        if rss > limits.max_rss_mb {
+                            stop_reason = format!(
+                                "limit-rss: memory {rss} MB over cap {} MB — stopped before Android could kill her",
+                                limits.max_rss_mb
+                            );
+                            break 'outer;
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
 
             if limits.max_new_associations > 0
                 && progress.new_associations >= limits.max_new_associations
@@ -426,6 +517,8 @@ pub fn train_reader<R: Read>(
     progress.stop_reason = stop_reason;
     progress.elapsed_secs = started.elapsed().as_secs_f64();
     progress.new_associations = brain.association_count().saturating_sub(start_associations);
+    progress.new_chunks = brain.nodes.len().saturating_sub(start_chunks);
+    brain.fast_learn = prev_fast_learn;
     pruned_during += brain.prune_weak(0.05);
     if progress.stop_reason == "completed" {
         checkpoint_offset = progress.bytes_done;
@@ -704,6 +797,55 @@ mod tests {
         )
         .unwrap();
         assert!(report.progress.stop_reason.starts_with("user-cancel"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn several_large_varied_files_caps_stop_cleanly() {
+        // Alyshia crash sim: several varied files back-to-back.
+        // Session-style remaining budget must stop cleanly, memory
+        // intact, recall works after restart.
+        let (store, dir) = temp_store("severalfiels");
+        let mut brain = store.load().unwrap();
+        let mut remaining = TrainLimits {
+            max_new_associations: 600,
+            max_new_chunks: 400,
+            max_chunks_learned: 20_000,
+            checkpoint_every_sentences: 50,
+            ..Default::default()
+        };
+        let mut stopped = String::new();
+        for f in 0..5 {
+            let mut text = String::new();
+            for i in 0..800 {
+                text.push_str(&format!(
+                    "file{f} topic{} word{} thing{} grows{} bright{} today. ",
+                    i % 97, i * 7 % 389, i * 13 % 521, i % 31, i % 17
+                ));
+            }
+            text.push_str("the cat sleeps warm. apple is red sweet. ");
+            let report = train_text(&store, &mut brain, &text, &remaining, None, |_| {}).unwrap();
+            remaining.max_new_associations =
+                remaining.max_new_associations.saturating_sub(report.progress.new_associations);
+            remaining.max_new_chunks =
+                remaining.max_new_chunks.saturating_sub(report.progress.new_chunks);
+            remaining.max_chunks_learned =
+                remaining.max_chunks_learned.saturating_sub(report.progress.chunks_learned);
+            if report.progress.stop_reason.starts_with("limit-") {
+                stopped = report.progress.stop_reason.clone();
+                break;
+            }
+            if remaining.max_new_associations == 0 || remaining.max_new_chunks == 0 {
+                stopped = "limit-session simulated".into();
+                break;
+            }
+        }
+        assert!(stopped.starts_with("limit-"), "caps must stop: {stopped}");
+        // Last-good backup exists from before training.
+        assert!(store.dir.join("last-good/.quPhonics").exists());
+        let mut reborn = store.load().unwrap();
+        let out = reborn.generate(&chunk_text("the cat"), 4, |_| {});
+        assert!(!out.is_empty(), "recall after caps: {out:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
