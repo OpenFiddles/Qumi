@@ -53,9 +53,15 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private static final int REQ_FILE = 3;
     private volatile boolean serverUp = false;
+    private volatile int restartBackoffSecs = 5;
     private Process qqProcess;
     private File dataDir;
     private File qqBin;
+    private LinearLayout drawer;
+    private View scrim;
+    private boolean drawerOpen = false;
+    private volatile String lanToken = "";
+    private String pendingRoute = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -67,7 +73,7 @@ public class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xFFDFF2FE);
+        root.setBackgroundColor(Appearance.background(this));
 
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
@@ -89,17 +95,29 @@ public class MainActivity extends Activity {
             return insets;
         });
 
+        Button menuBtn = new Button(this);
+        menuBtn.setText("Menu");
+        stylePill(menuBtn, Appearance.surface(this), Appearance.text(this));
+        menuBtn.setOnClickListener(v -> toggleDrawer(!drawerOpen));
+        bar.addView(menuBtn);
+
         TextView title = new TextView(this);
         title.setText("Qumi");
-        title.setTextColor(0xFF1D2B3A);
+        title.setTextColor(Appearance.text(this));
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(24);
         bar.addView(title, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
+        Button dashBtn = new Button(this);
+        dashBtn.setText("Dashboard");
+        stylePill(dashBtn, Appearance.accent(this), 0xFFFFFFFF);
+        dashBtn.setOnClickListener(v -> loadRoute("/dashboard"));
+        bar.addView(dashBtn);
+
         Button gearBtn = new Button(this);
         gearBtn.setText("Settings");
-        stylePill(gearBtn, Color.WHITE, 0xFF1D2B3A);
+        stylePill(gearBtn, Appearance.surface(this), Appearance.text(this));
         gearBtn.setOnClickListener(v ->
             startActivity(new Intent(this, SettingsActivity.class)));
         bar.addView(gearBtn);
@@ -107,7 +125,7 @@ public class MainActivity extends Activity {
 
         status = new TextView(this);
         status.setText("Waking Qumi up...");
-        status.setTextColor(0xFF5F7488);
+        status.setTextColor(Appearance.muted(this));
         status.setPadding(36, 0, 36, 8);
         root.addView(status);
 
@@ -120,10 +138,26 @@ public class MainActivity extends Activity {
         s.setTextZoom(100);
         s.setCacheMode(WebSettings.LOAD_NO_CACHE);
         s.setSupportZoom(false);
-        if (Build.VERSION.SDK_INT >= 29) s.setForceDark(WebSettings.FORCE_DARK_OFF);
+        if (Build.VERSION.SDK_INT >= 29) s.setForceDark(Appearance.isDark(this)
+                ? WebSettings.FORCE_DARK_ON : WebSettings.FORCE_DARK_OFF);
         web.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        web.setBackgroundColor(0xFFDFF2FE);
-        web.setWebViewClient(new WebViewClient());
+        web.setBackgroundColor(Appearance.background(this));
+        web.setWebViewClient(new WebViewClient() {
+            @Override public void onReceivedHttpError(WebView view,
+                    android.webkit.WebResourceRequest req,
+                    android.webkit.WebResourceResponse resp) {
+                // Sibling server routes (/dashboard etc.) may not be in
+                // this qq build yet: fall back to chat, say so plainly.
+                if (req.isForMainFrame() && resp.getStatusCode() == 404
+                        && pendingRoute != null && !"/".equals(pendingRoute)) {
+                    String r = pendingRoute; pendingRoute = null;
+                    runOnUiThread(() -> {
+                        toast(r + " is not in this qq build yet — showing chat.");
+                        web.loadUrl(baseUrl() + "/");
+                    });
+                }
+            }
+        });
         web.addJavascriptInterface(new Object() {
             @android.webkit.JavascriptInterface
             public void openSettings() {
@@ -179,18 +213,18 @@ public class MainActivity extends Activity {
         splash.setGravity(Gravity.CENTER);
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFFDFF2FE, 0xFFFFF7F0});
+                new int[]{Appearance.background(this), Appearance.surface(this)});
         splash.setBackground(bg);
         TextView big = new TextView(this);
         big.setText("Qumi.");
         big.setTextSize(44);
         big.setTypeface(Typeface.DEFAULT_BOLD);
-        big.setTextColor(0xFF1D2B3A);
+        big.setTextColor(Appearance.text(this));
         big.setGravity(Gravity.CENTER);
         splash.addView(big);
         TextView sub = new TextView(this);
         sub.setText("waking her up…");
-        sub.setTextColor(0xFF5F7488);
+        sub.setTextColor(Appearance.muted(this));
         sub.setGravity(Gravity.CENTER);
         splash.addView(sub);
         android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
@@ -198,6 +232,16 @@ public class MainActivity extends Activity {
         frame.addView(splash, new android.widget.FrameLayout.LayoutParams(
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+        scrim = new View(this);
+        scrim.setBackgroundColor(0x66000000);
+        scrim.setVisibility(View.GONE);
+        scrim.setOnClickListener(v -> toggleDrawer(false));
+        frame.addView(scrim, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        drawer = buildDrawer();
+        android.widget.FrameLayout.LayoutParams dlp =
+            new android.widget.FrameLayout.LayoutParams(dp(300), -1, Gravity.START);
+        frame.addView(drawer, dlp);
+        drawer.post(() -> drawer.setTranslationX(-dp(320)));
         setContentView(frame);
         registerPredictiveBack();
         startQumi();
@@ -221,31 +265,75 @@ public class MainActivity extends Activity {
                 if (!new File(dataDir, ".qumi").exists()) {
                     runQq("setup");
                 }
-                ProcessBuilder pb = new ProcessBuilder(
-                        qqBin.getAbsolutePath(), "serve",
-                        "--port", String.valueOf(PORT),
-                        "--data-dir", dataDir.getAbsolutePath());
+                boolean lan = QumiService.prefs(this).getBoolean("lan_enabled", true);
+                java.util.List<String> serveArgs = new java.util.ArrayList<>();
+                serveArgs.add(qqBin.getAbsolutePath()); serveArgs.add("serve");
+                serveArgs.add("--port"); serveArgs.add(String.valueOf(PORT));
+                if (lan) serveArgs.add("--lan"); // binds 0.0.0.0 + token gate in qq
+                serveArgs.add("--data-dir"); serveArgs.add(dataDir.getAbsolutePath());
+                if (!lan) { lanToken = "";
+                    QumiService.prefs(this).edit().putString("lan_token", "").apply(); }
+                ProcessBuilder pb = new ProcessBuilder(serveArgs);
                 pb.environment().put("QQ_DEVICE_STATS",
                         new File(dataDir, "device.json").getAbsolutePath());
+                // v0.6.1 native crash capture: qq stderr/stdout ->
+                // qq-stderr.log (rotated), panic hook -> crash.log.
+                // Settings shows both. OOM/SIGKILL leave exit log.
+                pb.environment().put("QQ_CRASH_LOG",
+                        new File(dataDir, "crash.log").getAbsolutePath());
                 pb.redirectErrorStream(true);
                 pb.directory(dataDir);
                 qqProcess = pb.start();
-                // Drain output so her pipe never blocks.
+                // Drain output to qq-stderr.log so her pipe never
+                // blocks and native crashes leave evidence.
+                final Process proc = qqProcess;
                 new Thread(() -> {
                     try {
-                        byte[] buf = new byte[4096];
-                        InputStream in = qqProcess.getInputStream();
-                        while (in.read(buf) != -1) { /* discard */ }
-                    } catch (IOException ignored) {}
+                        File log = new File(dataDir, "qq-stderr.log");
+                        if (log.exists() && log.length() > 256 * 1024) {
+                            File old = new File(dataDir, "qq-stderr.log.old");
+                            if (old.exists()) old.delete();
+                            log.renameTo(old);
+                        }
+                        try (FileOutputStream fos = new FileOutputStream(log, true)) {
+                            fos.write(("--- qq serve start unix="
+                                + (System.currentTimeMillis()/1000) + "\n").getBytes("UTF-8"));
+                            byte[] buf = new byte[4096]; int n;
+                            InputStream in = proc.getInputStream();
+                            StringBuilder seen = new StringBuilder();
+                            while ((n = in.read(buf)) != -1) {
+                                fos.write(buf, 0, n); fos.flush();
+                                seen.append(new String(buf, 0, n, "UTF-8"));
+                                int ti = seen.indexOf("token: ");
+                                if (ti >= 0) {
+                                    int end = seen.indexOf("\n", ti);
+                                    if (end > ti) {
+                                        lanToken = seen.substring(ti + 7, end).trim();
+                                        QumiService.prefs(MainActivity.this).edit()
+                                            .putString("lan_token", lanToken).apply();
+                                    }
+                                }
+                                if (seen.length() > 8192) seen.delete(0, seen.length() - 4096);
+                            }
+                            int code = proc.waitFor();
+                            fos.write(("--- qq serve exit code=" + code
+                                + " unix=" + (System.currentTimeMillis()/1000)
+                                + (code == 137 || code == 9 ? " (likely Android OOM/low-memory kill)" : "")
+                                + "\n").getBytes("UTF-8"));
+                        }
+                    } catch (Exception ignored) {}
                 }).start();
 
                 for (int i = 0; i < 50; i++) {
                     if (ping()) {
                         runOnUiThread(() -> {
-                            status.setText("Qumi is awake, on this phone only.");
+                            status.setText(awakeStatus());
                             serverUp = true;
+                            restartBackoffSecs = 5;
                             if (splash != null) splash.setVisibility(View.GONE);
-                            web.loadUrl("http://127.0.0.1:" + PORT + "/");
+                            String route = getIntent() != null ? getIntent().getStringExtra("route") : null;
+                            pendingRoute = route != null ? route : "/";
+                            web.loadUrl(baseUrl() + pendingRoute + tokenQuery());
                         });
                         return;
                     }
@@ -262,7 +350,7 @@ public class MainActivity extends Activity {
     private boolean ping() {
         try {
             HttpURLConnection c = (HttpURLConnection)
-                    new URL("http://127.0.0.1:" + PORT + "/").openConnection();
+                    new URL("http://127.0.0.1:" + PORT + "/" + tokenQuery()).openConnection();
             c.setConnectTimeout(500);
             c.setReadTimeout(500);
             return c.getResponseCode() == 200;
@@ -295,7 +383,7 @@ public class MainActivity extends Activity {
         GradientDrawable d = new GradientDrawable();
         d.setColor(bg);
         d.setCornerRadius(999f);
-        if (bg == Color.WHITE) d.setStroke(3, 0xFF5DB9F5);
+        d.setStroke(3, Appearance.accent(this));
         b.setBackground(d);
         b.setTextColor(fg);
         b.setAllCaps(false);
@@ -318,20 +406,34 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** If her server dies (Android background kill), restart her. */
+    /** If her server dies (OOM/background kill), restart with
+     *  exponential backoff 5->60s so a crash loop can't melt her. */
     private void watchServer() {
         new Thread(() -> {
             while (!isFinishing()) {
                 try { Thread.sleep(15000); } catch (InterruptedException e) { return; }
                 if (serverUp && !ping()) {
                     serverUp = false;
-                    runOnUiThread(() -> {
-                        status.setText("Qumi's server stopped — waking her again…");
-                        startQumi();
-                    });
+                    int wait = restartBackoffSecs;
+                    restartBackoffSecs = Math.min(60, restartBackoffSecs * 2);
+                    runOnUiThread(() -> status.setText(
+                        "Qumi's server stopped — waking her again in " + wait
+                        + "s… (crash log in Settings)"));
+                    try { Thread.sleep(wait * 1000L); } catch (InterruptedException e) { return; }
+                    if (!isFinishing()) runOnUiThread(this::startQumi);
                 }
             }
         }).start();
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        // Memory pressure: shed WebView caches before Android
+        // reaches for the OOM killer.
+        if (web != null && level >= TRIM_MEMORY_RUNNING_LOW) {
+            web.clearCache(true);
+        }
+        System.gc();
     }
 
     @Override
@@ -490,12 +592,166 @@ public class MainActivity extends Activity {
             }
         } catch (Exception ignored) {}
     }
+
+    private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+    private String baseUrl() { return "http://127.0.0.1:" + PORT; }
+    private String tokenQuery() {
+        String t = lanToken;
+        if (t == null || t.isEmpty())
+            t = QumiService.prefs(this).getString("lan_token", "");
+        return (t == null || t.isEmpty()) ? "" : "?token=" + t;
+    }
+    /** LAN dashboard URL for other devices on the trusted network. */
+    public static String lanDashboardUrl(android.content.Context c) {
+        String ip = lanIp();
+        String t = QumiService.prefs(c).getString("lan_token", "");
+        if (ip == null) return "LAN: no Wi-Fi IP yet (join Wi-Fi, reopen Qumi)";
+        return "http://" + ip + ":7777/dashboard"
+            + (t == null || t.isEmpty() ? "" : "?token=" + t);
+    }
+    public static String lanIp() {
+        try {
+            java.util.Enumeration<java.net.NetworkInterface> ifs =
+                java.net.NetworkInterface.getNetworkInterfaces();
+            String fallback = null;
+            while (ifs.hasMoreElements()) {
+                java.net.NetworkInterface ni = ifs.nextElement();
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                java.util.Enumeration<java.net.InetAddress> addrs = ni.getInetAddresses();
+                while (addrs.hasMoreElements()) {
+                    java.net.InetAddress a = addrs.nextElement();
+                    if (a instanceof java.net.Inet4Address && !a.isLoopbackAddress()) {
+                        if (ni.getName().startsWith("wlan")) return a.getHostAddress();
+                        if (fallback == null) fallback = a.getHostAddress();
+                    }
+                }
+            }
+            return fallback;
+        } catch (Exception e) { return null; }
+    }
+    private String awakeStatus() {
+        boolean lan = QumiService.prefs(this).getBoolean("lan_enabled", true);
+        return lan ? "Qumi is awake. Dashboard on your network: " + lanDashboardUrl(this)
+                   : "Qumi is awake, on this phone only (LAN off in Settings).";
+    }
+    private void loadRoute(String route) {
+        pendingRoute = route;
+        toggleDrawer(false);
+        web.loadUrl(baseUrl() + route + tokenQuery());
+    }
+    /** Native drawer (Material 3 styled, dynamic accent). Honest
+     *  scope: drawer/top bar/splash/Settings are native; chat content
+     *  is the Rust-served WebView. Recent chats list is native but
+     *  reads QBits from /api/qbits; full chat-history API is
+     *  server-side work, so entries launch WebView routes. */
+    private LinearLayout buildDrawer() {
+        LinearLayout d = new LinearLayout(this);
+        d.setOrientation(LinearLayout.VERTICAL);
+        d.setBackgroundColor(Appearance.surface(this));
+        d.setPadding(dp(20), dp(28), dp(20), dp(20));
+        TextView h = new TextView(this);
+        h.setText("Qumi");
+        h.setTextSize(26); h.setTypeface(Typeface.DEFAULT_BOLD);
+        h.setTextColor(Appearance.accent(this));
+        d.addView(h);
+        TextView sub = new TextView(this);
+        sub.setText(Appearance.describe(this));
+        sub.setTextColor(Appearance.muted(this)); sub.setTextSize(12);
+        d.addView(sub);
+        drawerItem(d, "Chat", () -> loadRoute("/"));
+        drawerItem(d, "Dashboard (LAN page)", () -> loadRoute("/dashboard"));
+        TextView rh = new TextView(this);
+        rh.setText("Recent chats / QBits");
+        rh.setTypeface(Typeface.DEFAULT_BOLD);
+        rh.setTextColor(Appearance.text(this));
+        rh.setPadding(0, dp(16), 0, dp(4));
+        d.addView(rh);
+        LinearLayout qbits = new LinearLayout(this);
+        qbits.setOrientation(LinearLayout.VERTICAL);
+        d.addView(qbits);
+        TextView loading = new TextView(this);
+        loading.setText("QBits load when she wakes (opt-in only).");
+        loading.setTextColor(Appearance.muted(this));
+        qbits.addView(loading);
+        new Thread(() -> {
+            try {
+                Thread.sleep(2500);
+                HttpURLConnection c = (HttpURLConnection)
+                    new URL(baseUrl() + "/api/qbits").openConnection();
+                c.setConnectTimeout(2000); c.setReadTimeout(2000);
+                String t = QumiService.prefs(this).getString("lan_token", "");
+                if (t != null && !t.isEmpty()) c.setRequestProperty("X-QQ-Token", t);
+                if (c.getResponseCode() != 200) return;
+                String body = new String(readAll(c.getInputStream()), "UTF-8");
+                java.util.List<String> names = new java.util.ArrayList<>();
+                org.json.JSONObject root = new org.json.JSONObject(body);
+                org.json.JSONArray arr = root.optJSONArray("qbits");
+                if (arr != null) for (int i = 0; i < arr.length(); i++) {
+                    Object o = arr.get(i);
+                    names.add(o instanceof org.json.JSONObject
+                        ? ((org.json.JSONObject) o).optString("name", "qbit") : String.valueOf(o));
+                }
+                runOnUiThread(() -> {
+                    qbits.removeAllViews();
+                    if (names.isEmpty()) {
+                        TextView none = new TextView(this);
+                        none.setText("No QBits yet — enable in Settings if you want siblings.");
+                        none.setTextColor(Appearance.muted(this));
+                        qbits.addView(none);
+                    }
+                    for (String name : names)
+                        drawerItem(qbits, "QBit: " + name,
+                            () -> loadRoute("/?qbit=" + Uri.encode(name)));
+                });
+            } catch (Exception ignored) {}
+        }).start();
+        drawerItem(d, "Appearance & Settings", () ->
+            startActivity(new Intent(this, SettingsActivity.class)));
+        TextView lan = new TextView(this);
+        lan.setText("LAN dashboard:\n" + lanDashboardUrl(this)
+            + "\nPlain HTTP + token, trusted network only. Turn off in Settings.");
+        lan.setTextColor(Appearance.muted(this)); lan.setTextSize(12);
+        lan.setPadding(0, dp(16), 0, 0);
+        lan.setOnClickListener(v -> {
+            android.content.ClipboardManager cm =
+                getSystemService(android.content.ClipboardManager.class);
+            if (cm != null) cm.setPrimaryClip(android.content.ClipData
+                .newPlainText("Qumi dashboard", lanDashboardUrl(this)));
+            toast("Dashboard URL copied");
+        });
+        d.addView(lan);
+        return d;
+    }
+    private void drawerItem(LinearLayout parent, String label, Runnable r) {
+        Button b = new Button(this);
+        b.setText(label); b.setAllCaps(false);
+        b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        b.setTextColor(Appearance.text(this));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Appearance.background(this)); bg.setCornerRadius(dp(16));
+        b.setBackground(bg);
+        b.setMinHeight(dp(52));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, dp(4), 0, dp(4)); b.setLayoutParams(lp);
+        b.setOnClickListener(v -> r.run());
+        parent.addView(b);
+    }
+    private void toggleDrawer(boolean open) {
+        drawerOpen = open;
+        if (drawer == null) return;
+        if (scrim != null) scrim.setVisibility(open ? View.VISIBLE : View.GONE);
+        // Math-y ease: cubic ease-out via interpolator, no stiff snap.
+        drawer.animate().translationX(open ? 0 : -dp(320)).setDuration(280)
+            .setInterpolator(t -> 1f - (float) Math.pow(1f - t, 3)).start();
+    }
+
     private void toast(String msg) {
         runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
     }
 
     @Override
     public void onBackPressed() {
+        if (drawerOpen) { toggleDrawer(false); return; }
         if (web != null && web.canGoBack()) web.goBack();
         else super.onBackPressed();
     }

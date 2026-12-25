@@ -3,24 +3,29 @@
 # Rebuilds qq Rust binary from ../qq first (latest tree), arm64-v8a + x86_64.
 set -euo pipefail
 cd "$(dirname "$0")"
-SDK="$PWD/sdk"
+SDK="${QUMI_SDK:-$PWD/sdk}"
 BT="$SDK/build-tools/36.0.0"
 PLATFORM="$SDK/platforms/android-36/android.jar"
-NDK_BIN="$SDK/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin"
+NDK_BIN="${QUMI_NDK_BIN:-$SDK/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin}"
 OUT="$PWD/out"
 mkdir -p "$OUT" build/classes build/dex
 
+if [ "${QUMI_SKIP_QQ_BUILD:-0}" = "1" ]; then
+  echo "== qq Rust binaries: SKIPPED (QUMI_SKIP_QQ_BUILD=1, using app/lib libqq.so as-is) =="
+  test -f app/lib/arm64-v8a/libqq.so && test -f app/lib/x86_64/libqq.so
+else
 echo "== qq Rust binaries (arm64 + x86_64) =="
-rm -rf qq-build/src qq-build/Cargo.toml
-cp -r ../qq/src ../qq/Cargo.toml qq-build/
+rm -rf qq-build/src qq-build/data qq-build/Cargo.toml
+cp -r ../qq/src ../qq/data ../qq/Cargo.toml qq-build/
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android26-clang"
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK_BIN/x86_64-linux-android26-clang"
 export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android26-clang"
 export CC_x86_64_linux_android="$NDK_BIN/x86_64-linux-android26-clang"
-(cd qq-build && ~/.cargo/bin/cargo build --release --target aarch64-linux-android --target x86_64-linux-android)
+(cd qq-build && "${CARGO:-$HOME/.cargo/bin/cargo}" build --release --target aarch64-linux-android --target x86_64-linux-android)
 mkdir -p app/lib/arm64-v8a app/lib/x86_64
 cp qq-build/target/aarch64-linux-android/release/qq app/lib/arm64-v8a/libqq.so
 cp qq-build/target/x86_64-linux-android/release/qq app/lib/x86_64/libqq.so
+fi
 
 echo "== resources + manifest =="
 "$BT/aapt2" compile --dir app/res -o build/res.zip
@@ -41,6 +46,10 @@ zip -q qumi-packed.apk -j dex/classes.dex
 mkdir -p lib/arm64-v8a lib/x86_64
 cp ../app/lib/arm64-v8a/libqq.so lib/arm64-v8a/
 cp ../app/lib/x86_64/libqq.so lib/x86_64/
+# Strip the packaged copies only; app/lib originals stay untouched.
+# (Already-stripped binaries: strip is a no-op size-wise, kept for safety.)
+"$NDK_BIN/llvm-strip" lib/arm64-v8a/libqq.so lib/x86_64/libqq.so 2>/dev/null || true
+ls -lh lib/arm64-v8a/libqq.so lib/x86_64/libqq.so
 zip -q -0 qumi-packed.apk lib/arm64-v8a/libqq.so lib/x86_64/libqq.so
 cd ..
 

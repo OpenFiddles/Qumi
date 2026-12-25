@@ -100,3 +100,70 @@ Rust side as `QQ_DEVICE_STATS` env when starting `qq serve`.
   enabled: granted folders only (or all storage in All mode),
   caps, sensitive-name skips, notification summary. Privacy:
   everything stays on device; disabling/revoking stops it.
+
+## v0.7.0 native shell, sensitive permissions, LAN dashboard (2026-12-25)
+
+Alyshia's PDF plan, Android side. Honest scope first: **this is not a
+full Compose/Material 3 rewrite** (not feasible in one session without
+huge deps). Native now: top bar, animated sidebar drawer (recent
+chats/QBits from `/api/qbits`, launching WebView routes), splash,
+Settings, appearance. Chat content is still the Rust-served WebView
+page; `/dashboard` and other server routes are sibling qq work — the
+shell loads them and falls back to chat with a plain toast on 404.
+
+- **File-scan bug fixed:** granting All Files Access in system
+  Settings used to leave `learn_mode=limited` with no picked folders,
+  so scans kept demanding "pick a folder". `QumiService.effectiveLearnMode()`
+  now reconciles: all-access granted + no explicit Limited choice =
+  mode `all`, no folder needed, Settings hides the picker and says so.
+  An explicit Limited tap is always respected. Background learning
+  still off by default, sensitive names still skipped.
+- **Appearance:** Settings > Appearance — system/light/dark, accent
+  dynamic (Material You `system_accent1` palette, Android 12+, no
+  extra dependency) / Ember / Sky / Grape / Mint. Solid Ember, no
+  liquid glass on phone. Older Android: same shell, chosen accent,
+  WebView chat fallback.
+- **Sensitive permissions, all OFF by default**, plain-words warning
+  dialog before any system request, unofficial-build spy warning in
+  Settings: notification read (`QumiNotificationListener`), default
+  assistant role request (RoleManager + legacy ASSIST intent; full
+  VoiceInteractionService is future work, system may decline),
+  screen content (`QumiAccessibilityService` stub — config does NOT
+  retrieve window content, only app-open events), Termux
+  RUN_COMMAND (only offered when Termux is installed), Health
+  Connect steps/heart/sleep, call log, SMS read, SMS send/premium
+  (system premium consent still applies; app never sends by itself),
+  device admin (no lock/wipe policies), location. Train-from-
+  permissions queues on-device text and trains **only while she is
+  asleep** (polled from `/api/stats`, she decides sleep) **or forced**
+  in Settings, with per-source opt-in toggles separate from OS grants.
+- **LAN dashboard:** `qq serve --lan` by default (binds 0.0.0.0,
+  token gate in qq; shell captures the token from qq stdout, keeps it
+  in private prefs, sends it on its own API calls). Dashboard URL
+  (`http://<wifi-ip>:7777/dashboard?token=...`) shown in drawer +
+  Settings, tap to copy. Plain HTTP, trusted network only; toggle
+  off in Settings (applies next app open).
+- **Icon:** Q with an eye pupil — adaptive icon
+  (`mipmap-anydpi-v26`, foreground/background vectors, monochrome
+  themed layer), legacy PNG fallback for pre-26.
+- **Backwards compatibility / libqq-minimum:** minSdk stays **26**.
+  The Java shell is now mostly API-24-ready (guarded Notification
+  channels, no `String.join`), but the bundled `libqq.so` is built
+  with the API-26 NDK clang, so lowering minSdk today would install
+  on old phones and then fail to exec her brain — dishonest. The
+  libqq-minimum path (Android below 10 / API <26): rebuild qq with
+  an older NDK clang target (e.g. `aarch64-linux-android24-clang`),
+  trim features to the ~3 MB `libqq-minimum.so`, ship as a separate
+  APK flavor with minSdk 24; Java guards above are the prep. Not
+  built/tested yet — needs qq-side work + an old device/emulator.
+- **Size:** APK 2,057,719 bytes (~2.0 MB) with both ABIs —
+  arm64 `libqq.so` 906,800 B, x86_64 1,062,904 B (already stripped;
+  build now strips packaged copies only). Well under the ~15 MB
+  budget; dropping x86_64 from release builds would nearly halve it.
+  `QUMI_SKIP_QQ_BUILD=1 bash build-apk.sh` packages existing
+  `app/lib` binaries without rebuilding qq (needs `jdk/bin` on PATH).
+- Install-over preserves data: same package + debug signature,
+  versionCode 7. Brain in app storage untouched. Debug signing only;
+  no release key. Phone-untested (TCL K33): drawer, dynamic color,
+  LAN token flow, permission flows, icon masking all need on-device
+  verification.

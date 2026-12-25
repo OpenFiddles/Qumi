@@ -29,7 +29,10 @@ public class QumiService extends Service {
         PendingIntent open = PendingIntent.getActivity(this, 0,
             new Intent(this, MainActivity.class),
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification n = new Notification.Builder(this, "qumi")
+        Notification.Builder nb = Build.VERSION.SDK_INT >= 26
+            ? new Notification.Builder(this, "qumi")
+            : new Notification.Builder(this);
+        Notification n = nb
             .setContentTitle("Qumi is awake")
             .setContentText("Her brain lives on this phone only.")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
@@ -48,6 +51,8 @@ public class QumiService extends Service {
         while (running) {
             try {
                 writeDeviceStats(this);
+                pollAsleep();
+                drainPermissionQueue();
                 long now = System.currentTimeMillis();
                 if (now - lastNudgeCheck > 5 * 60_000) { lastNudgeCheck = now; checkNudge(); }
                 SharedPreferences p = prefs(this);
@@ -78,14 +83,27 @@ public class QumiService extends Service {
         ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true);
         pb.environment().put("QQ_DEVICE_STATS",
             new File(dataDir(c), "device.json").getAbsolutePath());
+        pb.environment().put("QQ_CRASH_LOG",
+            new File(dataDir(c), "crash.log").getAbsolutePath());
         java.lang.Process proc = pb.start();
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         try (InputStream in = proc.getInputStream()) {
             byte[] buf = new byte[8192]; int n;
             while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
         }
-        proc.waitFor();
-        return bos.toString("UTF-8");
+        int code = proc.waitFor();
+        String out = bos.toString("UTF-8");
+        if (code != 0) {
+            // Native crash evidence for Settings (panic/OOM/abort).
+            try (FileOutputStream fos = new FileOutputStream(
+                    new File(dataDir(c), "crash.log"), true)) {
+                String tail = out.length() > 2000 ? out.substring(out.length() - 2000) : out;
+                fos.write(("qq " + joinArgs(args) + " exit=" + code
+                    + " unix=" + (System.currentTimeMillis()/1000) + "\n"
+                    + tail + "\n").getBytes("UTF-8"));
+            } catch (Exception ignored) {}
+        }
+        return out;
     }
 
     private void checkNudge() {
@@ -96,6 +114,8 @@ public class QumiService extends Service {
             HttpURLConnection c = (HttpURLConnection)
                 new URL("http://127.0.0.1:7777/api/nudge").openConnection();
             c.setConnectTimeout(2000); c.setReadTimeout(2000);
+            String tok = prefs(this).getString("lan_token", "");
+            if (tok != null && !tok.isEmpty()) c.setRequestProperty("X-QQ-Token", tok);
             if (c.getResponseCode() != 200) return;
             String body = new String(readAll(c.getInputStream()), "UTF-8");
             // {"nudge":"fragment"|null,...} — only notify when she chose.
@@ -115,7 +135,10 @@ public class QumiService extends Service {
         PendingIntent open = PendingIntent.getActivity(this, id,
             new Intent(this, MainActivity.class),
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification n = new Notification.Builder(this, channel)
+        Notification.Builder nb = Build.VERSION.SDK_INT >= 26
+            ? new Notification.Builder(this, channel)
+            : new Notification.Builder(this);
+        Notification n = nb
             .setContentTitle(title).setContentText(text)
             .setStyle(new Notification.BigTextStyle().bigText(text))
             .setSmallIcon(android.R.drawable.ic_dialog_info)
@@ -136,11 +159,12 @@ public class QumiService extends Service {
             PowerManager.PARTIAL_WAKE_LOCK, "qumi:file-learning");
         wl.acquire(10 * 60_000L);
         try {
-            String mode = p.getString("learn_mode", "limited");
+            String mode = effectiveLearnMode(this);
             String summary;
             if ("all".equals(mode)) {
-                if (Build.VERSION.SDK_INT < 30 || !Environment.isExternalStorageManager()) {
-                    summary = "All access not granted — file learning paused.";
+                if (!allFilesAccessGranted(this)) {
+                    summary = "All access not granted yet — grant it in Settings, "
+                        + "or switch to Limited and pick a folder.";
                 } else {
                     summary = runQq(this, "learn-files",
                         Environment.getExternalStorageDirectory().getAbsolutePath());
@@ -157,6 +181,100 @@ public class QumiService extends Service {
         } finally {
             if (wl.isHeld()) wl.release();
         }
+    }
+
+
+    /** All-files access actually granted right now (API 30+ manager
+     *  check; legacy storage permission below that). */
+    public static boolean allFilesAccessGranted(Context c) {
+        if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
+        return c.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+            == PackageManager.PERMISSION_GRANTED;
+    }
+    /** Effective file-learning mode. BUG FIX: granting All Files
+     *  Access in system Settings (or returning from that screen) used
+     *  to leave learn_mode="limited" with no picked folders, so scans
+     *  kept demanding "pick a folder". Now: if all-files access is
+     *  granted and the user has not explicitly chosen Limited since,
+     *  the mode is "all" — no folder needed. An explicit Limited tap
+     *  (learn_mode_user_set) is always respected for privacy. */
+    public static String effectiveLearnMode(Context c) {
+        SharedPreferences p = prefs(c);
+        String mode = p.getString("learn_mode", "limited");
+        if (!"all".equals(mode) && allFilesAccessGranted(c)
+                && !p.getBoolean("learn_mode_user_set", false)) {
+            p.edit().putString("learn_mode", "all").apply();
+            return "all";
+        }
+        return mode;
+    }
+    private static String joinArgs(String[] args) {
+        StringBuilder sb = new StringBuilder();
+        for (String a : args) { if (sb.length() > 0) sb.append(' '); sb.append(a); }
+        return sb.toString();
+    }
+
+    // ---- Train-from-permissions: asleep-or-forced gate only ----
+    /** Queued permission text trains ONLY while Qumi is asleep
+     *  (qumi_asleep, polled from /api/stats) or the user forced it
+     *  (force_perm_train toggle in Settings). Never while awake. */
+    public static boolean canTrainFromPermissions(Context c) {
+        SharedPreferences p = prefs(c);
+        return p.getBoolean("perm_train_enabled", false)
+            && (p.getBoolean("qumi_asleep", false)
+                || p.getBoolean("force_perm_train", false));
+    }
+    /** Append capped, source-tagged text to the on-device queue.
+     *  Callers must already check their per-source opt-in toggle. */
+    public static synchronized void queuePermissionText(Context c, String source, String text) {
+        try {
+            if (text == null) return;
+            String clean = text.replaceAll("\\s+", " ").trim();
+            if (clean.length() > 500) clean = clean.substring(0, 500);
+            if (clean.isEmpty()) return;
+            File dir = dataDir(c); dir.mkdirs();
+            File q = new File(dir, "permission-inbox.txt");
+            if (q.exists() && q.length() > 64 * 1024) return; // cap; drop new
+            try (FileOutputStream os = new FileOutputStream(q, true)) {
+                os.write(("[" + source + "] " + clean + "\n").getBytes("UTF-8"));
+            }
+        } catch (Exception ignored) {}
+    }
+    private void drainPermissionQueue() {
+        try {
+            if (!canTrainFromPermissions(this)) return;
+            File q = new File(dataDir(this), "permission-inbox.txt");
+            if (!q.exists() || q.length() == 0) return;
+            String body = new String(readAll(new FileInputStream(q)), "UTF-8");
+            HttpURLConnection c = (HttpURLConnection)
+                new URL("http://127.0.0.1:7777/api/train").openConnection();
+            c.setRequestMethod("POST"); c.setDoOutput(true);
+            c.setConnectTimeout(3000); c.setReadTimeout(10000);
+            c.setRequestProperty("Content-Type", "text/plain");
+            String tok = prefs(this).getString("lan_token", "");
+            if (tok != null && !tok.isEmpty()) c.setRequestProperty("X-QQ-Token", tok);
+            try (OutputStream os = c.getOutputStream()) { os.write(body.getBytes("UTF-8")); }
+            if (c.getResponseCode() == 200) q.delete();
+        } catch (Exception ignored) {}
+    }
+    /** She decides sleep; we only observe. Loose parse so server-side
+     *  field naming (sleeping/asleep) can land without breaking this. */
+    private void pollAsleep() {
+        try {
+            HttpURLConnection c = (HttpURLConnection)
+                new URL("http://127.0.0.1:7777/api/stats").openConnection();
+            c.setConnectTimeout(1500); c.setReadTimeout(1500);
+            String tok = prefs(this).getString("lan_token", "");
+            if (tok != null && !tok.isEmpty()) c.setRequestProperty("X-QQ-Token", tok);
+            if (c.getResponseCode() != 200) return;
+            String body = new String(readAll(c.getInputStream()), "UTF-8")
+                .toLowerCase(Locale.ROOT);
+            boolean asleep = body.contains("\"sleeping\":true")
+                || body.contains("\"asleep\":true")
+                || body.contains("\"state\":\"sleeping\"")
+                || body.contains("\"state\":\"asleep\"");
+            prefs(this).edit().putBoolean("qumi_asleep", asleep).apply();
+        } catch (Exception ignored) {}
     }
 
     private String scanLimitedFolders(SharedPreferences p) throws Exception {
@@ -277,6 +395,23 @@ public class QumiService extends Service {
         byte[] buf = new byte[8192]; int n;
         while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
         return bos.toByteArray();
+    }
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        System.gc();
+    }
+    @Override public void onTaskRemoved(Intent rootIntent) {
+        // Restart foreground presence with a short delay (backoff
+        // handled by MainActivity server watcher).
+        try {
+            Intent restart = new Intent(this, QumiService.class);
+            PendingIntent pi = PendingIntent.getService(this, 7, restart,
+                PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE);
+            AlarmManager am = getSystemService(AlarmManager.class);
+            am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                SystemClock.elapsedRealtime() + 5000, pi);
+        } catch (Exception ignored) {}
+        super.onTaskRemoved(rootIntent);
     }
     @Override public void onDestroy() { running = false; super.onDestroy(); }
     @Override public IBinder onBind(Intent i) { return null; }

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Q with an eye pupil inside it. Safe zone: ring r=26 centered 54,52. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Q ring: softened fiery Ember orange -->
+    <path android:strokeColor="#F07840" android:strokeWidth="11"
+        android:strokeLineCap="round" android:fillColor="#00000000"
+        android:pathData="M54,26a26,26 0,1 0,0.01 0"/>
+    <!-- Q tail -->
+    <path android:strokeColor="#F07840" android:strokeWidth="11"
+        android:strokeLineCap="round" android:fillColor="#00000000"
+        android:pathData="M66,66 L79,79"/>
+    <!-- eye white -->
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M54,40a12,12 0,1 0,0.01 0a12,12 0,1 0,-0.01 0"/>
+    <!-- pupil, looking up-right -->
+    <path android:fillColor="#1D2B3A"
+        android:pathData="M57,49a6.5,6.5 0,1 0,0.01 0a6.5,6.5 0,1 0,-0.01 0"/>
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M59.5,46.5a2,2 0,1 0,0.01 0a2,2 0,1 0,-0.01 0"/>
+</vector>

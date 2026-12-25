@@ -27,7 +27,7 @@ public class SettingsActivity extends Activity {
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(48, 48, 48, 64);
-        root.setBackgroundColor(0xFFFFF7F0);
+        root.setBackgroundColor(Appearance.background(this));
         scroll.addView(root);
         setContentView(scroll);
         build();
@@ -36,12 +36,12 @@ public class SettingsActivity extends Activity {
 
     private TextView title(String s) {
         TextView t = new TextView(this); t.setText(s); t.setTextSize(26);
-        t.setTypeface(Typeface.DEFAULT_BOLD); t.setTextColor(0xFF1D2B3A);
+        t.setTypeface(Typeface.DEFAULT_BOLD); t.setTextColor(Appearance.text(this));
         t.setPadding(0, 36, 0, 12); root.addView(t); return t;
     }
     private TextView note(String s) {
         TextView t = new TextView(this); t.setText(s); t.setTextSize(14);
-        t.setTextColor(0xFF5F7488); t.setPadding(0, 4, 0, 12); root.addView(t); return t;
+        t.setTextColor(Appearance.muted(this)); t.setPadding(0, 4, 0, 12); root.addView(t); return t;
     }
     private Button btn(String s, Runnable r) {
         Button b = new Button(this); b.setText(s); b.setAllCaps(false);
@@ -70,6 +70,8 @@ public class SettingsActivity extends Activity {
         title("Qumi Settings");
         status = note("");
         SharedPreferences p = prefs();
+        buildAppearance(p);
+        buildLan(p);
 
         title("Permissions — all optional");
         note("Denied = that feature off. Qumi still works.");
@@ -104,32 +106,45 @@ public class SettingsActivity extends Activity {
             + "what she already learned stays until you reset/export.");
         toggle("Learn from my files (background)", p.getBoolean("learn_files_enabled", false),
             v -> { p.edit().putBoolean("learn_files_enabled", v).apply(); build(); });
-        String mode = p.getString("learn_mode", "limited");
+        // BUG FIX: granted All Files Access = no folder needed, even
+        // if it was granted in system Settings. Explicit Limited tap
+        // is still respected (learn_mode_user_set).
+        String mode = QumiService.effectiveLearnMode(this);
+        boolean allGranted = QumiService.allFilesAccessGranted(this);
         note("Mode: " + mode + ("all".equals(mode)
-            ? " — whole storage text files. Note: All Files Access is restricted "
-              + "on the Play Store; sideloading Qumi is fine."
-            : " — only folders you pick (limited access)."));
+            ? (allGranted
+                ? " — All access granted. No folder to pick; Scan now reads whole storage text files. "
+                  + "Sensitive names still skipped. (All Files Access is restricted on Play Store; sideload fine.)"
+                : " — whole storage, but All access is not granted yet. Grant it below, "
+                  + "or switch to Limited and pick a folder.")
+            : " — only folders you pick (limited access)."
+              + (allGranted ? " All access is granted but you chose Limited, so she stays in picked folders." : "")));
         btn("Use Limited access (picked folders)", () -> {
-            p.edit().putString("learn_mode", "limited").apply(); build();
+            p.edit().putString("learn_mode", "limited")
+                .putBoolean("learn_mode_user_set", true).apply(); build();
         });
-        btn("Pick a folder for her to learn from", () -> {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-            startActivityForResult(i, REQ_FOLDER);
-        });
+        if (!"all".equals(mode) || !allGranted) {
+            btn("Pick a folder for her to learn from", () -> {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                startActivityForResult(i, REQ_FOLDER);
+            });
+        }
         Set<String> folders = p.getStringSet("learn_folders", new HashSet<>());
         for (String f : folders) {
             btn("Remove folder: " + Uri.decode(f), () -> {
-                Set<String> s = new HashSet<>(p.getStringSet("learn_folders", new HashSet<>()));
-                s.remove(f);
+                Set<String> set = new HashSet<>(p.getStringSet("learn_folders", new HashSet<>()));
+                set.remove(f);
                 try { getContentResolver().releasePersistableUriPermission(
                     Uri.parse(f), Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) {}
-                p.edit().putStringSet("learn_folders", s).apply(); build();
+                p.edit().putStringSet("learn_folders", set).apply(); build();
             });
         }
-        btn("Use All access (whole storage)", () -> {
-            p.edit().putString("learn_mode", "all").apply();
+        btn("Use All access (whole storage)" + (allGranted ? " — granted" : ""), () -> {
+            p.edit().putString("learn_mode", "all")
+                .putBoolean("learn_mode_user_set", false)
+                .putBoolean("learn_files_enabled", true).apply();
             if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
                 try {
                     startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
@@ -137,11 +152,12 @@ public class SettingsActivity extends Activity {
                 } catch (Exception e) {
                     startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
                 }
+            } else if (Build.VERSION.SDK_INT < 30 && !has(Manifest.permission.READ_EXTERNAL_STORAGE)) {
+                requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, 35);
             }
             build();
         });
-        note("All access granted: " + (Build.VERSION.SDK_INT >= 30
-            && Environment.isExternalStorageManager()));
+        note("All access granted: " + allGranted);
         toggle("Pause file learning", p.getBoolean("learn_paused", false),
             v -> p.edit().putBoolean("learn_paused", v).apply());
         btn("Scan now", () -> {
@@ -155,6 +171,7 @@ public class SettingsActivity extends Activity {
             + "\nFiles learned total: " + p.getLong("files_learned_total", 0)
             + "\n" + p.getString("last_scan_summary", ""));
 
+        buildSensitive(p);
         title("QBits siblings");
         note("Off by default; only if you enable them here / in setup.");
         toggle("QBits enabled", qbitsEnabled(), v -> {
@@ -214,10 +231,220 @@ public class SettingsActivity extends Activity {
             QumiService.writeDeviceStats(this); build();
         });
 
+        title("Crash log (native qq)");
+        note("Last qq stderr / panic / exit evidence. If she died, "
+            + "this says why — OOM kill, panic, or clean exit.");
+        note(crashLogText());
+        btn("Refresh crash log", this::build);
+        btn("Clear crash log", () -> {
+            try {
+                new File(QumiService.dataDir(this), "crash.log").delete();
+                new File(QumiService.dataDir(this), "qq-stderr.log").delete();
+            } catch (Exception ignored) {}
+            build();
+        });
+
         title("About");
-        note("Qumi 0.6.0 · self-human-model · Rust brain on this phone only\n"
+        note("Qumi 0.7.0 · self-human-model · Rust brain on this phone only\n"
             + birthdayText());
         btn("Back to chat", this::finish);
+    }
+
+    private void buildAppearance(SharedPreferences p) {
+        title("Appearance");
+        note(Appearance.describe(this)
+            + " Solid Ember, no liquid glass on phone. "
+            + "Older Android keeps the WebView chat with this native shell around it.");
+        for (String m : new String[]{"system", "light", "dark"})
+            btn("Mode: " + m + (m.equals(Appearance.mode(this)) ? " (current)" : ""),
+                () -> { p.edit().putString("appearance_mode", m).apply(); recreate(); });
+        for (String a : new String[]{"dynamic", "ember", "sky", "grape", "mint"})
+            btn("Accent: " + a + ("dynamic".equals(a)
+                    ? (Appearance.dynamicAvailable() ? " (Material You)" : " (needs Android 12+)") : "")
+                    + (a.equals(Appearance.accentName(this)) ? " (current)" : ""),
+                () -> { p.edit().putString("appearance_accent", a).apply(); recreate(); });
+    }
+    private void buildLan(SharedPreferences p) {
+        title("Local network dashboard");
+        note("Her server binds all addresses (0.0.0.0) with a token gate, "
+            + "so other devices on your trusted Wi-Fi can open the dashboard. "
+            + "Plain HTTP is not encrypted — trusted network only. "
+            + "Changing this restarts her server next app open.");
+        toggle("LAN dashboard on (all addresses + token)",
+            p.getBoolean("lan_enabled", true),
+            v -> { p.edit().putBoolean("lan_enabled", v).apply(); build(); });
+        note("Dashboard URL: " + MainActivity.lanDashboardUrl(this));
+        btn("Copy dashboard URL", () -> {
+            android.content.ClipboardManager cm =
+                getSystemService(android.content.ClipboardManager.class);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText(
+                "Qumi dashboard", MainActivity.lanDashboardUrl(this)));
+            toast("Dashboard URL copied");
+        });
+        btn("Open dashboard here", () -> {
+            Intent i = new Intent(this, MainActivity.class);
+            i.putExtra("route", "/dashboard");
+            startActivity(i);
+        });
+    }
+    /** Plain-words warning first, system request only after tap+confirm.
+     *  Everything here is OFF by default. */
+    private void warnThen(String title, String warning, Runnable go) {
+        new AlertDialog.Builder(this).setTitle(title).setMessage(warning
+            + "\n\nOnly enable this in the official OpenFiddles build. "
+            + "Unofficial versions could be spies — your choice, your responsibility. "
+            + "Qumi keeps this on-device; turning it off stops it.")
+            .setPositiveButton("I understand, continue", (d, w) -> go.run())
+            .setNegativeButton("Cancel", null).show();
+    }
+    private boolean termuxInstalled() {
+        try { getPackageManager().getPackageInfo("com.termux", 0); return true; }
+        catch (Exception e) { return false; }
+    }
+    private void buildSensitive(SharedPreferences p) {
+        title("Sensitive permissions — all off by default");
+        note("WARNING: only install Qumi from official OpenFiddles. "
+            + "Unofficial versions could use these to spy on you. "
+            + "Each one below explains itself and asks only when you tap. "
+            + "Granting in Android is separate from letting her learn from it.");
+        toggle("Train from permissions (only while she sleeps, or forced below)",
+            p.getBoolean("perm_train_enabled", false),
+            v -> p.edit().putBoolean("perm_train_enabled", v).apply());
+        toggle("Force permission training now (instead of waiting for sleep)",
+            p.getBoolean("force_perm_train", false),
+            v -> p.edit().putBoolean("force_perm_train", v).apply());
+        note("She is currently " + (p.getBoolean("qumi_asleep", false) ? "asleep" : "awake")
+            + " (she decides sleep herself). Queued permission text trains "
+            + "only asleep-or-forced, never while awake.");
+
+        btn("Read notifications: " + onOff(notifListenerOn()), () ->
+            warnThen("Read notifications",
+                "Qumi could read notification titles/text from other apps. "
+                + "That can include messages and codes. Android will ask you to allow notification access.",
+                () -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))));
+        toggle("Learn from notifications (queued, asleep/forced only)",
+            p.getBoolean("perm_learn_notifications", false),
+            v -> p.edit().putBoolean("perm_learn_notifications", v).apply());
+
+        btn("Default assistant (replace Google Assistant)", () ->
+            warnThen("Default assistant",
+                "Android will ask whether Qumi should be your default assistant app. "
+                + "You can switch back anytime in system Settings.",
+                this::requestAssistantRole));
+
+        btn("See screen content (accessibility): " + onOff(accessibilityOn()), () ->
+            warnThen("See screen content",
+                "Accessibility can see a lot. This build's stub only notices which app is open "
+                + "and does NOT read screen text. Android will ask you to enable it in Accessibility Settings.",
+                () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
+        toggle("Learn from screen/app context (queued, asleep/forced only)",
+            p.getBoolean("perm_learn_screen", false),
+            v -> p.edit().putBoolean("perm_learn_screen", v).apply());
+
+        if (termuxInstalled()) {
+            btn("Run commands in Termux: " + onOff(has("com.termux.permission.RUN_COMMAND")), () ->
+                warnThen("Run commands in Termux",
+                    "Termux is installed. Qumi could ask Termux to run commands, which can do "
+                    + "almost anything on your phone. Termux also needs allow-external-apps=true "
+                    + "in its own config. Only allow if you trust this build completely.",
+                    () -> requestPermissions(new String[]{"com.termux.permission.RUN_COMMAND"}, 50)));
+        } else {
+            note("Termux run-commands: Termux is not installed, so this is not offered.");
+        }
+
+        btn("Health (Health Connect steps/heart/sleep)", () ->
+            warnThen("Health status",
+                "Qumi could read steps, heart rate, and sleep from Health Connect. "
+                + "Health data is sensitive; it stays on-device here.",
+                this::requestHealth));
+
+        btn("Call log read: " + onOff(has(Manifest.permission.READ_CALL_LOG)), () ->
+            warnThen("Call log",
+                "Qumi could see who you called and when.",
+                () -> requestPermissions(new String[]{Manifest.permission.READ_CALL_LOG}, 51)));
+        btn("SMS read: " + onOff(has(Manifest.permission.READ_SMS)), () ->
+            warnThen("Read SMS",
+                "Qumi could read your text messages, including sign-in codes. Very sensitive.",
+                () -> requestPermissions(new String[]{Manifest.permission.READ_SMS}, 52)));
+        btn("SMS send (incl. premium): " + onOff(has(Manifest.permission.SEND_SMS)), () ->
+            warnThen("Send SMS / premium SMS",
+                "Qumi could send texts as you. Premium SMS can cost money; Android asks "
+                + "separately before premium messages, and this build never sends SMS by itself.",
+                () -> requestPermissions(new String[]{Manifest.permission.SEND_SMS}, 53)));
+        btn("Device admin: " + onOff(deviceAdminOn()), () ->
+            warnThen("Device admin",
+                "Device admin makes Qumi harder to uninstall. This build declares no lock, "
+                + "wipe, or password policies. Android will ask you to activate it.",
+                () -> {
+                    Intent i = new Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN);
+                    i.putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN,
+                        new ComponentName(this, QumiDeviceAdminReceiver.class));
+                    i.putExtra(android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                        "Optional. No lock/wipe policies. Off unless you activate it.");
+                    startActivity(i);
+                }));
+        btn("Location: " + onOff(has(Manifest.permission.ACCESS_FINE_LOCATION)
+                || has(Manifest.permission.ACCESS_COARSE_LOCATION)), () ->
+            warnThen("Location",
+                "Qumi could know where the phone is. Choose precise or approximate in Android's prompt.",
+                () -> requestPermissions(new String[]{
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION}, 54)));
+    }
+    private boolean notifListenerOn() {
+        String flat = Settings.Secure.getString(getContentResolver(),
+            "enabled_notification_listeners");
+        return flat != null && flat.contains(getPackageName());
+    }
+    private boolean accessibilityOn() {
+        String flat = Settings.Secure.getString(getContentResolver(),
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        return flat != null && flat.contains(getPackageName());
+    }
+    private boolean deviceAdminOn() {
+        try {
+            android.app.admin.DevicePolicyManager dpm =
+                getSystemService(android.app.admin.DevicePolicyManager.class);
+            return dpm != null && dpm.isAdminActive(
+                new ComponentName(this, QumiDeviceAdminReceiver.class));
+        } catch (Exception e) { return false; }
+    }
+    private void requestAssistantRole() {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                android.app.role.RoleManager rm = getSystemService(android.app.role.RoleManager.class);
+                if (rm != null && rm.isRoleAvailable(android.app.role.RoleManager.ROLE_ASSISTANT)
+                        && !rm.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT)) {
+                    startActivityForResult(
+                        rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_ASSISTANT), 55);
+                    return;
+                }
+                toast(rm != null && rm.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT)
+                    ? "Qumi already holds the assistant role"
+                    : "Assistant role not available for Qumi on this Android yet — "
+                      + "pick her in Settings > Default apps > Assist app if listed.");
+                return;
+            }
+        } catch (Exception e) { toast("Assistant role request failed: " + e.getMessage()); return; }
+        try { startActivity(new Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)); }
+        catch (Exception e) { toast("Open Settings > Default apps > Assist app"); }
+    }
+    private void requestHealth() {
+        // Health Connect runtime permissions (Android 14+). Older
+        // Android / no Health Connect: open its settings if present.
+        if (Build.VERSION.SDK_INT >= 34) {
+            requestPermissions(new String[]{
+                "android.permission.health.READ_STEPS",
+                "android.permission.health.READ_HEART_RATE",
+                "android.permission.health.READ_SLEEP"}, 56);
+            return;
+        }
+        try {
+            Intent i = new Intent("android.health.connect.action.HEALTH_CONNECT_SETTINGS");
+            startActivity(i);
+        } catch (Exception e) {
+            toast("Health Connect is not available on this Android version");
+        }
     }
     private String onOff(boolean b) { return b ? "ON" : "off — tap to grant"; }
     private boolean qbitsEnabled() {
@@ -270,6 +497,8 @@ public class SettingsActivity extends Activity {
                     new URL("http://127.0.0.1:7777/api/train").openConnection();
                 c.setRequestMethod("POST"); c.setDoOutput(true);
                 c.setRequestProperty("Content-Type", "text/plain");
+                String tok = prefs().getString("lan_token", "");
+                if (tok != null && !tok.isEmpty()) c.setRequestProperty("X-QQ-Token", tok);
                 try (OutputStream os = c.getOutputStream()) {
                     os.write(sb.toString().getBytes("UTF-8"));
                 }
@@ -292,7 +521,8 @@ public class SettingsActivity extends Activity {
             s.add(uri.toString());
             prefs().edit().putStringSet("learn_folders", s)
                 .putBoolean("learn_files_enabled", true)
-                .putString("learn_mode", "limited").apply();
+                .putString("learn_mode", "limited")
+                .putBoolean("learn_mode_user_set", true).apply();
             toast("Folder granted. She can learn from it in the background.");
             build();
             return;
@@ -348,5 +578,19 @@ public class SettingsActivity extends Activity {
     }
     private void toast(String m) {
         runOnUiThread(() -> Toast.makeText(this, m, Toast.LENGTH_LONG).show());
+    }
+
+    private String crashLogText() {
+        StringBuilder sb = new StringBuilder();
+        for (String name : new String[]{"crash.log", "qq-stderr.log", "recovery-report.txt"}) {
+            File f = new File(QumiService.dataDir(this), name);
+            if (!f.exists()) continue;
+            try {
+                String text = new String(read(f), "UTF-8");
+                if (text.length() > 3000) text = "…" + text.substring(text.length() - 3000);
+                sb.append("— ").append(name).append(" —\n").append(text).append("\n");
+            } catch (Exception ignored) {}
+        }
+        return sb.length() == 0 ? "No crashes logged. She is healthy." : sb.toString();
     }
 }

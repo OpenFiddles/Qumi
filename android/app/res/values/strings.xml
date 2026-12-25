@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Qumi</string>
+    <string name="accessibility_description">Optional and off by default. If you turn this on, Qumi can notice which app is open so she can learn context while she sleeps. She does not read screen text in this version. Only enable Qumi from the official OpenFiddles build — unofficial versions could spy on you.</string>
+    <string name="device_admin_description">Optional and off by default. Lets Qumi be a device admin with no lock, wipe, or password policies.</string>
+    <string name="notification_listener_label">Qumi notification learning (optional, off by default)</string>
+</resources>
