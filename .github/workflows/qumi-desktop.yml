@@ -1,0 +1,56 @@
+name: qumi-desktop
+
+# Desktop scaffold builds for Windows/macOS/Linux. Unsigned artifacts only;
+# code signing / notarization are later decisions, never CI secrets added
+# silently. Reports binary size against the ~15 MB budget.
+on:
+  push:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/qumi-desktop.yml"
+  pull_request:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/qumi-desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - name: cargo test
+        run: cargo test
+      - name: cargo build (release)
+        run: cargo build --release
+      - name: Size report (unix)
+        if: runner.os != 'Windows'
+        run: |
+          ls -lh target/release/qumi-desktop
+          echo "Budget: ~15 MB compiled total (docs/SIZE-BUDGET.md). Scaffold stub should be far under."
+      - name: Size report (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-Item target/release/qumi-desktop.exe | Format-List Name, Length
+          Write-Host "Budget: ~15 MB compiled total (docs/SIZE-BUDGET.md)."
+      - name: Upload unsigned artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qumi-desktop-${{ matrix.os }}-unsigned
+          path: |
+            desktop/target/release/qumi-desktop
+            desktop/target/release/qumi-desktop.exe
+          if-no-files-found: warn
+          retention-days: 14

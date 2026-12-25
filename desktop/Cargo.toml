@@ -1,0 +1,29 @@
+[package]
+name = "qumi-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "Qumi desktop app scaffold (Windows/macOS/Linux). Portable qq.data/ beside the executable. Scaffold only — see README.md."
+license = "MIT OR Apache-2.0"
+
+# SCAFFOLD DECISION (see README.md "UI library choice"):
+# The GUI library is egui + eframe, feature-gated behind `gui` and NOT yet
+# a dependency. The default build is std-only on purpose:
+#   * `cargo check` / `cargo test` stay fast and work offline,
+#   * the ~15 MB compiled-size budget (docs/SIZE-BUDGET.md) is measured
+#     against the real egui binary when it lands, not guessed now,
+#   * nobody mistakes this stub for a finished GUI.
+# When the GUI slice starts, add eframe here behind the `gui` feature and
+# record the measured release size in docs/SIZE-BUDGET.md.
+[features]
+default = []
+gui = []
+
+[profile.release]
+# Size matters (~15 MB budget): strip symbols, optimise for size, one
+# codegen unit, abort on panic (no unwinding tables). Verify behaviour
+# (especially panic=abort with any future FFI to libqq) before shipping.
+strip = true
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

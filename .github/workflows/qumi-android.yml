@@ -1,0 +1,37 @@
+name: qumi-android
+# Android debug APK via android/build-apk.sh (aapt2+javac+d8, no Gradle).
+# Debug-signed only; no release keystore, no secrets.
+on:
+  push:
+    paths: ["android/**", "qq/**", ".github/workflows/qumi-android.yml"]
+  pull_request:
+    paths: ["android/**", "qq/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    name: build-apk.sh debug
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: "17"}
+      - uses: android-actions/setup-android@v3
+      - name: Install SDK packages
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
+      - name: Rust Android targets
+        run: rustup target add aarch64-linux-android x86_64-linux-android
+      - name: Build debug APK
+        working-directory: android
+        env:
+          QUMI_NDK_BIN: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin
+          CARGO: cargo
+        run: QUMI_SDK="$ANDROID_HOME" bash build-apk.sh
+      - name: Size report
+        run: ls -lh android/out/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qumi-android-debug-apk
+          path: android/out/*.apk
+          retention-days: 14
