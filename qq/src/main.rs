@@ -234,9 +234,14 @@ fn real_main() {
         "voice" => voice_qumi(&store, &args),
         "diary" => {
             let mut brain = load_brain(&store);
-            match diary::diary(&store, &mut brain, 5) {
-                Ok(entries) => print!("{SKY}Qumi's diary{RESET} {DIM}([facts] = system facts, [Qumi fragment] = her generated words){RESET}\n{entries}"),
-                Err(e) => { eprintln!("diary failed: {e}"); std::process::exit(1); }
+            if args.iter().any(|a| a == "--firsts") {
+                // Read-only milestones; writes no entry, saves nothing.
+                print!("{SKY}Qumi's first-times{RESET} {DIM}([facts] only, from her own logs){RESET}\n{}", diary::firsts(&brain));
+            } else {
+                match diary::diary(&store, &mut brain, 5) {
+                    Ok(entries) => print!("{SKY}Qumi's diary{RESET} {DIM}([facts] = system facts, [Qumi fragment] = her generated words){RESET}\n{entries}"),
+                    Err(e) => { eprintln!("diary failed: {e}"); std::process::exit(1); }
+                }
             }
         }
         "body" => body_qumi(&store, &args),
@@ -313,7 +318,7 @@ fn real_main() {
             println!("  qq see <image.ppm> [caption]  vision bits: colors/brightness chunks (PPM only)");
             println!("  qq voice \"...\"    speak her reply if TTS exists; qq voice listen if STT exists");
             println!("  qq body [status|heal|immune]  her body systems (functional analogies)");
-            println!("  qq diary          her diary from her own state (facts vs her fragments)");
+            println!("  qq diary [--firsts] her diary from her own state (facts vs her fragments; --firsts = read-only milestones)");
             println!("  qq eval           growth test on a sandbox copy (never pollutes her memory)");
             println!("  qq learn-repo <path>  learn code+docs patterns from a local repo (capped, .git skipped)");
             println!("  qq ask-tool <name> \"...\"  ask a registered tool (Buffy/ChatGPT entry), learn from answer");

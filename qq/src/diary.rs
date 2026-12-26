@@ -153,6 +153,52 @@ pub fn diary(store: &Store, brain: &mut Brain, show: usize) -> std::io::Result<S
     Ok(out)
 }
 
+/// `qq diary --firsts`: labeled-fact milestones from her own episode
+/// and decision logs. Read-only — writes no diary entry, saves no
+/// brain, invents no celebration lines. Missing milestones say so.
+pub fn firsts(brain: &Brain) -> String {
+    use crate::brain::SelfAction;
+    let mut out = String::from("[facts] first-times page (from her own logs, read-only)\n");
+    let earliest = brain.episodes.iter().min_by_key(|e| e.unix);
+    match earliest {
+        Some(e) => out.push_str(&format!(
+            "first_episode={} via {} chunks={}\n",
+            format_date(e.unix), e.source, e.chunks.join(" ")
+        )),
+        None => out.push_str("first_episode=(none yet)\n"),
+    }
+    match brain.episodes.iter().filter(|e| e.source.starts_with("qbit:")).min_by_key(|e| e.unix) {
+        Some(e) => out.push_str(&format!(
+            "first_qbit_share={} via {} chunks={}\n",
+            format_date(e.unix), e.source, e.chunks.join(" ")
+        )),
+        None => out.push_str("first_qbit_share=(none yet)\n"),
+    }
+    for (label, action) in [
+        ("first_self_sleep", SelfAction::Sleep),
+        ("first_self_dream", SelfAction::Dream),
+        ("first_self_nudge", SelfAction::Nudge),
+    ] {
+        match brain.decision_log.iter().filter(|d| d.action == action).min_by_key(|d| d.unix) {
+            Some(d) => out.push_str(&format!("{label}={} (unix {})\n", format_date(d.unix), d.unix)),
+            None => out.push_str(&format!("{label}=(none yet — her call, never forced here)\n")),
+        }
+    }
+    match brain.dream_log.first() {
+        // dream_log stores paths without dates; say so, don't guess.
+        Some(path) => out.push_str(&format!(
+            "first_dream_path={} (date not recorded in dream_log)\n",
+            path.join(" → ")
+        )),
+        None => out.push_str("first_dream_path=(none yet)\n"),
+    }
+    out.push_str(&format!(
+        "now chunks={} associations={} exchanges={} episodes={}\n",
+        brain.nodes.len(), brain.edges.len(), brain.exchanges, brain.episodes.len()
+    ));
+    out
+}
+
 /// Read recent entries without writing (GUI section).
 #[allow(dead_code)] // GUI/tests
 pub fn read_diary(store: &Store, show: usize) -> String {
@@ -196,6 +242,35 @@ mod tests {
         let out2 = diary(&store, &mut brain, 5).unwrap();
         assert_eq!(out2.matches("[facts]").count(), 2, "{out2}");
         assert!(read_diary(&store, 1).contains("[facts]"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn firsts_are_read_only_facts_with_honest_gaps() {
+        use crate::brain::{DecisionRecord, SelfAction};
+        let dir = std::env::temp_dir().join(format!("qumi-firsts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.clone());
+        store.setup().unwrap();
+        let mut brain = store.load().unwrap();
+        // Empty brain: every milestone honestly absent, nothing invented.
+        let empty = firsts(&brain);
+        assert!(empty.contains("first_episode=(none yet)"), "{empty}");
+        assert!(empty.contains("first_self_nudge=(none yet"), "{empty}");
+        brain.learn_with_source(&chunk("moon bright"), "qbit:pip");
+        brain.decision_log.push(DecisionRecord {
+            unix: 1_700_000_000, action: SelfAction::Nudge,
+            sleep_score: 0.0, dream_score: 0.0, nudge_score: 0.9,
+            scrape_score: 0.0, idle_secs: 60, episodes_since_sleep: 1,
+        });
+        brain.dream_log.push(vec!["moon".into(), "bright".into()]);
+        let out = firsts(&brain);
+        assert!(out.contains("first_qbit_share=") && out.contains("qbit:pip"), "{out}");
+        assert!(out.contains("first_self_nudge=") && out.contains("1700000000"), "{out}");
+        assert!(out.contains("first_self_sleep=(none yet"), "{out}");
+        assert!(out.contains("date not recorded"), "{out}");
+        // Read-only: no diary file written by firsts().
+        assert!(!diary_path(&store).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
