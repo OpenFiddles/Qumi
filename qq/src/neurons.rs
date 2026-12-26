@@ -357,6 +357,50 @@ pub fn parse(data: &[u8]) -> std::io::Result<(Manifest, Vec<(String, Vec<u8>)>)>
     ))
 }
 
+/// Read-only preview of a `.neurons` file (restore drill): fully
+/// verifies magic, manifest and every payload checksum via `parse`,
+/// then reports what an import WOULD bring in — without writing,
+/// merging, or touching the live brain in `store` at all. Also
+/// surfaces the same older/diverged warnings sync uses, so Alyshia
+/// can look before she ever decides to restore over a live Qumi.
+pub fn preview(store: &Store, src: &Path) -> std::io::Result<String> {
+    let data = fs::read(src)?;
+    let (manifest, payloads) = parse(&data)?;
+    let payload_bytes: u64 = payloads.iter().map(|(_, b)| b.len() as u64).sum();
+    let mut out = String::new();
+    out.push_str(&format!("preview only — nothing was imported or changed\n"));
+    out.push_str(&format!("  file         : {} ({} bytes on disk)\n", src.display(), data.len()));
+    out.push_str(&format!("  format       : {} · exported by qq {}\n", manifest.format, manifest.qq_version));
+    if manifest.exported_unix > 0 {
+        out.push_str(&format!("  exported     : {} (unix {})\n",
+            crate::store::format_date(manifest.exported_unix), manifest.exported_unix));
+    } else {
+        out.push_str("  exported     : unknown (no timestamp in manifest)\n");
+    }
+    if !manifest.device_id.is_empty() {
+        out.push_str(&format!("  from device  : {}\n", manifest.device_id));
+    }
+    if manifest.episode_count > 0 {
+        out.push_str(&format!("  episodes     : {} at export time\n", manifest.episode_count));
+    }
+    out.push_str(&format!("  verified     : manifest + {} file checksums OK ({} payload bytes)\n",
+        manifest.entries.len(), payload_bytes));
+    for entry in &manifest.entries {
+        out.push_str(&format!("    - {} ({} bytes, checksum {:016x})\n",
+            entry.name, entry.len, entry.checksum));
+    }
+    if store.is_born() {
+        out.push_str("  live Qumi    : one already lives here — a real import would refuse without --force (which backs her up first)\n");
+        if let Some(warning) = sync_conflict(store, &manifest) {
+            out.push_str(&format!("  heads-up     : {warning}\n"));
+        }
+    } else {
+        out.push_str("  live Qumi    : none here yet — a real import would move her in fresh\n");
+    }
+    out.push_str("  to restore   : qq import <file.neurons> [--force]\n");
+    Ok(out)
+}
+
 /// Restore a `.neurons` file into the store's data dir. Verifies first,
 /// refuses over an existing Qumi unless `force`, and with `force` backs
 /// her current files up to `<data-dir>/backup-<unix>/` before restoring.
@@ -735,6 +779,31 @@ mod tests {
         let err = export(&store, &dest, false).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::AlreadyExists);
         export(&store, &dest, true).unwrap(); // --force allows it
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preview_verifies_without_touching_live_brain() {
+        let (store, dir) = taught_store("preview");
+        let dest = dir.join("qumi.neurons");
+        export(&store, &dest, false).unwrap();
+        let before = fs::read(store.dir.join(".qumi")).unwrap();
+        let text = preview(&store, &dest).unwrap();
+        assert!(text.contains("preview only"), "{text}");
+        assert!(text.contains("checksums OK"), "{text}");
+        assert!(text.contains(".qumi"), "{text}");
+        assert!(text.contains("already lives here"), "{text}");
+        assert_eq!(fs::read(store.dir.join(".qumi")).unwrap(), before,
+            "preview must not touch her live brain");
+        // Fresh home preview says so; corrupt file is refused, not previewed.
+        let fresh = Store::new(dir.join("fresh"));
+        assert!(preview(&fresh, &dest).unwrap().contains("none here yet"));
+        assert!(!fresh.is_born(), "preview must not create a Qumi");
+        let mut data = fs::read(&dest).unwrap();
+        let last = data.len() - 1;
+        data[last] ^= 0xFF;
+        fs::write(&dest, &data).unwrap();
+        assert!(preview(&store, &dest).is_err(), "corrupt backup must fail preview");
         let _ = fs::remove_dir_all(&dir);
     }
 

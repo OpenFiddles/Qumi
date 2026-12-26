@@ -279,7 +279,7 @@ fn real_main() {
             println!("                    page discarded, source recorded.");
             println!("  qq export [path]  bundle all her data into one .neurons file");
             println!("                    (default ./qumi.neurons; --force to overwrite)");
-            println!("  qq import <file.neurons>");
+            println!("  qq import <file.neurons> [--preview]  restore her (--preview = read-only look, touches nothing)");
             println!("                    restore her from a .neurons file");
             println!("                    (--force over an existing Qumi, backs her up first)");
             println!("  qq serve [--port N] [--local]");
@@ -681,11 +681,23 @@ fn export_neurons(store: &store::Store, args: &[String]) {
 
 /// `qq import <file.neurons>` — she moves in, memory intact.
 fn import_neurons(store: &store::Store, args: &[String]) {
-    let (pos, force) = positionals(args);
+    let preview_only = args.iter().any(|a| a == "--preview");
+    let filtered: Vec<String> = args.iter().filter(|a| *a != "--preview").cloned().collect();
+    let (pos, force) = positionals(&filtered);
     let Some(src) = pos.first() else {
-        eprintln!("usage: qq import <file.neurons> [--force]");
+        eprintln!("usage: qq import <file.neurons> [--force] [--preview]");
         std::process::exit(2);
     };
+    if preview_only {
+        match neurons::preview(store, std::path::Path::new(src)) {
+            Ok(text) => print!("{SKY}qq import --preview{RESET}\n{text}"),
+            Err(e) => {
+                eprintln!("preview failed: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     match neurons::import(store, std::path::Path::new(src), force) {
         Ok(report) => {
             println!("{SKY}qq import{RESET}");
