@@ -235,6 +235,24 @@ pub fn confidence(brain: &Brain) -> String {
     out
 }
 
+/// `qq diary --wobbly`: her weakest recorded links, wobbliest
+/// first, as labeled facts. Read-only — writes no diary entry,
+/// saves no brain, auto-fixes nothing. Her person can reteach
+/// exactly these links with yes/no; she decides the rest.
+pub fn wobbly(brain: &Brain, limit: usize) -> String {
+    let mut out = String::from("[facts] wobbliest links (weakest first, read-only — reteach with yes/no, nothing auto-fixed)\n");
+    let links = brain.wobbly_links(limit);
+    if links.is_empty() {
+        out.push_str("wobbly_links=(none yet — no links recorded)\n");
+        return out;
+    }
+    out.push_str(&format!("shown={} of {} associations\n", links.len(), brain.edges.len()));
+    for (from, to, w) in links {
+        out.push_str(&format!("{from} -> {to} {w:.2}\n"));
+    }
+    out
+}
+
 /// Read recent entries without writing (GUI section).
 #[allow(dead_code)] // GUI/tests
 pub fn read_diary(store: &Store, show: usize) -> String {

@@ -741,6 +741,36 @@ impl Brain {
         Some(out)
     }
 
+    /// Weakest recorded links, wobbliest first, for
+    /// `qq diary --wobbly`: (from, to, weight). Read-only
+    /// labeled facts so her person can give yes/no to exactly
+    /// those links — never auto-fixes, strengthens, or prunes
+    /// anything; she decides what a wobbly link means.
+    /// Valence seed words, self-loops, and non-finite weights
+    /// are left out rather than guessed about.
+    pub fn wobbly_links(&self, limit: usize) -> Vec<(String, String, f32)> {
+        let mut out: Vec<(String, String, f32)> = self
+            .edges
+            .iter()
+            .filter(|((from, to), w)| {
+                from != to
+                    && w.is_finite()
+                    && !self.is_valence_word(from)
+                    && !self.is_valence_word(to)
+            })
+            .map(|((from, to), w)| (from.clone(), to.clone(), *w))
+            .collect();
+        out.sort_by(|a, b| {
+            a.2.abs()
+                .partial_cmp(&b.2.abs())
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.0.cmp(&b.0))
+                .then_with(|| a.1.cmp(&b.1))
+        });
+        out.truncate(limit);
+        out
+    }
+
     /// Read-only labeled facts behind her last reply, for
     /// `qq why --last`: the prompt chunks, the path she walked,
     /// her recorded confidence, and the current link weight of
@@ -1885,6 +1915,28 @@ mod tests {
         // Reading changed nothing.
         assert_eq!(brain.nodes.len(), nodes);
         assert_eq!(brain.edges.len(), edges);
+    }
+
+    #[test]
+    fn wobbly_links_weakest_first_read_only() {
+        let mut brain = Brain::newborn(11);
+        for name in ["sky", "blue", "cloud", "rain"] {
+            brain.nodes.insert(name.into(), Node::new(0.5, 3));
+        }
+        brain.edges.insert(("sky".into(), "blue".into()), 0.9);
+        brain.edges.insert(("cloud".into(), "rain".into()), 0.05);
+        brain.edges.insert(("rain".into(), "sky".into()), -0.2);
+        brain.edges.insert(("sky".into(), "sky".into()), 0.01);
+        let edges = brain.edges.len();
+        let got = brain.wobbly_links(10);
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert_eq!(got[0], ("cloud".to_string(), "rain".to_string(), 0.05));
+        assert_eq!(got[1].2, -0.2);
+        assert_eq!(brain.wobbly_links(1).len(), 1);
+        // Empty brain is honestly empty; reading changed nothing.
+        assert!(Brain::newborn(11).wobbly_links(10).is_empty());
+        assert_eq!(brain.edges.len(), edges);
+        assert_eq!(brain.edges[&("sky".to_string(), "blue".to_string())], 0.9);
     }
 
     #[test]

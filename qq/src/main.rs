@@ -268,6 +268,13 @@ fn real_main() {
             } else if args.iter().any(|a| a == "--confidence") {
                 // Read-only confidence facts; writes no entry, saves nothing.
                 print!("{SKY}Qumi's confidence growth{RESET} {DIM}([facts] only, plain numbers — no streaks, no guilt){RESET}\n{}", diary::confidence(&brain));
+            } else if args.iter().any(|a| a == "--wobbly") {
+                // Read-only weakest links; writes no entry, saves nothing.
+                let limit = args.windows(2)
+                    .find(|w| w[0] == "--limit")
+                    .and_then(|w| w[1].parse::<usize>().ok())
+                    .unwrap_or(12).clamp(1, 100);
+                print!("{SKY}Qumi's wobbliest links{RESET} {DIM}([facts] only, weakest first — reteach with yes/no){RESET}\n{}", diary::wobbly(&brain, limit));
             } else {
                 match diary::diary(&store, &mut brain, 5) {
                     Ok(entries) => print!("{SKY}Qumi's diary{RESET} {DIM}([facts] = system facts, [Qumi fragment] = her generated words){RESET}\n{entries}"),
@@ -415,7 +422,7 @@ fn real_main() {
             println!("  qq see <image.ppm> [caption]  vision bits: colors/brightness chunks (PPM only)");
             println!("  qq voice \"...\"    speak her reply if TTS exists; qq voice listen if STT exists");
             println!("  qq body [status|heal|immune]  her body systems (functional analogies)");
-            println!("  qq diary [--firsts|--confidence] her diary from her own state (facts vs her fragments; --firsts = read-only milestones, --confidence = read-only reply-confidence facts)");
+            println!("  qq diary [--firsts|--confidence|--wobbly] her diary from her own state (facts vs her fragments; --firsts = read-only milestones, --confidence = read-only reply-confidence facts, --wobbly [--limit N] = weakest links, read-only)");
             println!("  qq chunks --sleepy [--limit N]  coldest chunks, read-only (reteach favorites; never auto-pruned)");
             println!("  qq chunks --neighbors <word> [--limit N]  strongest links of one chunk, read-only");
             println!("  qq why --last     labeled facts behind her last reply, read-only (weakest link flagged)");
