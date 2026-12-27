@@ -99,6 +99,7 @@ progress{width:100%;height:14px;accent-color:var(--accent)}
   <button data-screen="settings" type="button">Settings</button>
  </nav>
  <div class="side-h">Recent chats</div><div id="sessions"><span class="small">loading…</span></div>
+<button id="new-chat" class="ghost" type="button">+ New chat</button>
  <div class="side-h">QBits</div><div id="tabs"><span class="small">loading…</span></div>
 </aside>
 <main>
@@ -175,12 +176,34 @@ progress{width:100%;height:14px;accent-color:var(--accent)}
 <div class="row"><button id="prompt-save" class="primary" type="button">Save prompt</button><span id="prompt-status" class="small"></span></div>
 <h3>Learning</h3>
 <label class="small"><input id="bg-learn" type="checkbox"> background file learning (off by default; sensitive files always skipped)</label>
+<h3>CPU threads</h3>
+<div class="row"><label class="small">threads <input id="cpu-threads" type="text" value="auto" style="width:90px"></label>
+<button id="threads-save" class="ghost" type="button">Save threads</button>
+<span class="small">all / auto = every core · or a number</span></div>
+<h3>Server</h3>
+<div class="row"><label class="small">bind <select id="server-bind"><option value="lan">LAN (other devices)</option><option value="local">Local only</option></select></label>
+<button id="bind-save" class="ghost" type="button">Save bind</button>
+<span class="small">applies next qq serve start</span></div>
+<div class="row"><button id="token-on" class="ghost" type="button">Token on</button>
+<button id="token-rotate" class="ghost" type="button">Rotate token</button>
+<button id="token-off" class="ghost" type="button">Token off</button>
+<span id="token-status" class="small"></span></div>
+<h3>Open-weight model (Option C, alongside)</h3>
+<div class="row"><label class="small">mode <select id="model-mode"><option value="native">Native brain only</option><option value="alongside">Alongside model</option></select></label>
+<label class="small">model <input id="selected-model" type="text" placeholder="registry name" style="width:150px"></label>
+<button id="model-save" class="ghost" type="button">Save model</button></div>
+<p class="small">Alongside output is labeled as the model's, never merged into Qumi's reply. Tiny F32/F16 models only; quantized/big honestly refused.</p>
+<h3>QBits</h3>
+<div class="row"><input id="qbit-name" type="text" placeholder="new QBit name" style="width:150px">
+<input id="qbit-topic" type="text" placeholder="from topic (optional)" style="width:170px">
+<button id="qbit-create" class="ghost" type="button">Create QBit</button>
+<span id="qbit-status" class="small"></span></div>
 <div id="settings-info" class="small"></div>
 </div></section>
 </main></div>
 <script>
-const token=new URLSearchParams(location.search).get("token")||"";
-const headers=token?{"Content-Type":"application/json","X-QQ-Token":token}:{"Content-Type":"application/json"};
+let token=new URLSearchParams(location.search).get("token")||"";
+let headers=token?{"Content-Type":"application/json","X-QQ-Token":token}:{"Content-Type":"application/json"};
 const $=id=>document.getElementById(id);
 const log=$("log"),stats=$("stats");
 let target=null;const histories={"":[]};
@@ -239,11 +262,33 @@ input.addEventListener("focus",()=>{talk.classList.add("focused");springTo(1)});
 input.addEventListener("blur",()=>{talk.classList.remove("focused");springTo(0)});
 talk.addEventListener("submit",async e=>{e.preventDefault();
  const text=input.value.trim();if(!text)return;input.value="";add("you",text);
- try{const ep=target?"/api/qbit/"+encodeURIComponent(target)+"/say":"/api/say";
- const s=await(await fetch(ep,{method:"POST",headers,body:JSON.stringify({text})})).json();
- add("qumi",s.reply!==undefined?s.reply:"(error: "+(s.error||"?")+")",s.think||"",true,
-  s.confidence!==undefined?("confidence "+s.confidence.toFixed(2)+(s.echo?" · echo":"")+" · "+(s.reason||"")+" · chunks "+s.chunks+" · associations "+(s.associations??"?")):"")}
- catch(err){add("qumi","(connection lost — is qq serve still running?)")}refreshStats();loadSessions()});
+ try{
+  if(target){ // QBit chat: plain endpoint
+   const s=await(await fetch("/api/qbit/"+encodeURIComponent(target)+"/say",{method:"POST",headers,body:JSON.stringify({text})})).json();
+   add("qumi",s.reply!==undefined?s.reply:"(error: "+(s.error||"?")+")",s.think||"");
+  }else{
+   // Token streaming (NDJSON): think lines + tokens arrive live.
+   const r=await fetch("/api/say/stream",{method:"POST",headers,body:JSON.stringify({text})});
+   if(!r.body||!r.body.getReader)throw new Error("no stream");
+   const reader=r.body.getReader(),dec=new TextDecoder();
+   let buf="",think="",reply="",done=null;
+   const live=document.createElement("div");live.className="msg qumi";live.textContent="…";log.appendChild(live);
+   const renderLive=()=>{live.innerHTML="";renderRich(live,reply||"…",think);log.scrollTop=log.scrollHeight};
+   while(true){const{done:fin,value}=await reader.read();if(fin)break;
+    buf+=dec.decode(value,{stream:true});
+    let nl;while((nl=buf.indexOf("\n"))>=0){const line=buf.slice(0,nl);buf=buf.slice(nl+1);
+     if(!line.trim())continue;let ev;try{ev=JSON.parse(line)}catch(_){continue}
+     if(ev.type==="think"){think+=(think?"\n":"")+ev.text;renderLive()}
+     else if(ev.type==="token"){reply+=(reply?" ":"")+ev.text;renderLive()}
+     else if(ev.type==="done"){done=ev}}}
+   live.remove();
+   const s=done||{reply,think};
+   add("qumi",s.reply!==undefined&&s.reply!==""?s.reply:(reply||"…"),s.think||think,true,
+    s.confidence!==undefined?("confidence "+s.confidence.toFixed(2)+(s.echo?" · echo":"")+" · "+(s.reason||"")+" · chunks "+s.chunks+" · associations "+(s.associations??"?")):"");
+   if(s.model_reply)add("qumi","[alongside model "+s.model_name+"] "+s.model_reply);
+   else if(s.model_note)add("qumi","[alongside model: "+s.model_note+"]");
+  }
+ }catch(err){add("qumi","(connection lost — is qq serve still running?)")}refreshStats();loadSessions()});
 async function refreshStats(){try{const s=await(await fetch("/api/stats",{headers})).json();
  stats.textContent="chunks "+s.chunks+" · associations "+s.associations+" · mood "+s.mood.toFixed(2)+" · curiosity "+s.curiosity.toFixed(2);
  document.body.classList.toggle("sleeping",!!s.sleeping);
@@ -281,7 +326,11 @@ async function loadSessions(){try{const s=await(await fetch("/api/sessions",{hea
  $("sessions").innerHTML=s.sessions.length?"":"<span class=small>no chats yet</span>";
  for(const sess of s.sessions){const b=document.createElement("button");b.className="session";b.type="button";
   b.textContent=sess.id+" · "+sess.lines+" lines";b.title=sess.preview;
-  b.onclick=()=>showScreen("chat");$("sessions").appendChild(b)}}catch(e){}}
+  b.onclick=async()=>{try{const r=await(await fetch("/api/sessions/"+encodeURIComponent(sess.id),{headers})).json();
+   target=null;histories[""]=(r.lines||[]).map(l=>({cls:l.role==="you"?"you":"qumi",text:l.text,think:"",debug:""}));
+   renderHistory();showScreen("chat")}catch(e){}};$("sessions").appendChild(b)}}catch(e){}}
+$("new-chat").onclick=async()=>{try{await fetch("/api/sessions/new",{method:"POST",headers,body:"{}"})}catch(e){}
+ target=null;histories[""]=[];renderHistory();showScreen("chat");loadSessions()};
 async function loadQBits(){try{const s=await(await fetch("/api/qbits",{headers})).json();
  const box=$("tabs");box.innerHTML="";
  const mk=(label,name)=>{const b=document.createElement("button");b.type="button";
@@ -311,8 +360,30 @@ async function loadDiary(){try{const s=await(await fetch("/api/diary",{headers})
  $("diary-text").textContent=s.diary||s.error||""}catch(e){}}
 async function loadSettings(){try{const s=await(await fetch("/api/settings",{headers})).json();
  $("bg-learn").checked=!!s.background_file_learning;
- $("settings-info").textContent="QBits "+(s.qbits_enabled?"enabled":"off (opt-in)")+" · prompt "+s.prompt_path;
+ $("settings-info").textContent="QBits "+(s.qbits_enabled?"enabled":"off (opt-in)")+" · prompt "+s.prompt_path
+  +" · threads "+s.cpu_threads+" ("+s.threads_using+"/"+s.cores+" cores) · bind "+s.server_bind
+  +" · token "+s.server_token_mode+" · model "+s.model_mode+"/"+s.selected_model;
+ if(s.cpu_threads)$("cpu-threads").value=s.cpu_threads;
+ if(s.server_bind)$("server-bind").value=s.server_bind;
+ if(s.model_mode)$("model-mode").value=s.model_mode;
+ if(s.selected_model&&s.selected_model!=="none")$("selected-model").value=s.selected_model;
  const p=await(await fetch("/api/prompt",{headers})).json();$("prompt").value=p.prompt||""}catch(e){}}
+async function postSettings(obj){const r=await fetch("/api/settings",{method:"POST",headers,
+ body:JSON.stringify({text:JSON.stringify(obj)})});return r.json()}
+$("threads-save").onclick=async()=>{await postSettings({cpu_threads:$("cpu-threads").value.trim()||"auto"});loadSettings()};
+$("bind-save").onclick=async()=>{await postSettings({server_bind:$("server-bind").value});loadSettings()};
+$("model-save").onclick=async()=>{await postSettings({model_mode:$("model-mode").value,selected_model:$("selected-model").value.trim()||"none"});loadSettings()};
+for(const[action,id]of[["on","token-on"],["rotate","token-rotate"],["off","token-off"]]){
+ $(id).onclick=async()=>{const s=await postSettings({server_token:action});
+  $("token-status").textContent=s.token_message||"saved";
+  if(s.token){token=s.token;headers={"Content-Type":"application/json","X-QQ-Token":token};
+   history.replaceState(null,"",location.pathname+"?token="+encodeURIComponent(token))}
+  loadSettings()}}
+$("qbit-create").onclick=async()=>{const name=$("qbit-name").value.trim(),topic=$("qbit-topic").value.trim();
+ if(!name){$("qbit-status").textContent="name first";return}
+ try{const r=await fetch("/api/qbits",{method:"POST",headers,body:JSON.stringify({text:topic?name+"|"+topic:name})});
+  const s=await r.json();$("qbit-status").textContent=s.error?("error: "+s.error):("created "+s.name);
+  loadQBits()}catch(e){$("qbit-status").textContent="connection lost"}};
 $("prompt-save").onclick=async()=>{try{const s=await(await fetch("/api/prompt",{method:"POST",headers,
  body:JSON.stringify({text:$("prompt").value})})).json();
  $("prompt-status").textContent=s.saved?"saved to QQ.md":"error: "+(s.error||"?")}catch(e){$("prompt-status").textContent="connection lost"}};

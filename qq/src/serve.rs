@@ -17,7 +17,6 @@
 //!   after every exchange.
 
 use crate::brain::Brain;
-use crate::chunker;
 use crate::store::Store;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -55,7 +54,9 @@ pub struct TrainSession {
 
 pub struct Shared {
     pub inner: Mutex<ServerState>,
-    pub token: Option<String>,
+    /// Current access token (Mutex so the settings API can rotate
+    /// it live; the old token stops working immediately).
+    pub token: Mutex<Option<String>>,
     pub train_cancel: AtomicBool,
     pub train_running: AtomicBool,
     pub train_progress: Mutex<crate::train::TrainProgress>,
@@ -63,8 +64,10 @@ pub struct Shared {
     /// Connected devices: peer addr -> last-seen unix (presence only;
     /// workload sharing is NOT implemented and the UI says so).
     pub devices: Mutex<std::collections::HashMap<String, u64>>,
-    /// This server run's chat session id (recent-chats sidebar).
-    pub session_id: String,
+    /// Current chat session id (recent-chats sidebar). Mutable:
+    /// restoring a saved chat makes it the current session again,
+    /// so new lines append to that chat instead of a fresh one.
+    pub session_id: Mutex<String>,
 }
 
 pub type SharedState = Arc<Shared>;
@@ -76,7 +79,7 @@ pub fn make_state(store: Store, token: Option<String>) -> std::io::Result<Shared
     let _ = crate::agent::ensure_agent_layout(&store);
     let brain = store.load()?;
     Ok(Arc::new(Shared {
-        token: token.clone(),
+        token: Mutex::new(token.clone()),
         inner: Mutex::new(ServerState {
             store,
             brain,
@@ -87,7 +90,7 @@ pub fn make_state(store: Store, token: Option<String>) -> std::io::Result<Shared
         train_progress: Mutex::new(crate::train::TrainProgress::default()),
         train_session: Mutex::new(TrainSession::default()),
         devices: Mutex::new(std::collections::HashMap::new()),
-        session_id: crate::agent::new_uuid(),
+        session_id: Mutex::new(crate::agent::new_uuid()),
     }))
 }
 
@@ -113,12 +116,26 @@ pub fn generate_token() -> String {
 /// Default (`local_only=false`): bind ALL addresses (0.0.0.0) with a
 /// token — reachable from her other devices on the network.
 /// `local_only=true` (--local): 127.0.0.1 only, no token.
+#[allow(dead_code)] // kept API; serve_with_options is the config-aware path
 pub fn serve(store: Store, port: u16, local_only: bool) -> std::io::Result<()> {
-    let (bind, token) = if local_only {
-        ("127.0.0.1", None)
-    } else {
-        ("0.0.0.0", Some(generate_token()))
+    serve_with_options(store, port, Some(local_only), None)
+}
+
+/// Serve honoring `qq config` (server_bind / server_token_mode /
+/// stored token), with CLI overrides winning when given.
+pub fn serve_with_options(
+    store: Store,
+    port: u16,
+    local_override: Option<bool>,
+    token_override: Option<bool>,
+) -> std::io::Result<()> {
+    let bind_kind = match local_override {
+        Some(true) => crate::config::Bind::Local,
+        Some(false) => crate::config::Bind::Lan,
+        None => crate::config::server_bind(&store),
     };
+    let bind = bind_kind.addr();
+    let token = crate::config::serve_token(&store, bind_kind, token_override);
     let listener = TcpListener::bind((bind, port))?;
     let state = make_state(store, token.clone())?;
     println!("{}", crate::agent::q_icon(true));
@@ -216,6 +233,62 @@ fn handle_connection(mut stream: TcpStream, state: &SharedState) -> std::io::Res
     }
     body.truncate(content_length);
 
+    // Live token streaming: headers first, then each NDJSON line
+    // flushed as she generates it (think lines, then tokens).
+    let (clean_path, query) = match path.split_once('?') {
+        Some((p, q)) => (p.to_string(), q.to_string()),
+        None => (path.clone(), String::new()),
+    };
+    if method == "POST" && clean_path == "/api/say/stream" {
+        let expected = state.token.lock().unwrap().clone();
+        if let Some(expected) = &expected {
+            let from_query = query.split('&').find_map(|kv| kv.strip_prefix("token="));
+            if token_header.as_deref() != Some(expected.as_str())
+                && from_query != Some(expected.as_str())
+            {
+                return respond(
+                    &mut stream,
+                    401,
+                    "application/json",
+                    "{\"error\":\"access token required\"}",
+                );
+            }
+        }
+        let Some(text) = parse_json_text(&body) else {
+            return respond(
+                &mut stream,
+                400,
+                "application/json",
+                "{\"error\":\"expected JSON text\"}",
+            );
+        };
+        stream.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\nCache-Control: no-store\r\nX-Accel-Buffering: no\r\n\r\n",
+        )?;
+        stream.flush()?;
+        let mut write_err: Option<std::io::Error> = None;
+        let result = say_stream(state, &text, |line| {
+            if write_err.is_none() {
+                if let Err(e) = stream.write_all(line.as_bytes()).and_then(|_| stream.flush()) {
+                    write_err = Some(e);
+                }
+            }
+        });
+        match result {
+            Ok(done) => {
+                let line = format!("{{\"type\":\"done\",{}\n", &done[1..]);
+                stream.write_all(line.as_bytes())?;
+                stream.flush()?;
+            }
+            Err((_, body)) => {
+                stream.write_all(body.as_bytes())?;
+                stream.write_all(b"\n")?;
+                stream.flush()?;
+            }
+        }
+        return Ok(());
+    }
+
     let (status, content_type, response) =
         handle_request(&method, &path, token_header.as_deref(), &body, state);
     respond(&mut stream, status, content_type, &response)
@@ -246,6 +319,121 @@ fn respond(
     stream.flush()
 }
 
+
+/// One chat exchange, streaming events to `emit` as NDJSON lines:
+/// {"type":"think","text":"[fact] ..."} per labeled think line,
+/// {"type":"token","text":"hello"} per reply chunk, then the done
+/// object is returned. Used by /api/say (collect), /api/say/stream
+/// (live socket flush per line), and tests.
+pub fn say_stream<F: FnMut(&str)>(
+    state: &SharedState,
+    text: &str,
+    mut emit: F,
+) -> Result<String, (u16, String)> {
+    let mut guard = state.inner.lock().unwrap();
+    let mut thought = false;
+    let tokens = guard.brain.respond_to_text_events(text, "serve", |event| match event {
+        crate::brain::GenEvent::Thinking(_) => thought = true,
+        crate::brain::GenEvent::ThinkLine(line) => {
+            emit(&format!(
+                "{{\"type\":\"think\",\"text\":\"{}\"}}\n",
+                json_escape(&line)
+            ));
+        }
+        crate::brain::GenEvent::Token(token) => {
+            emit(&format!(
+                "{{\"type\":\"token\",\"text\":\"{}\"}}\n",
+                json_escape(&token)
+            ));
+        }
+    });
+    let (token_think, reply) = crate::agent::split_think(&tokens.join(" "));
+    // Labeled think block (<|think_s> ... <|think_e>) from her real
+    // generation steps, plus per-step candidate detail.
+    let mut think_lines: Vec<String> = Vec::new();
+    if let Some(t) = token_think {
+        if !t.is_empty() {
+            think_lines.push(t);
+        }
+    }
+    think_lines.extend(guard.brain.last_think.iter().cloned());
+    for t in &guard.brain.last_thoughts {
+        let cands: Vec<String> = t
+            .candidates
+            .iter()
+            .take(4)
+            .map(|(c, w)| format!("{c} {w:.2}"))
+            .collect();
+        think_lines.push(format!(
+            "{} -> {} (confidence {:.2}{}){}",
+            t.context.join(" "),
+            t.chosen.clone().unwrap_or_else(|| "…".into()),
+            t.confidence,
+            if cands.is_empty() {
+                String::new()
+            } else {
+                format!("; weighed {}", cands.join(", "))
+            },
+            if t.note.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", t.note)
+            }
+        ));
+    }
+    let think_block = crate::think::think_block(&think_lines);
+    // Option C alongside: selected open-weight model beside her
+    // native brain. Its output is labeled as the model's in its
+    // own field — never merged into her reply, never faked.
+    let (model_name, model_reply, model_note) =
+        if crate::config::model_mode(&guard.store) == crate::config::ModelMode::Alongside {
+            match crate::model::alongside_generate(&guard.store, text, 24) {
+                Ok((name, generated)) => (name, generated, String::new()),
+                Err(reason) => (
+                    crate::config::selected_model(&guard.store).unwrap_or_default(),
+                    String::new(),
+                    reason,
+                ),
+            }
+        } else {
+            (String::new(), String::new(), String::new())
+        };
+    let session_id = state.session_id.lock().unwrap().clone();
+    crate::agent::record_session_line(&guard.store, &session_id, "you", text);
+    crate::agent::record_session_line(&guard.store, &session_id, "qumi", &reply);
+    let save_result = {
+        let ServerState { store, brain, .. } = &*guard;
+        store.save(brain)
+    };
+    if let Err(e) = save_result {
+        return Err((
+            500,
+            format!(
+                "{{\"error\":\"could not save her memory: {}\"}}",
+                json_escape(&e.to_string())
+            ),
+        ));
+    }
+    Ok(format!(
+        "{{\"reply\":\"{}\",\"think\":\"{}\",\"thought\":{},\"confidence\":{:.4},\"echo\":{},\"reason\":\"{}\",\"mood\":{:.4},\"curiosity\":{:.4},\"chunks\":{},\"associations\":{},\"exchanges\":{},\"session\":\"{}\",\"model_name\":\"{}\",\"model_reply\":\"{}\",\"model_note\":\"{}\"}}",
+        json_escape(&reply),
+        json_escape(&think_block),
+        thought,
+        guard.brain.last_confidence,
+        guard.brain.last_echo,
+        json_escape(&guard.brain.last_reply_reason),
+        guard.brain.mood,
+        guard.brain.curiosity,
+        guard.brain.nodes.len(),
+        guard.brain.association_count(),
+        guard.brain.exchanges,
+        json_escape(&session_id),
+        json_escape(&model_name),
+        json_escape(&model_reply),
+        json_escape(&model_note)
+    ))
+}
+
 /// Pure request handler (testable without sockets).
 /// Returns (status, content_type, body).
 pub fn handle_request(
@@ -264,7 +452,8 @@ pub fn handle_request(
     {
         // No inner lock here: page/status/cancel must answer while
         // training holds the brain mutex (v0.6.1 responsiveness).
-        if let Some(expected) = &state.token {
+        let expected_token = state.token.lock().unwrap().clone();
+        if let Some(expected) = &expected_token {
             let from_query = query
                 .split('&')
                 .find_map(|kv| kv.strip_prefix("token="));
@@ -296,7 +485,7 @@ pub fn handle_request(
                 "application/json",
                 format!(
                     "{{\"session\":\"{}\",\"devices\":[{}],\"workload_sharing\":\"not-implemented\"}}",
-                    state.session_id,
+                    state.session_id.lock().unwrap().clone(),
                     items.join(",")
                 ),
             )
@@ -319,10 +508,54 @@ pub fn handle_request(
                 "application/json",
                 format!(
                     "{{\"current\":\"{}\",\"sessions\":[{}]}}",
-                    state.session_id,
+                    state.session_id.lock().unwrap().clone(),
                     items.join(",")
                 ),
             )
+        }
+        ("POST", "/api/sessions/new") => {
+            let id = crate::agent::new_uuid();
+            *state.session_id.lock().unwrap() = id.clone();
+            (
+                200,
+                "application/json",
+                format!("{{\"session\":\"{}\"}}", json_escape(&id)),
+            )
+        }
+        ("GET", _) if path.starts_with("/api/sessions/") => {
+            // Restore a saved chat: returns its lines AND makes it
+            // the current session, so continuing appends there.
+            let id = path["/api/sessions/".len()..].to_string();
+            let guard = state.inner.lock().unwrap();
+            match crate::agent::read_session(&guard.store, &id) {
+                Some(lines) => {
+                    *state.session_id.lock().unwrap() = id.clone();
+                    let items: Vec<String> = lines
+                        .iter()
+                        .map(|(role, text)| {
+                            format!(
+                                "{{\"role\":\"{}\",\"text\":\"{}\"}}",
+                                json_escape(role),
+                                json_escape(text)
+                            )
+                        })
+                        .collect();
+                    (
+                        200,
+                        "application/json",
+                        format!(
+                            "{{\"session\":\"{}\",\"lines\":[{}]}}",
+                            json_escape(&id),
+                            items.join(",")
+                        ),
+                    )
+                }
+                None => (
+                    404,
+                    "application/json",
+                    "{\"error\":\"no such session\"}".to_string(),
+                ),
+            }
         }
         ("GET", "/api/dreams") => {
             let guard = state.inner.lock().unwrap();
@@ -364,12 +597,22 @@ pub fn handle_request(
                 200,
                 "application/json",
                 format!(
-                    "{{\"theme\":\"{}\",\"accent\":\"{}\",\"background_file_learning\":{},\"qbits_enabled\":{},\"prompt_path\":\"{}\"}}",
+                    "{{\"theme\":\"{}\",\"accent\":\"{}\",\"background_file_learning\":{},\"qbits_enabled\":{},\"prompt_path\":\"{}\",\"cpu_threads\":\"{}\",\"cores\":{},\"threads_using\":{},\"server_bind\":\"{}\",\"server_token_mode\":\"{}\",\"model_mode\":\"{}\",\"selected_model\":\"{}\"}}",
                     json_escape(&guard.store.config_get("appearance_theme").unwrap_or_else(|| "light".into())),
                     json_escape(&guard.store.config_get("appearance_accent").unwrap_or_else(|| "#ff8f4d".into())),
                     guard.store.config_get("background_file_learning").as_deref() == Some("true"),
                     crate::qbits::qbits_enabled(&guard.store),
-                    json_escape(&crate::agent::prompt_path(&guard.store).display().to_string())
+                    json_escape(&crate::agent::prompt_path(&guard.store).display().to_string()),
+                    json_escape(&guard.store.config_get("cpu_threads").unwrap_or_else(|| "auto".into())),
+                    crate::config::available_cores(),
+                    crate::config::resolve_threads(&guard.store),
+                    crate::config::server_bind(&guard.store).name(),
+                    if crate::config::token_enabled(&guard.store, crate::config::server_bind(&guard.store)) { "on" } else { "off" },
+                    match crate::config::model_mode(&guard.store) {
+                        crate::config::ModelMode::Native => "native",
+                        crate::config::ModelMode::Alongside => "alongside",
+                    },
+                    json_escape(&crate::config::selected_model(&guard.store).unwrap_or_else(|| "none".into()))
                 ),
             )
         }
@@ -405,7 +648,45 @@ pub fn handle_request(
                     if bg == "true" { "true" } else { "false" },
                 );
             }
-            (200, "application/json", "{\"saved\":true}".to_string())
+            if let Some(threads) = pick("cpu_threads") {
+                let _ = crate::config::set_threads(&guard.store, &threads);
+            }
+            if let Some(bind) = pick("server_bind") {
+                let _ = crate::config::set_server_bind(&guard.store, &bind);
+            }
+            if let Some(mode) = pick("model_mode") {
+                let _ = crate::config::set_model_mode(&guard.store, &mode);
+            }
+            if let Some(model) = pick("selected_model") {
+                let _ = crate::config::select_model(&guard.store, &model);
+            }
+            // Token actions: on/off/rotate apply live to this server
+            // too (rotate: old token stops working immediately).
+            // The token value is returned only for rotate/on here —
+            // the caller already passed the token gate to get in.
+            let mut token_field = String::new();
+            if let Some(action) = pick("server_token") {
+                if matches!(action.as_str(), "on" | "off" | "rotate") {
+                    if let Ok(message) = crate::config::token_command(&guard.store, &action) {
+                        let live = if action == "off" {
+                            None
+                        } else {
+                            crate::config::stored_token(&guard.store)
+                        };
+                        *state.token.lock().unwrap() = live.clone();
+                        token_field = format!(
+                            ",\"token_message\":\"{}\",\"token\":\"{}\"",
+                            json_escape(&message),
+                            json_escape(live.as_deref().unwrap_or(""))
+                        );
+                    }
+                }
+            }
+            (
+                200,
+                "application/json",
+                format!("{{\"saved\":true{token_field}}}")
+            )
         }
         ("GET", "/api/prompt") => {
             let guard = state.inner.lock().unwrap();
@@ -743,80 +1024,35 @@ pub fn handle_request(
                     )
                 }
             };
-            let mut guard = state.inner.lock().unwrap();
-            let chunks = chunker::chunk(&text);
-            let mut thought = false;
-            let tokens = guard.brain.respond_to_events(&chunks, "serve", |event| {
-                if let crate::brain::GenEvent::Thinking(_) = event {
-                    thought = true;
-                }
-            });
-            let (token_think, reply) = crate::agent::split_think(&tokens.join(" "));
-            // Think detail from her real generation steps, wrapped
-            // for the collapsible UI (never a canned line).
-            let think_text: Vec<String> = guard
-                .brain
-                .last_thoughts
-                .iter()
-                .map(|t| {
-                    let cands: Vec<String> = t
-                        .candidates
-                        .iter()
-                        .take(4)
-                        .map(|(c, w)| format!("{c} {w:.2}"))
-                        .collect();
-                    format!(
-                        "{} -> {} (confidence {:.2}{})",
-                        t.context.join(" "),
-                        t.chosen.clone().unwrap_or_else(|| "…".into()),
-                        t.confidence,
-                        if cands.is_empty() {
-                            String::new()
-                        } else {
-                            format!("; weighed {}", cands.join(", "))
-                        }
-                    )
-                })
-                .collect();
-            let think_text = match token_think {
-                Some(t) if !t.is_empty() => {
-                    let mut all = vec![format!("<|think_s>{t}<|think_e>")];
-                    all.extend(think_text);
-                    all
-                }
-                _ => think_text,
-            };
-            crate::agent::record_session_line(&guard.store, &state.session_id, "you", &text);
-            crate::agent::record_session_line(&guard.store, &state.session_id, "qumi", &reply);
-            let save_result = {
-                let ServerState { store, brain, .. } = &*guard;
-                store.save(brain)
-            };
-            if let Err(e) = save_result {
-                return (
-                    500,
-                    "application/json",
-                    format!(
-                        "{{\"error\":\"could not save her memory: {}\"}}",
-                        json_escape(&e.to_string())
-                    ),
-                );
+            match say_stream(state, &text, |_| {}) {
+                Ok(body) => (200, "application/json", body),
+                Err((status, body)) => (status, "application/json", body),
             }
-            let body = format!(
-                "{{\"reply\":\"{}\",\"think\":\"{}\",\"thought\":{},\"confidence\":{:.4},\"echo\":{},\"reason\":\"{}\",\"mood\":{:.4},\"curiosity\":{:.4},\"chunks\":{},\"associations\":{},\"exchanges\":{}}}",
-                json_escape(&reply),
-                json_escape(&think_text.join("\n")),
-                thought,
-                guard.brain.last_confidence,
-                guard.brain.last_echo,
-                json_escape(&guard.brain.last_reply_reason),
-                guard.brain.mood,
-                guard.brain.curiosity,
-                guard.brain.nodes.len(),
-                guard.brain.association_count(),
-                guard.brain.exchanges
-            );
-            (200, "application/json", body)
+        }
+        ("POST", "/api/say/stream") => {
+            // NDJSON token streaming: think lines + tokens as they
+            // are generated, then a done line with the full reply.
+            // On a real socket handle_connection flushes each line
+            // live; here (pure handler) they are collected in order.
+            let text = match parse_json_text(body) {
+                Some(t) => t,
+                None => {
+                    return (
+                        400,
+                        "application/json",
+                        "{\"error\":\"expected JSON {\\\"text\\\": \\\"...\\\"}\"}".to_string(),
+                    )
+                }
+            };
+            let mut out = String::new();
+            match say_stream(state, &text, |line| out.push_str(line)) {
+                Ok(done) => {
+                    out.push_str(&format!("{{\"type\":\"done\",{}", &done[1..]));
+                    out.push('\n');
+                    (200, "application/x-ndjson", out)
+                }
+                Err((status, body)) => (status, "application/json", body),
+            }
         }
         ("GET", "/api/diary") => {
             let mut guard = state.inner.lock().unwrap();
@@ -834,6 +1070,49 @@ pub fn handle_request(
                     500,
                     "application/json",
                     format!("{{\"error\":\"{}\"}}", json_escape(&e.to_string())),
+                ),
+            }
+        }
+        ("POST", "/api/qbits") => {
+            // QBit creation API. Still opt-in gated: disabled
+            // devices refuse with how to enable, never silently on.
+            // Body {"text":"name"} or {"text":"name|topic"}.
+            let text = parse_json_text(body).unwrap_or_default();
+            let (name, topic) = match text.split_once('|') {
+                Some((n, t)) if !t.trim().is_empty() => {
+                    (n.trim().to_string(), Some(t.trim().to_string()))
+                }
+                _ => (text.trim().to_string(), None),
+            };
+            if name.is_empty() {
+                return (
+                    400,
+                    "application/json",
+                    "{\"error\":\"expected JSON {\\\"text\\\": \\\"name\\\"} or \\\"name|topic\\\"\"}".to_string(),
+                );
+            }
+            let guard = state.inner.lock().unwrap();
+            if let Err(e) = crate::qbits::require_enabled(&guard.store) {
+                return (
+                    403,
+                    "application/json",
+                    format!("{{\"error\":\"{}\"}}", json_escape(&e)),
+                );
+            }
+            match crate::qbits::spawn(&guard.store, &guard.brain, &name, topic.as_deref()) {
+                Ok(report) => (
+                    201,
+                    "application/json",
+                    format!(
+                        "{{\"name\":\"{}\",\"report\":\"{}\"}}",
+                        json_escape(&name),
+                        json_escape(&report)
+                    ),
+                ),
+                Err(e) => (
+                    400,
+                    "application/json",
+                    format!("{{\"error\":\"{}\"}}", json_escape(&e)),
                 ),
             }
         }
@@ -1558,4 +1837,103 @@ mod tests {
         assert!(body.contains("consent"), "{body}");
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn say_stream_ndjson_think_tokens_done_and_math() {
+        let (state, dir) = temp_state("stream", None);
+        for _ in 0..5 {
+            say(&state, "hello friend how are you today");
+        }
+        let body = "{\"text\":\"hello\"}";
+        let (status, ctype, resp) =
+            handle_request("POST", "/api/say/stream", None, body.as_bytes(), &state);
+        assert_eq!(status, 200, "{resp}");
+        assert_eq!(ctype, "application/x-ndjson");
+        assert!(resp.contains("\"type\":\"think\""), "{resp}");
+        assert!(resp.contains("[fact]"), "{resp}");
+        assert!(resp.contains("\"type\":\"token\""), "{resp}");
+        assert!(resp.contains("\"type\":\"done\""), "{resp}");
+        assert!(resp.contains("<|think_s>"), "{resp}");
+        // Math by thought over the same endpoint.
+        let body = "{\"text\":\"what is 6 * 7?\"}";
+        let (status, _, resp) =
+            handle_request("POST", "/api/say/stream", None, body.as_bytes(), &state);
+        assert_eq!(status, 200, "{resp}");
+        assert!(resp.contains("[step] 6 * 7 = 42"), "{resp}");
+        assert!(resp.contains("6 * 7 = 42"), "{resp}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_restore_returns_lines_and_continues_there() {
+        let (state, dir) = temp_state("restore", None);
+        say(&state, "apple is red sweet");
+        let (_, _, sessions) = handle_request("GET", "/api/sessions", None, b"", &state);
+        assert!(sessions.contains("\"current\""), "{sessions}");
+        let id = state.session_id.lock().unwrap().clone();
+        // New session, then restore the old one.
+        let (status, _, _) = handle_request("POST", "/api/sessions/new", None, b"", &state);
+        assert_eq!(status, 200);
+        assert_ne!(state.session_id.lock().unwrap().clone(), id);
+        let (status, _, resp) =
+            handle_request("GET", &format!("/api/sessions/{id}"), None, b"", &state);
+        assert_eq!(status, 200, "{resp}");
+        assert!(resp.contains("apple is red sweet"), "{resp}");
+        assert!(resp.contains("\"role\":\"you\""), "{resp}");
+        assert_eq!(state.session_id.lock().unwrap().clone(), id, "restored = current");
+        say(&state, "the cat sleeps warm");
+        let (_, _, resp) =
+            handle_request("GET", &format!("/api/sessions/{id}"), None, b"", &state);
+        assert!(resp.contains("the cat sleeps warm"), "appended to restored chat: {resp}");
+        let (status, _, _) =
+            handle_request("GET", "/api/sessions/nope-nope", None, b"", &state);
+        assert_eq!(status, 404);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn qbit_creation_api_gated_then_creates() {
+        let (state, dir) = temp_state("qbit-create", None);
+        let body = "{\"text\":\"pip|apple\"}";
+        let (status, _, resp) =
+            handle_request("POST", "/api/qbits", None, body.as_bytes(), &state);
+        assert_eq!(status, 403, "{resp}");
+        {
+            let guard = state.inner.lock().unwrap();
+            guard.store.config_set("qbits_enabled", "true").unwrap();
+        }
+        let (status, _, resp) =
+            handle_request("POST", "/api/qbits", None, body.as_bytes(), &state);
+        assert_eq!(status, 201, "{resp}");
+        assert!(resp.contains("\"name\":\"pip\""), "{resp}");
+        let (_, _, resp) = handle_request("GET", "/api/qbits", None, b"", &state);
+        assert!(resp.contains("\"name\":\"pip\""), "{resp}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_threads_bind_token_rotate_live() {
+        let (state, dir) = temp_state("settings2", Some("oldtoken123".to_string()));
+        let body = "{\"text\":\"{\\\"cpu_threads\\\":\\\"all\\\",\\\"server_bind\\\":\\\"local\\\",\\\"server_token\\\":\\\"rotate\\\"}\"}";
+        let (status, _, resp) = handle_request(
+            "POST", "/api/settings", Some("oldtoken123"), body.as_bytes(), &state,
+        );
+        assert_eq!(status, 200, "{resp}");
+        assert!(resp.contains("token rotated"), "{resp}");
+        // Old token dead immediately; new stored token works.
+        let (status, _, _) =
+            handle_request("GET", "/api/stats", Some("oldtoken123"), b"", &state);
+        assert_eq!(status, 401);
+        let new_token = state.token.lock().unwrap().clone().unwrap();
+        let (status, _, _) =
+            handle_request("GET", "/api/stats", Some(&new_token), b"", &state);
+        assert_eq!(status, 200);
+        let (_, _, resp) =
+            handle_request("GET", "/api/settings", Some(&new_token), b"", &state);
+        assert!(resp.contains("\"cpu_threads\":\"all\""), "{resp}");
+        assert!(resp.contains("\"server_bind\":\"local\""), "{resp}");
+        assert!(resp.contains("\"cores\":"), "{resp}");
+        assert!(!resp.contains(&new_token), "settings GET must not leak token");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

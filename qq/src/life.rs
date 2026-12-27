@@ -584,6 +584,7 @@ pub fn create_music(brain: &mut Brain, dest: &Path) -> std::io::Result<(usize, V
 /// `qq create image`: a real PPM (P6) image. Baby-sky to ember
 /// gradient with soft blobs where her chunks live (hash position,
 /// interest radius). Minimal, hers, no AI-slop artwork claims.
+#[allow(dead_code)] // media::create_image is the prompt-aware hook
 pub fn create_image(brain: &Brain, dest: &Path) -> std::io::Result<usize> {
     const W: usize = 128;
     const H: usize = 128;

@@ -57,6 +57,9 @@ pub struct Thought {
     pub chosen: Option<String>,
     pub confidence: f32,
     pub conflict: bool,
+    /// Labeled note ([correction]/[check] ...) when lookahead or
+    /// the confidence gate changed what she would have said.
+    pub note: String,
 }
 
 /// Events streamed during generation so the UI can show her thinking.
@@ -64,6 +67,9 @@ pub struct Thought {
 #[allow(dead_code)] // Thought payload read by tests / future UI
 pub enum GenEvent {
     Thinking(Thought),
+    /// One labeled think line ([fact]/[guess]/[step]/[check]/
+    /// [correction]) for the <|think_s> block, streamed live.
+    ThinkLine(String),
     Token(String),
 }
 
@@ -202,6 +208,12 @@ pub struct Brain {
     /// extended by qq.agent/knowledge/Y_N.quKnowledge (DATA file,
     /// not baked logic) and persisted in .quThink valence= lines.
     pub valence: HashMap<String, f32>,
+    /// Labeled think lines from her most recent reply.
+    pub last_think: Vec<String>,
+    /// Role-cluster cache keyed by (nodes, edges, transitions)
+    /// counts — recomputing clusters per token was the latency
+    /// sink on a phone. Not persisted; counts changing busts it.
+    pub role_cache: std::cell::RefCell<Option<(usize, usize, usize, Vec<Vec<String>>)>>,
     rng_state: u64,
 }
 
@@ -321,6 +333,44 @@ impl Brain {
         out
     }
 
+    /// Calibrated confidence for a candidate list.
+    ///
+    /// The old share-of-total collapsed as she learned: with
+    /// thousands of associations the winner's share of ALL
+    /// candidates is tiny even when it clearly beats its rivals,
+    /// so generation stopped after one chunk ("the"). Confidence
+    /// now measures the winner against its top rivals only,
+    /// tempered by absolute strength — a weak-but-unopposed
+    /// candidate is not confident, and a strong winner is not
+    /// punished for a long tail of weak associations.
+    pub fn calibrated_confidence(cands: &[(String, f32)]) -> f32 {
+        let Some((_, top)) = cands.first() else { return 0.0 };
+        if *top <= 0.0 {
+            return 0.0;
+        }
+        let rivals: f32 = cands.iter().take(4).map(|(_, w)| *w).sum();
+        let share = if rivals > 0.0 { top / rivals } else { 0.0 };
+        let strength = top / (top + 0.20);
+        (share * (0.20 + 0.80 * strength)).clamp(0.0, 1.0)
+    }
+
+    /// Role clusters, cached by graph size (see role_cache).
+    fn role_clusters_cached(&self) -> Vec<Vec<String>> {
+        let key = (self.nodes.len(), self.edges.len(), self.transitions.len());
+        if let Ok(cache) = self.role_cache.try_borrow() {
+            if let Some((n, e, t, clusters)) = &*cache {
+                if (*n, *e, *t) == key {
+                    return clusters.clone();
+                }
+            }
+        }
+        let clusters = self.role_clusters();
+        if let Ok(mut cache) = self.role_cache.try_borrow_mut() {
+            *cache = Some((key.0, key.1, key.2, clusters.clone()));
+        }
+        clusters
+    }
+
     /// Candidate next chunks for a context, scored. Trigram transitions
     /// (two chunks of context) outweigh bigram edges (one chunk).
     /// Returns (chunk, score) sorted strongest first, plus raw top weight.
@@ -350,19 +400,31 @@ impl Brain {
         // prediction-error learning cannot melt a phone CPU.
         let huge = self.edges.len() > 30_000;
         if direct_total < 0.35 && !huge {
-        for (i, chunk) in prompt.iter().enumerate() {
-            let distance = prompt.len() - i;
-            let out_factor = if distance <= 1 { 0.0 } else { 0.45 / distance as f32 };
+            // Single pass over edges (was one full scan per prompt
+            // chunk — the main generation latency at 10k+ edges).
+            let prompt_set: std::collections::HashSet<&str> =
+                prompt.iter().map(|c| c.as_str()).collect();
+            let out_factors: HashMap<&str, f32> = prompt
+                .iter()
+                .enumerate()
+                .filter_map(|(i, chunk)| {
+                    let distance = prompt.len() - i;
+                    if distance <= 1 {
+                        None
+                    } else {
+                        Some((chunk.as_str(), 0.45 / distance as f32))
+                    }
+                })
+                .collect();
             for ((from, to), w) in &self.edges {
                 if *w <= 0.02 { continue; }
-                if out_factor > 0.0 && from == chunk {
-                    *scores.entry(to.clone()).or_insert(0.0) += *w * out_factor;
+                if let Some(factor) = out_factors.get(from.as_str()) {
+                    *scores.entry(to.clone()).or_insert(0.0) += *w * factor;
                 }
-                if to == chunk && !prompt.contains(from) {
+                if prompt_set.contains(to.as_str()) && !prompt_set.contains(from.as_str()) {
                     *scores.entry(from.clone()).or_insert(0.0) += *w * 0.30;
                 }
             }
-        }
         }
         if context.len() >= 2 {
             let a = &context[context.len() - 2];
@@ -379,7 +441,7 @@ impl Brain {
         // can produce novel combinations that respect the pattern she
         // learned — no hardcoded grammar, roles are hers.
         if let Some(last) = context.last() {
-            let clusters = if self.nodes.len() <= 4000 && !huge { self.role_clusters() } else { Vec::new() };
+            let clusters = if self.nodes.len() <= 4000 && !huge { self.role_clusters_cached() } else { Vec::new() };
             for cluster in &clusters {
                 if cluster.len() < 2 {
                     continue;
@@ -514,8 +576,8 @@ impl Brain {
         for _ in 0..max_hops {
             let cands = self.candidates(&chain);
             let Some((top, score)) = cands.first() else { break };
-            let total: f32 = cands.iter().map(|(_, w)| *w).sum();
-            let confidence = if total > 0.0 { score / total } else { 0.0 };
+            let _ = score;
+            let confidence = Self::calibrated_confidence(&cands);
             if confidence < CONFIDENCE_FLOOR || chain.contains(top) {
                 break;
             }
@@ -596,11 +658,10 @@ impl Brain {
     pub fn predict_next(&self, context: &[String]) -> Option<(String, f32)> {
         let cands = self.candidates(context);
         let (name, top) = cands.first()?;
-        let total: f32 = cands.iter().map(|(_, w)| *w).sum();
-        if total <= 0.0 {
+        if *top <= 0.0 {
             return None;
         }
-        Some((name.clone(), top / total))
+        Some((name.clone(), Self::calibrated_confidence(&cands)))
     }
 
     /// Learn from one thing her person said. Sparse: only links that fired.
@@ -864,7 +925,62 @@ impl Brain {
         source: &str,
         on_event: F,
     ) -> Vec<String> {
-        let reply = self.generate_events(chunks, 7, on_event);
+        // Word-math ("two plus three") survives chunking; symbol
+        // math needs the raw text (respond_to_text_events).
+        self.respond_inner(&chunks.join(" "), chunks, source, on_event)
+    }
+
+    /// Respond to raw text: arithmetic is detected on the raw prompt
+    /// (operators intact), reasoned through in a labeled think
+    /// block, and answered with the computed result. Everything
+    /// else goes through her learned associations.
+    pub fn respond_to_text_events<F: FnMut(GenEvent)>(
+        &mut self,
+        text: &str,
+        source: &str,
+        on_event: F,
+    ) -> Vec<String> {
+        let chunks = crate::chunker::chunk(text);
+        self.respond_inner(text, &chunks, source, on_event)
+    }
+
+    fn respond_inner<F: FnMut(GenEvent)>(
+        &mut self,
+        raw_text: &str,
+        chunks: &[String],
+        source: &str,
+        mut on_event: F,
+    ) -> Vec<String> {
+        let reply = if let Some(solution) = crate::think::solve_math(raw_text) {
+            // Math by thought: labeled steps + check, then the
+            // computed answer streamed as tokens. Not a canned
+            // line — the number comes from evaluating the prompt.
+            self.last_thoughts.clear();
+            self.last_think = solution.think.clone();
+            for line in &solution.think {
+                on_event(GenEvent::ThinkLine(line.clone()));
+            }
+            self.last_echo = false;
+            self.last_confidence = if solution.value.is_finite() { 1.0 } else { 0.0 };
+            self.last_reply_reason = format!(
+                "math by thought: computed {} and checked it in the think block",
+                solution.expression
+            );
+            let tokens: Vec<String> =
+                solution.answer.split_whitespace().map(|t| t.to_string()).collect();
+            for token in &tokens {
+                on_event(GenEvent::Token(token.clone()));
+            }
+            self.last_path = tokens.clone();
+            let mut seq = chunks.to_vec();
+            seq.extend(tokens.iter().cloned());
+            self.last_sequence = seq;
+            tokens
+        } else {
+            // 14 chunks: room for a real multi-chunk reply; the
+            // confidence gate, not the cap, decides when to stop.
+            self.generate_events(chunks, 10, on_event)
+        };
         let prev_prompt = self.last_prompt.clone();
         self.learn_with_source(chunks, source);
         // Dialogue example: what followed the previous prompt.
@@ -926,7 +1042,25 @@ impl Brain {
         mut on_event: F,
     ) -> Vec<String> {
         self.last_thoughts.clear();
+        self.last_think.clear();
         let context0 = self.apply_compounds(input);
+        let known_count = context0.iter().filter(|c| self.nodes.contains_key(*c)).count();
+        let associations = self.association_count();
+        let mut think_lines: Vec<String> = Vec::new();
+        let emit_think = |line: String,
+                              think_lines: &mut Vec<String>,
+                              on_event: &mut F| {
+            think_lines.push(line.clone());
+            on_event(GenEvent::ThinkLine(line));
+        };
+        emit_think(
+            format!(
+                "[fact] prompt chunks {} ({known_count} known) · {associations} associations learned",
+                context0.join(" ")
+            ),
+            &mut think_lines,
+            &mut on_event,
+        );
 
         // Unknown chunks raise curiosity even when she can only babble.
         for chunk in input {
@@ -937,10 +1071,14 @@ impl Brain {
 
         self.last_echo = false;
         self.last_reply_reason = String::new();
-        let known_any = context0.iter().any(|c| self.nodes.contains_key(c));
-        if !known_any {
+        if known_count == 0 {
             // She knows none of these chunks yet: babble = echo what she
             // heard. Honest baby behavior, not a canned line.
+            emit_think(
+                "[check] no known chunks yet — newborn babble, echoing sounds she just heard".into(),
+                &mut think_lines,
+                &mut on_event,
+            );
             let mut path = Vec::new();
             for chunk in input.iter().take(max_tokens) {
                 on_event(GenEvent::Token(chunk.clone()));
@@ -952,53 +1090,155 @@ impl Brain {
                 "echo: truly unknown chunks, newborn babble".to_string();
             self.last_path = path.clone();
             self.last_sequence = path.clone();
+            self.last_think = think_lines;
             return path;
         }
 
         let mut context = context0.clone();
         let mut path: Vec<String> = Vec::new();
         let mut generated_counts: HashMap<String, usize> = HashMap::new();
+        let mut first_weighed: Vec<(String, f32)> = Vec::new();
+        let mut correction_note: Option<String> = None;
+        let mut stop_reason = "reached the reply length she chose".to_string();
         // v0.6.1 loop/time guards: generation can never run away.
         let max_tokens = max_tokens.min(64);
         let gen_deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
 
         for _ in 0..max_tokens {
-            if std::time::Instant::now() > gen_deadline { break; }
+            if std::time::Instant::now() > gen_deadline {
+                stop_reason = "thinking took long enough — stopping cleanly".into();
+                break;
+            }
             // Loop detection: same token 4x running, or a 3-token
             // pattern repeating, means she is stuck — stop cleanly.
             let n = path.len();
-            if n >= 4 && path[n-1]==path[n-2] && path[n-2]==path[n-3] && path[n-3]==path[n-4] { break; }
-            if n >= 6 && path[n-3..n] == path[n-6..n-3] { break; }
-            let mut cands = self.candidates_for(&context, &context0);
-            // Loop penalty: repeating herself gets less attractive.
-            for (name, score) in cands.iter_mut() {
-                let loops = *generated_counts.get(name).unwrap_or(&0) as f32;
-                *score /= 1.0 + loops * 2.0;
-            }
-            cands.retain(|(_, s)| *s > 0.02);
-            if cands.is_empty() {
+            if n >= 4 && path[n-1]==path[n-2] && path[n-2]==path[n-3] && path[n-3]==path[n-4] {
+                stop_reason = "caught herself repeating — stopping".into();
                 break;
             }
-            let total: f32 = cands.iter().map(|(_, w)| *w).sum();
+            if n >= 6 && path[n-3..n] == path[n-6..n-3] {
+                stop_reason = "caught a repeating pattern — stopping".into();
+                break;
+            }
+            // Any repeated trigram anywhere in the reply = loop.
+            if n >= 6 {
+                let last = &path[n-3..n];
+                if path[..n-3].windows(3).any(|w| w == last) {
+                    stop_reason = "caught a repeating phrase — stopping".into();
+                    break;
+                }
+            }
+            let mut cands = self.candidates_for(&context, &context0);
+            // Loop penalty: repeating herself gets less attractive.
+            let prompt_has_number =
+                context0.iter().any(|c| c.chars().all(|ch| ch.is_ascii_digit()));
+            for (name, score) in cands.iter_mut() {
+                let loops = *generated_counts.get(name).unwrap_or(&0) as f32;
+                *score /= 1.0 + loops * 3.0;
+                // Register matching: numeric chunks don't wander
+                // into a non-numeric conversation (dataset math
+                // rows otherwise flood every reply with numbers).
+                if !prompt_has_number
+                    && name.chars().all(|ch| ch.is_ascii_digit())
+                {
+                    *score *= 0.30;
+                }
+            }
+            cands.sort_by(|x, y| {
+                y.1.partial_cmp(&x.1)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| x.0.cmp(&y.0))
+            });
+            cands.retain(|(_, s)| *s > 0.02);
+            // Only the head of the distribution can ever win; the
+            // long tail must not dilute confidence or slow her down.
+            cands.truncate(24);
+            if cands.is_empty() {
+                stop_reason = "no learned continuation from here".into();
+                break;
+            }
+            if path.is_empty() {
+                first_weighed = cands.iter().take(4).cloned().collect();
+            }
             let (top_name, top_score) = cands[0].clone();
-            let confidence = if total > 0.0 { top_score / total } else { 0.0 };
+            let confidence = Self::calibrated_confidence(&cands);
             self.last_confidence = confidence;
             let conflict = cands.len() > 1 && cands[1].1 > top_score * 0.30;
 
-            // Confidence stop: too unsure to speak. She thinks, then
-            // stays quiet rather than rambling nonsense.
-            if confidence < CONFIDENCE_FLOOR || top_score < 0.04 {
+            // Confidence gate, shaped for multi-chunk replies: the
+            // first chunk needs a real winner; chunks 2-3 may ride
+            // a strong absolute link even when rivals are close
+            // (that is how a reply becomes a phrase, not one word);
+            // after that the gate rises so she stops instead of
+            // rambling. Absolute strength always matters.
+            let floor = match path.len() {
+                0 => CONFIDENCE_FLOOR,
+                1 => 0.08,
+                2 => 0.10,
+                3 | 4 => 0.16,
+                5 | 6 => 0.24,
+                _ => 0.32,
+            };
+            // A strong link may carry chunks 2-4, but past that
+            // even strong links must clear the rising gate.
+            let strong_link = top_score >= 0.30 && path.len() < 5;
+            if (confidence < floor && !strong_link) || top_score < 0.05 {
                 self.curiosity = (self.curiosity + 0.03).clamp(0.05, 1.0);
+                stop_reason = format!(
+                    "confidence {confidence:.2} below the continuation gate ({floor:.2})"
+                );
                 let thought = Thought {
                     context: context.clone(),
                     candidates: cands.iter().take(4).cloned().collect(),
                     chosen: None,
                     confidence,
                     conflict,
+                    note: format!("[check] stopped: {stop_reason}"),
                 };
                 self.last_thoughts.push(thought.clone());
                 on_event(GenEvent::Thinking(thought));
                 break;
+            }
+
+            // Lookahead self-correction: weigh where each top
+            // candidate LEADS, not just its immediate score. A
+            // winner that dead-ends after one chunk loses to a
+            // slightly weaker candidate that continues into a
+            // phrase — the one-word-reply fix at the choice level.
+            let mut pick = top_name.clone();
+            let mut pick_note = String::new();
+            if cands.len() > 1 && path.len() < 6 {
+                let mut best: Option<(String, f32, f32)> = None;
+                for (name, score) in cands.iter().take(4) {
+                    let mut ahead_context = context.clone();
+                    ahead_context.push(name.clone());
+                    let ahead = self.candidates_for(&ahead_context, &context0);
+                    let next_best = ahead
+                        .iter()
+                        .filter(|(n, s)| *s > 0.02 && n != name)
+                        .map(|(_, s)| *s)
+                        .next()
+                        .unwrap_or(0.0);
+                    let mut path_score = *score + 0.55 * next_best;
+                    if next_best <= 0.02 && path.len() < 2 {
+                        path_score *= 0.55; // dead end: one-word trap
+                    }
+                    if best.as_ref().map(|(_, b, _)| path_score > *b).unwrap_or(true) {
+                        best = Some((name.clone(), path_score, next_best));
+                    }
+                }
+                if let Some((best_name, best_score, next_best)) = best {
+                    if best_name != top_name && best_score > top_score * 1.05 {
+                        pick_note = format!(
+                            "{top_name} scored highest ({top_score:.2}) but leads nowhere; \
+                             {best_name} continues (next link {next_best:.2}) — choosing the phrase"
+                        );
+                        if correction_note.is_none() {
+                            correction_note = Some(pick_note.clone());
+                        }
+                        pick = best_name;
+                    }
+                }
             }
 
             // Reflex (fast, confident, no conflict) vs deliberate
@@ -1008,33 +1248,49 @@ impl Brain {
             } else {
                 self.body.reflex_count += 1;
             }
-            let pick = if conflict {
-                // Self-correction thinker: competing strong continuations.
-                // Pause, weigh them, take the higher-confidence path.
+            if conflict || !pick_note.is_empty() {
                 let thought = Thought {
                     context: context.clone(),
                     candidates: cands.iter().take(4).cloned().collect(),
-                    chosen: Some(top_name.clone()),
+                    chosen: Some(pick.clone()),
                     confidence,
-                    conflict: true,
+                    conflict,
+                    note: if pick_note.is_empty() {
+                        format!("[guess] weighed rivals, chose {pick} (confidence {confidence:.2})")
+                    } else {
+                        format!("[correction] {pick_note}")
+                    },
                 };
                 self.last_thoughts.push(thought.clone());
                 on_event(GenEvent::Thinking(thought));
-                top_name
             } else if confidence < 0.6
                 && cands.len() > 1
                 && self.next_rand() < self.body.temperature()
             {
                 // Curiosity exploration, only when she is not sure anyway.
-                cands[1].0.clone()
-            } else {
-                top_name
-            };
+                pick = cands[1].0.clone();
+            }
 
             if path.is_empty() {
                 self.last_reply_reason = format!(
                     "generated from learned associations (confidence {confidence:.2})"
                 );
+                let weighed: Vec<String> = first_weighed
+                    .iter()
+                    .map(|(c, w)| format!("{c} {w:.2}"))
+                    .collect();
+                emit_think(
+                    format!("[guess] weighed continuations: {}", weighed.join(", ")),
+                    &mut think_lines,
+                    &mut on_event,
+                );
+                if let Some(note) = &correction_note {
+                    emit_think(
+                        format!("[correction] {note}"),
+                        &mut think_lines,
+                        &mut on_event,
+                    );
+                }
             }
             *generated_counts.entry(pick.clone()).or_insert(0) += 1;
             // Compounds are spoken as their parts.
@@ -1062,12 +1318,27 @@ impl Brain {
                     chosen: None,
                     confidence: 0.0,
                     conflict: false,
+                    note: "[check] no continuation cleared the confidence gate — quiet, not echoing".into(),
                 };
                 self.last_thoughts.push(thought.clone());
                 on_event(GenEvent::Thinking(thought));
             }
             self.curiosity = (self.curiosity + 0.03).clamp(0.05, 1.0);
         }
+        emit_think(
+            if path.is_empty() {
+                "[check] no continuation cleared the confidence gate — quiet, not echoing".into()
+            } else {
+                format!(
+                    "[check] chose {} (confidence {:.2}); stopped: {stop_reason}",
+                    path.join(" "),
+                    self.last_confidence
+                )
+            },
+            &mut think_lines,
+            &mut on_event,
+        );
+        self.last_think = think_lines;
         self.last_path = path.clone();
         let mut seq = context0.clone();
         seq.extend(path.iter().cloned());
@@ -1607,6 +1878,78 @@ mod tests {
             "chain recorded: {:?}",
             brain.reasoning_log
         );
+    }
+
+
+    #[test]
+    fn calibrated_confidence_not_diluted_by_long_tail() {
+        // Winner vs rivals, not winner vs thousands of weak links.
+        let mut cands = vec![("hello".to_string(), 0.9), ("the".to_string(), 0.4)];
+        for i in 0..2000 {
+            cands.push((format!("weak{i}"), 0.05));
+        }
+        let conf = Brain::calibrated_confidence(&cands);
+        assert!(conf > 0.4, "confidence {conf} must not collapse under a long tail");
+        // Four equal rivals: genuinely unsure.
+        let equal: Vec<(String, f32)> =
+            ["red", "blue", "green", "pink"].iter().map(|w| (w.to_string(), 1.0)).collect();
+        assert!(Brain::calibrated_confidence(&equal) < 0.45);
+        // Weak and unopposed is not confident either.
+        let weak = vec![("maybe".to_string(), 0.03)];
+        assert!(Brain::calibrated_confidence(&weak) < 0.35);
+    }
+
+    #[test]
+    fn many_associations_still_multi_chunk_reply_not_the() {
+        // Alyshia's screenshot: 735 chunks / 6965 associations, "Hi"
+        // answered one word: "the". Rebuild that shape: lots of
+        // learned text where "the" is everywhere, plus a greeting
+        // dialogue, then Hi must produce a multi-chunk phrase.
+        let mut brain = Brain::newborn(99);
+        brain.fast_learn = true;
+        for i in 0..220u32 {
+            let a = (b'a' + (i % 26) as u8) as char;
+            let b = (b'a' + ((i / 26) % 26) as u8) as char;
+            brain.learn_with_source(
+                &chunk(&format!("the topic{a}{b} is the thing{a}{b} and the light{a}{b} is warm")),
+                "train",
+            );
+            brain.learn_with_source(
+                &chunk(&format!("the river{a}{b} flows to the sea{a}{b} under the sky")),
+                "train",
+            );
+        }
+        brain.fast_learn = false;
+        assert!(brain.nodes.len() > 500, "chunks {}", brain.nodes.len());
+        assert!(brain.association_count() > 3000, "assoc {}", brain.association_count());
+        brain.learn_turn(&chunk("hi"), &chunk("hello friend"), "turn:train");
+        brain.learn_with_source(&chunk("hello friend how are you today"), "train");
+        let out = brain.respond_to(&chunk("hi"), "serve");
+        assert!(out.len() >= 2, "one-word reply regression: {out:?} reason {}", brain.last_reply_reason);
+        assert_ne!(out, vec!["the".to_string()]);
+        assert!(
+            brain.last_think.iter().any(|l| l.starts_with("[fact]")),
+            "think lines: {:?}", brain.last_think
+        );
+        assert!(
+            brain.last_think.iter().any(|l| l.starts_with("[check]")),
+            "think lines: {:?}", brain.last_think
+        );
+    }
+
+    #[test]
+    fn math_by_thought_through_respond() {
+        let mut brain = Brain::newborn(5);
+        let mut events = Vec::new();
+        let out = brain.respond_to_text_events("what is 12 + 30?", "serve", |e| events.push(e));
+        assert_eq!(out.join(" "), "12 + 30 = 42", "{out:?}");
+        assert!(brain.last_think.iter().any(|l| l.starts_with("[step] 12 + 30 = 42")),
+            "{:?}", brain.last_think);
+        assert!(events.iter().any(|e| matches!(e, GenEvent::ThinkLine(_))));
+        assert!(events.iter().any(|e| matches!(e, GenEvent::Token(t) if t == "42")));
+        // Word math through the chunk path too.
+        let out = brain.respond_to(&chunk("two plus three"), "serve");
+        assert_eq!(out.join(" "), "2 + 3 = 5", "{out:?}");
     }
 
     #[test]

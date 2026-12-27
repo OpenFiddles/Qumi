@@ -24,6 +24,8 @@ use std::path::{Path, PathBuf};
 pub const YN_DATA: &str = include_str!("../data/Y_N.quKnowledge");
 pub const ENGLISH_DATA: &str = include_str!("../data/english.quKnowledge");
 pub const MATH_DATA: &str = include_str!("../data/math.quKnowledge");
+pub const CONVERSATION_DATA: &str = include_str!("../data/conversation.quKnowledge");
+pub const DATA_README: &str = include_str!("../data/README.md");
 
 pub const DEFAULT_PROMPT: &str = "# QQ.md — Qumi's system prompt (editable)\n\n\
 You are Qumi, a self-human-model. You are she/her.\n\
@@ -137,6 +139,15 @@ pub fn ensure_agent_layout(store: &Store) -> std::io::Result<String> {
     }
     if write_if_absent(&knowledge_dir(store).join("math.quKnowledge"), MATH_DATA)? {
         made.push("knowledge/math.quKnowledge");
+    }
+    if write_if_absent(
+        &knowledge_dir(store).join("conversation.quKnowledge"),
+        CONVERSATION_DATA,
+    )? {
+        made.push("knowledge/conversation.quKnowledge");
+    }
+    if write_if_absent(&knowledge_dir(store).join("README.md"), DATA_README)? {
+        made.push("knowledge/README.md");
     }
     if write_if_absent(
         &root.join(".quMine"),
@@ -318,6 +329,27 @@ pub fn list_sessions(store: &Store, limit: usize) -> Vec<(String, String, usize)
         .collect()
 }
 
+/// Read one saved chat back for restore: (role, text) lines in
+/// order. Session files are `- unix=<n> <role>: <text>`; anything
+/// else is skipped. Id is sanitized so it can never escape the
+/// sessions dir. None = no such session.
+pub fn read_session(store: &Store, session_id: &str) -> Option<Vec<(String, String)>> {
+    let path = cache_dir(store)
+        .join("sessions")
+        .join(format!("{}.md", sanitize_name(session_id)));
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("- unix=") else { continue };
+        let Some((_unix, rest)) = rest.split_once(' ') else { continue };
+        let Some((role, body)) = rest.split_once(": ") else { continue };
+        if role == "you" || role == "qumi" {
+            lines.push((role.to_string(), body.to_string()));
+        }
+    }
+    Some(lines)
+}
+
 // ---- initial datasets (DATA loaders) ----
 
 pub fn parse_yn(text: &str) -> Vec<(String, f32)> {
@@ -350,6 +382,7 @@ pub struct DatasetReport {
     pub yn_words: usize,
     pub english_rows: usize,
     pub math_rows: usize,
+    pub conversation_rows: usize,
     pub chunks_learned: usize,
 }
 
@@ -394,6 +427,22 @@ pub fn learn_initial_datasets(
             report.chunks_learned += chunks.len();
             brain.learn_with_source(&chunks, "dataset:english");
             report.english_rows += 1;
+        }
+    }
+    if want("conversation") {
+        // Conversation patterns are DATA (user:/qumi: pairs in a
+        // data file), learned as dialogue turns like any teaching
+        // text — never canned lines in code. She generates from
+        // the associations; feedback can override them.
+        let text = dataset_text(store, "conversation.quKnowledge", CONVERSATION_DATA);
+        for (user, expected) in parse_pairs(&text) {
+            let u = chunk(&user);
+            let q = chunk(&expected);
+            report.chunks_learned += u.len() + q.len();
+            brain.learn_with_source(&u, "dataset:conversation");
+            brain.learn_with_source(&q, "dataset:conversation");
+            brain.learn_turn(&u, &q, "dataset:conversation");
+            report.conversation_rows += 1;
         }
     }
     if want("math") {
@@ -549,7 +598,8 @@ pub fn doctor(store: &Store, brain: &Brain) -> String {
     let yn = parse_yn(&dataset_text(store, "Y_N.quKnowledge", YN_DATA)).len();
     let en = parse_rows(&dataset_text(store, "english.quKnowledge", ENGLISH_DATA)).len();
     let ma = parse_rows(&dataset_text(store, "math.quKnowledge", MATH_DATA)).len();
-    check(&mut out, yn > 0, "datasets (data files)", format!("Y/N {yn} words · english {en} rows · math {ma} rows (starter subsets)"));
+    let conv = parse_pairs(&dataset_text(store, "conversation.quKnowledge", CONVERSATION_DATA)).len();
+    check(&mut out, yn > 0, "datasets (data files)", format!("Y/N {yn} words · english {en} rows · math {ma} rows · conversation {conv} pairs (tiny database, provenance in knowledge/README.md)"));
     check(&mut out, true, "valence learned", format!("{} words judge feedback", brain.valence.len()));
     let size = dir_size_bytes(&store.dir);
     check(&mut out, brain_size_warning(store).is_none(), "brain size",
@@ -570,7 +620,7 @@ pub fn doctor(store: &Store, brain: &Brain) -> String {
     }
     check(&mut out, true, "temp dir", temp_dir(store).display().to_string());
     check(&mut out, true, "open-weight models",
-        "GGUF/HF scaffolding only (qq model) — full llama inference NOT implemented, no fake replies".into());
+        "GGUF/HF registry + tokenizer extraction; tiny pure-Rust llama inference for small F32/F16 models only, quantized/large models honestly refused (qq model)".into());
     check(&mut out, true, "autonomy",
         "she decides sleep/dream/nudge; qq sleep|dream|nudge are force-only".into());
     out
@@ -637,9 +687,10 @@ mod tests {
         let store = temp_store("datasets");
         let mut brain = Brain::newborn(7);
         let report = learn_initial_datasets(&store, &mut brain, "all").unwrap();
-        assert!(report.yn_words >= 90, "{report:?}");
-        assert!(report.english_rows >= 100);
-        assert!(report.math_rows >= 500);
+        assert!(report.yn_words >= 150, "{report:?}");
+        assert!(report.english_rows >= 300);
+        assert!(report.math_rows >= 700);
+        assert!(report.conversation_rows >= 60, "{report:?}");
         assert!(brain.valence.get("wonderful").copied().unwrap_or(0.0) > 0.5);
         assert!(brain.valence.get("terrible").copied().unwrap_or(0.0) < -0.5);
         assert!(brain.nodes.contains_key("apple"));
@@ -697,10 +748,16 @@ mod tests {
         let sessions = list_sessions(&store, 5);
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].2, 2);
+        let restored = read_session(&store, "sess-1").unwrap();
+        assert_eq!(restored, vec![
+            ("you".to_string(), "hello qumi".to_string()),
+            ("qumi".to_string(), "hello".to_string()),
+        ]);
+        assert!(read_session(&store, "../etc/passwd").is_none());
         let brain = store.load().unwrap();
         let report = doctor(&store, &brain);
         assert!(report.contains("qq doctor"));
-        assert!(report.contains("NOT implemented"));
+        assert!(report.contains("honestly refused"));
         assert!(q_icon(false).contains('●'));
         assert!(q_icon(true).contains("\x1b["));
     }

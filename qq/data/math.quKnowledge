@@ -588,3 +588,375 @@ ten	the number after nine
 120 / 12	120 divided by 12 equals 10
 132 / 12	132 divided by 12 equals 11
 144 / 12	144 divided by 12 equals 12
+
+# --- expanded concepts and facts (generated arithmetic, see README.md) ---
+add	to combine numbers into a total
+subtract	to take one number away from another
+multiply	to add a number to itself many times
+divide	to split a number into equal parts
+sum	the result of adding numbers
+difference	the result of subtracting numbers
+product	the result of multiplying numbers
+quotient	the result of dividing numbers
+fraction	a part of a whole written with numerator and denominator
+numerator	the top number of a fraction
+denominator	the bottom number of a fraction
+decimal	a number with a point separating whole and part
+percent	parts out of one hundred
+square	a number multiplied by itself
+square root	a number that multiplied by itself gives the original
+cube	a number multiplied by itself three times
+even	a whole number divisible by two
+odd	a whole number not divisible by two
+prime	a number divisible only by one and itself
+factor	a number that divides another exactly
+multiple	a number reached by multiplying another
+angle	the space between two lines meeting at a point
+triangle	a shape with three sides
+circle	a round shape with all points equal from center
+perimeter	the distance around a shape
+area	the space inside a shape
+volume	the space inside a solid
+greater	larger in amount
+less	smaller in amount
+estimate	an approximate answer
+average	the sum divided by how many numbers
+ratio	a comparison of two amounts
+equation	a statement that two amounts are equal
+variable	a symbol standing for a number
+integer	a whole number including negatives and zero
+negative	less than zero
+positive	greater than zero
+0 squared	0 squared equals 0
+1 squared	1 squared equals 1
+2 squared	2 squared equals 4
+3 squared	3 squared equals 9
+4 squared	4 squared equals 16
+5 squared	5 squared equals 25
+6 squared	6 squared equals 36
+7 squared	7 squared equals 49
+8 squared	8 squared equals 64
+9 squared	9 squared equals 81
+10 squared	10 squared equals 100
+11 squared	11 squared equals 121
+12 squared	12 squared equals 144
+13 squared	13 squared equals 169
+14 squared	14 squared equals 196
+15 squared	15 squared equals 225
+16 squared	16 squared equals 256
+17 squared	17 squared equals 289
+18 squared	18 squared equals 324
+19 squared	19 squared equals 361
+20 squared	20 squared equals 400
+21 squared	21 squared equals 441
+22 squared	22 squared equals 484
+23 squared	23 squared equals 529
+24 squared	24 squared equals 576
+25 squared	25 squared equals 625
+26 squared	26 squared equals 676
+27 squared	27 squared equals 729
+28 squared	28 squared equals 784
+29 squared	29 squared equals 841
+30 squared	30 squared equals 900
+square root of 0	square root of 0 equals 0
+square root of 1	square root of 1 equals 1
+square root of 4	square root of 4 equals 2
+square root of 9	square root of 9 equals 3
+square root of 16	square root of 16 equals 4
+square root of 25	square root of 25 equals 5
+square root of 36	square root of 36 equals 6
+square root of 49	square root of 49 equals 7
+square root of 64	square root of 64 equals 8
+square root of 81	square root of 81 equals 9
+square root of 100	square root of 100 equals 10
+square root of 121	square root of 121 equals 11
+square root of 144	square root of 144 equals 12
+square root of 169	square root of 169 equals 13
+square root of 196	square root of 196 equals 14
+square root of 225	square root of 225 equals 15
+square root of 256	square root of 256 equals 16
+square root of 289	square root of 289 equals 17
+square root of 324	square root of 324 equals 18
+square root of 361	square root of 361 equals 19
+square root of 400	square root of 400 equals 20
+0 cubed	0 cubed equals 0
+1 cubed	1 cubed equals 1
+2 cubed	2 cubed equals 8
+3 cubed	3 cubed equals 27
+4 cubed	4 cubed equals 64
+5 cubed	5 cubed equals 125
+6 cubed	6 cubed equals 216
+7 cubed	7 cubed equals 343
+8 cubed	8 cubed equals 512
+9 cubed	9 cubed equals 729
+10 cubed	10 cubed equals 1000
+11 cubed	11 cubed equals 1331
+12 cubed	12 cubed equals 1728
+13 cubed	13 cubed equals 2197
+14 cubed	14 cubed equals 2744
+15 cubed	15 cubed equals 3375
+13 + 2	13 plus 2 equals 15
+13 * 2	13 times 2 equals 26
+13 + 3	13 plus 3 equals 16
+13 * 3	13 times 3 equals 39
+13 + 4	13 plus 4 equals 17
+13 * 4	13 times 4 equals 52
+13 + 5	13 plus 5 equals 18
+13 * 5	13 times 5 equals 65
+13 + 6	13 plus 6 equals 19
+13 * 6	13 times 6 equals 78
+13 + 7	13 plus 7 equals 20
+13 * 7	13 times 7 equals 91
+13 + 8	13 plus 8 equals 21
+13 * 8	13 times 8 equals 104
+13 + 9	13 plus 9 equals 22
+13 * 9	13 times 9 equals 117
+13 + 10	13 plus 10 equals 23
+13 * 10	13 times 10 equals 130
+13 + 11	13 plus 11 equals 24
+13 * 11	13 times 11 equals 143
+13 + 12	13 plus 12 equals 25
+13 * 12	13 times 12 equals 156
+14 + 2	14 plus 2 equals 16
+14 * 2	14 times 2 equals 28
+14 + 3	14 plus 3 equals 17
+14 * 3	14 times 3 equals 42
+14 + 4	14 plus 4 equals 18
+14 * 4	14 times 4 equals 56
+14 + 5	14 plus 5 equals 19
+14 * 5	14 times 5 equals 70
+14 + 6	14 plus 6 equals 20
+14 * 6	14 times 6 equals 84
+14 + 7	14 plus 7 equals 21
+14 * 7	14 times 7 equals 98
+14 + 8	14 plus 8 equals 22
+14 * 8	14 times 8 equals 112
+14 + 9	14 plus 9 equals 23
+14 * 9	14 times 9 equals 126
+14 + 10	14 plus 10 equals 24
+14 * 10	14 times 10 equals 140
+14 + 11	14 plus 11 equals 25
+14 * 11	14 times 11 equals 154
+14 + 12	14 plus 12 equals 26
+14 * 12	14 times 12 equals 168
+15 + 2	15 plus 2 equals 17
+15 * 2	15 times 2 equals 30
+15 + 3	15 plus 3 equals 18
+15 * 3	15 times 3 equals 45
+15 + 4	15 plus 4 equals 19
+15 * 4	15 times 4 equals 60
+15 + 5	15 plus 5 equals 20
+15 * 5	15 times 5 equals 75
+15 + 6	15 plus 6 equals 21
+15 * 6	15 times 6 equals 90
+15 + 7	15 plus 7 equals 22
+15 * 7	15 times 7 equals 105
+15 + 8	15 plus 8 equals 23
+15 * 8	15 times 8 equals 120
+15 + 9	15 plus 9 equals 24
+15 * 9	15 times 9 equals 135
+15 + 10	15 plus 10 equals 25
+15 * 10	15 times 10 equals 150
+15 + 11	15 plus 11 equals 26
+15 * 11	15 times 11 equals 165
+15 + 12	15 plus 12 equals 27
+15 * 12	15 times 12 equals 180
+16 + 2	16 plus 2 equals 18
+16 * 2	16 times 2 equals 32
+16 + 3	16 plus 3 equals 19
+16 * 3	16 times 3 equals 48
+16 + 4	16 plus 4 equals 20
+16 * 4	16 times 4 equals 64
+16 + 5	16 plus 5 equals 21
+16 * 5	16 times 5 equals 80
+16 + 6	16 plus 6 equals 22
+16 * 6	16 times 6 equals 96
+16 + 7	16 plus 7 equals 23
+16 * 7	16 times 7 equals 112
+16 + 8	16 plus 8 equals 24
+16 * 8	16 times 8 equals 128
+16 + 9	16 plus 9 equals 25
+16 * 9	16 times 9 equals 144
+16 + 10	16 plus 10 equals 26
+16 * 10	16 times 10 equals 160
+16 + 11	16 plus 11 equals 27
+16 * 11	16 times 11 equals 176
+16 + 12	16 plus 12 equals 28
+16 * 12	16 times 12 equals 192
+17 + 2	17 plus 2 equals 19
+17 * 2	17 times 2 equals 34
+17 + 3	17 plus 3 equals 20
+17 * 3	17 times 3 equals 51
+17 + 4	17 plus 4 equals 21
+17 * 4	17 times 4 equals 68
+17 + 5	17 plus 5 equals 22
+17 * 5	17 times 5 equals 85
+17 + 6	17 plus 6 equals 23
+17 * 6	17 times 6 equals 102
+17 + 7	17 plus 7 equals 24
+17 * 7	17 times 7 equals 119
+17 + 8	17 plus 8 equals 25
+17 * 8	17 times 8 equals 136
+17 + 9	17 plus 9 equals 26
+17 * 9	17 times 9 equals 153
+17 + 10	17 plus 10 equals 27
+17 * 10	17 times 10 equals 170
+17 + 11	17 plus 11 equals 28
+17 * 11	17 times 11 equals 187
+17 + 12	17 plus 12 equals 29
+17 * 12	17 times 12 equals 204
+18 + 2	18 plus 2 equals 20
+18 * 2	18 times 2 equals 36
+18 + 3	18 plus 3 equals 21
+18 * 3	18 times 3 equals 54
+18 + 4	18 plus 4 equals 22
+18 * 4	18 times 4 equals 72
+18 + 5	18 plus 5 equals 23
+18 * 5	18 times 5 equals 90
+18 + 6	18 plus 6 equals 24
+18 * 6	18 times 6 equals 108
+18 + 7	18 plus 7 equals 25
+18 * 7	18 times 7 equals 126
+18 + 8	18 plus 8 equals 26
+18 * 8	18 times 8 equals 144
+18 + 9	18 plus 9 equals 27
+18 * 9	18 times 9 equals 162
+18 + 10	18 plus 10 equals 28
+18 * 10	18 times 10 equals 180
+18 + 11	18 plus 11 equals 29
+18 * 11	18 times 11 equals 198
+18 + 12	18 plus 12 equals 30
+18 * 12	18 times 12 equals 216
+19 + 2	19 plus 2 equals 21
+19 * 2	19 times 2 equals 38
+19 + 3	19 plus 3 equals 22
+19 * 3	19 times 3 equals 57
+19 + 4	19 plus 4 equals 23
+19 * 4	19 times 4 equals 76
+19 + 5	19 plus 5 equals 24
+19 * 5	19 times 5 equals 95
+19 + 6	19 plus 6 equals 25
+19 * 6	19 times 6 equals 114
+19 + 7	19 plus 7 equals 26
+19 * 7	19 times 7 equals 133
+19 + 8	19 plus 8 equals 27
+19 * 8	19 times 8 equals 152
+19 + 9	19 plus 9 equals 28
+19 * 9	19 times 9 equals 171
+19 + 10	19 plus 10 equals 29
+19 * 10	19 times 10 equals 190
+19 + 11	19 plus 11 equals 30
+19 * 11	19 times 11 equals 209
+19 + 12	19 plus 12 equals 31
+19 * 12	19 times 12 equals 228
+20 + 2	20 plus 2 equals 22
+20 * 2	20 times 2 equals 40
+20 + 3	20 plus 3 equals 23
+20 * 3	20 times 3 equals 60
+20 + 4	20 plus 4 equals 24
+20 * 4	20 times 4 equals 80
+20 + 5	20 plus 5 equals 25
+20 * 5	20 times 5 equals 100
+20 + 6	20 plus 6 equals 26
+20 * 6	20 times 6 equals 120
+20 + 7	20 plus 7 equals 27
+20 * 7	20 times 7 equals 140
+20 + 8	20 plus 8 equals 28
+20 * 8	20 times 8 equals 160
+20 + 9	20 plus 9 equals 29
+20 * 9	20 times 9 equals 180
+20 + 10	20 plus 10 equals 30
+20 * 10	20 times 10 equals 200
+20 + 11	20 plus 11 equals 31
+20 * 11	20 times 11 equals 220
+20 + 12	20 plus 12 equals 32
+20 * 12	20 times 12 equals 240
+20 - 2	20 minus 2 equals 18
+20 - 4	20 minus 4 equals 16
+20 - 5	20 minus 5 equals 15
+20 - 10	20 minus 10 equals 10
+20 - 20	20 minus 20 equals 0
+30 - 2	30 minus 2 equals 28
+30 - 4	30 minus 4 equals 26
+30 - 5	30 minus 5 equals 25
+30 - 10	30 minus 10 equals 20
+30 - 20	30 minus 20 equals 10
+30 - 25	30 minus 25 equals 5
+40 - 2	40 minus 2 equals 38
+40 - 4	40 minus 4 equals 36
+40 - 5	40 minus 5 equals 35
+40 - 10	40 minus 10 equals 30
+40 - 20	40 minus 20 equals 20
+40 - 25	40 minus 25 equals 15
+50 - 2	50 minus 2 equals 48
+50 - 4	50 minus 4 equals 46
+50 - 5	50 minus 5 equals 45
+50 - 10	50 minus 10 equals 40
+50 - 20	50 minus 20 equals 30
+50 - 25	50 minus 25 equals 25
+50 - 50	50 minus 50 equals 0
+60 - 2	60 minus 2 equals 58
+60 - 4	60 minus 4 equals 56
+60 - 5	60 minus 5 equals 55
+60 - 10	60 minus 10 equals 50
+60 - 20	60 minus 20 equals 40
+60 - 25	60 minus 25 equals 35
+60 - 50	60 minus 50 equals 10
+70 - 2	70 minus 2 equals 68
+70 - 4	70 minus 4 equals 66
+70 - 5	70 minus 5 equals 65
+70 - 10	70 minus 10 equals 60
+70 - 20	70 minus 20 equals 50
+70 - 25	70 minus 25 equals 45
+70 - 50	70 minus 50 equals 20
+80 - 2	80 minus 2 equals 78
+80 - 4	80 minus 4 equals 76
+80 - 5	80 minus 5 equals 75
+80 - 10	80 minus 10 equals 70
+80 - 20	80 minus 20 equals 60
+80 - 25	80 minus 25 equals 55
+80 - 50	80 minus 50 equals 30
+90 - 2	90 minus 2 equals 88
+90 - 4	90 minus 4 equals 86
+90 - 5	90 minus 5 equals 85
+90 - 10	90 minus 10 equals 80
+90 - 20	90 minus 20 equals 70
+90 - 25	90 minus 25 equals 65
+90 - 50	90 minus 50 equals 40
+100 - 2	100 minus 2 equals 98
+100 - 4	100 minus 4 equals 96
+100 - 5	100 minus 5 equals 95
+100 - 10	100 minus 10 equals 90
+100 - 20	100 minus 20 equals 80
+100 - 25	100 minus 25 equals 75
+100 - 50	100 minus 50 equals 50
+10% of 40	10 percent of 40 equals 4
+10% of 80	10 percent of 80 equals 8
+10% of 100	10 percent of 100 equals 10
+10% of 200	10 percent of 200 equals 20
+10% of 400	10 percent of 400 equals 40
+20% of 40	20 percent of 40 equals 8
+20% of 80	20 percent of 80 equals 16
+20% of 100	20 percent of 100 equals 20
+20% of 200	20 percent of 200 equals 40
+20% of 400	20 percent of 400 equals 80
+25% of 40	25 percent of 40 equals 10
+25% of 80	25 percent of 80 equals 20
+25% of 100	25 percent of 100 equals 25
+25% of 200	25 percent of 200 equals 50
+25% of 400	25 percent of 400 equals 100
+50% of 40	50 percent of 40 equals 20
+50% of 80	50 percent of 80 equals 40
+50% of 100	50 percent of 100 equals 50
+50% of 200	50 percent of 200 equals 100
+50% of 400	50 percent of 400 equals 200
+75% of 40	75 percent of 40 equals 30
+75% of 80	75 percent of 80 equals 60
+75% of 100	75 percent of 100 equals 75
+75% of 200	75 percent of 200 equals 150
+75% of 400	75 percent of 400 equals 300
+100% of 40	100 percent of 40 equals 40
+100% of 80	100 percent of 80 equals 80
+100% of 100	100 percent of 100 equals 100
+100% of 200	100 percent of 200 equals 200
+100% of 400	100 percent of 400 equals 400

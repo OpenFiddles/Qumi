@@ -444,7 +444,60 @@ starter subsets, not "huge" datasets yet.
   the `tls` build; token only from `HF_TOKEN` env if you supply
   one, never stored), and `.quChunk` chunk compress/decompress
   (independent chunks; RLE only wins on repetitive data, stored
-  fallback otherwise). **Full llama/GGUF inference is NOT
-  implemented** — Qumi never fakes replies from a model file.
+  fallback otherwise). Tiny pure-Rust llama inference exists for
+  small F32/F16 GGUF only (see Dec 26 section) — quantized/big
+  models are honestly refused, never faked.
 - Portable desktop: if `qq.data/` exists beside the exe (or you pass
   `--portable`), she lives there. Explicit `--data-dir` still wins.
+
+## Dec 26 plan slice (multi-chunk replies, think, streaming, Option C)
+
+- **One-word fix:** generation confidence is calibrated against the
+  top rivals + absolute strength, not share-of-all-candidates (which
+  collapsed to ~0 with thousands of associations, stopping her after
+  one chunk like "the"). Continuation gates by reply length, a
+  lookahead that self-corrects away from dead-end chunks, loop/
+  trigram-repeat stopping, numeric-register matching.
+- **Advanced thinking:** labeled `[fact]/[guess]/[step]/[check]/
+  [correction]` lines inside `<|think_s>…<|think_e>`.
+  `qq say --think "..."`, talk-mode `/think`. **Math by thought:**
+  arithmetic (symbols or words) is detected, reasoned and
+  recomputed in the think block, then answered computed — a
+  calculation, not a canned line. Non-math chat is not hijacked.
+- **Live streaming:** `qq say --stream "..."` (NDJSON think/token/
+  done lines) and `POST /api/say/stream` (chunked NDJSON, flushed
+  per token); the dashboard chat renders think + tokens live.
+- **Tiny database:** `qq/data/` expanded (english ~1219 definition
+  rows, Y/N ~403 valence words, math ~959 rows, conversation ~89
+  user:/qumi: pairs as data) with provenance in `qq/data/README.md`,
+  including why a 200M-param website-scraped model is skipped
+  (ToS/robots/copyright + compute + it would replace her learned
+  brain with copied weights). `qq datasets conversation|all`.
+- **Option C alongside:** `qq config model-mode alongside`,
+  `qq model select <name>`, `qq model vocab <file|name>`,
+  `qq model generate <name|file.gguf> "prompt" [--max N]` — a tiny
+  pure-Rust llama forward pass (RMSNorm/RoPE/GQA/SwiGLU, KV cache,
+  greedy decode, streamed) for **small F32/F16 llama GGUF only**
+  (dim ≤512, layers ≤8, vocab ≤32768). Quantized (Q4/Q8/K/IQ),
+  oversized, or non-llama models are refused with the reason named.
+  In serve/dashboard the model's reply is a separate labeled field,
+  never merged into Qumi's own reply.
+- **HF datasets:** `qq train --hf-dataset <owner/name> <file>
+  [--epochs N]` downloads (32 MiB cap, `HF_TOKEN` env only, HTTPS
+  in the `tls` build) into `qq.agent/datasets/`, extracts
+  instruction pairs or text from txt/md/json/jsonl/csv/tsv, trains.
+- **Settings:** `qq config [show|threads <all|auto|N>|server
+  <local|lan>|token <on|off|rotate|show>|model-mode …|model …]`;
+  dashboard Settings mirrors it. Threads default to all cores;
+  training chunking fans out across them (`qq train --threads`),
+  learning stays sequential so turn order is preserved.
+  `qq serve [--local|--lan] [--token|--no-token]` overrides config.
+- **Sessions/QBits:** recent-chat click actually restores the chat
+  (`GET /api/sessions/<id>`, appends continue there), `+ New chat`,
+  talk-mode `/restore <id>`; `POST /api/qbits` creates a QBit
+  (still opt-in gated, 403 with instructions when disabled).
+- **Media hooks (honest):** `qq create image|audio|video [prompt]
+  [--out path]` writes real PPM/WAV/animated-GIF artifacts from her
+  learned chunk walk; `qq media train image|audio|video <file>`
+  learns fact chunks from a file. These are chunk-walk renders,
+  **not** diffusion/video/voice models.

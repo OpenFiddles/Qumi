@@ -38,6 +38,11 @@ pub struct TrainLimits {
     /// 0 = no limit. RSS cap in MB (where /proc is available).
     pub max_rss_mb: u64,
     pub checkpoint_every_sentences: usize,
+    /// Worker threads for parallel sentence chunking (config
+    /// cpu_threads; "all" = every core). Learning itself stays
+    /// sequential in order — turn links depend on order — but
+    /// chunking (the CPU-heavy preprocessing) fans out.
+    pub threads: usize,
 }
 
 impl Default for TrainLimits {
@@ -54,6 +59,7 @@ impl Default for TrainLimits {
             max_chunks_learned: 80_000,
             max_rss_mb: 256,
             checkpoint_every_sentences: 200,
+            threads: crate::config::available_cores(),
         }
     }
 }
@@ -84,6 +90,7 @@ impl TrainLimits {
         if let Some(v) = get("train_checkpoint_every") {
             limits.checkpoint_every_sentences = (v as usize).max(1);
         }
+        limits.threads = crate::config::resolve_threads(store);
         limits
     }
 
@@ -110,6 +117,9 @@ impl TrainLimits {
             self.max_chunks_per_sec = d.max_chunks_per_sec;
         }
         self.checkpoint_every_sentences = self.checkpoint_every_sentences.clamp(20, 500);
+        // All cores the user asked for, capped so a phone doesn't
+        // thrash itself swapping thread stacks.
+        self.threads = self.threads.clamp(1, 16);
         self
     }
 }
@@ -289,6 +299,111 @@ fn split_sentences(block: &str, carry: &mut String, out: &mut Vec<String>) {
     }
 }
 
+/// Chunk sentences in parallel across `threads` workers, keeping
+/// order. Deterministic output regardless of thread count.
+pub fn parallel_chunk_sentences(sentences: &[String], threads: usize) -> Vec<Vec<String>> {
+    let threads = threads.clamp(1, 64).min(sentences.len().max(1));
+    if threads <= 1 || sentences.len() < 8 {
+        return sentences.iter().map(|s| chunk(s)).collect();
+    }
+    let chunk_size = sentences.len().div_ceil(threads);
+    let parts: Vec<&[String]> = sentences.chunks(chunk_size).collect();
+    let results: Vec<Vec<Vec<String>>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = parts
+            .iter()
+            .map(|part| {
+                scope.spawn(move || part.iter().map(|s| chunk(s)).collect::<Vec<_>>())
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_default())
+            .collect()
+    });
+    results.into_iter().flatten().collect()
+}
+
+/// Convert a downloaded dataset file's text into trainable text.
+/// JSONL/JSON rows: extract text/content fields, or
+/// instruction+output / question+answer / prompt+completion as
+/// user:/qumi: pairs. CSV/TSV: keep cell text. Plain text passes
+/// through. Returns (text, is_pairs).
+pub fn dataset_text_to_trainable(raw: &str, filename: &str) -> (String, bool) {
+    let lower = filename.to_ascii_lowercase();
+    if lower.ends_with(".jsonl") || lower.ends_with(".json") {
+        let mut pairs = String::new();
+        let mut texts = String::new();
+        for line in raw.lines() {
+            let line = line.trim().trim_start_matches('[').trim_end_matches(']').trim_end_matches(',');
+            if line.is_empty() || !line.starts_with('{') {
+                continue;
+            }
+            let field = |keys: &[&str]| -> Option<String> {
+                keys.iter().find_map(|k| json_string_field(line, k))
+            };
+            if let (Some(user), Some(answer)) = (
+                field(&["instruction", "question", "prompt", "user", "input"]),
+                field(&["output", "answer", "completion", "response", "qumi"]),
+            ) {
+                pairs.push_str(&format!("user: {user}\nqumi: {answer}\n"));
+            } else if let Some(text) = field(&["text", "content", "sentence", "body"]) {
+                texts.push_str(&text);
+                texts.push('\n');
+            }
+        }
+        if !pairs.is_empty() {
+            return (pairs, true);
+        }
+        if !texts.is_empty() {
+            return (texts, false);
+        }
+        return (String::new(), false);
+    }
+    if lower.ends_with(".csv") || lower.ends_with(".tsv") {
+        let sep = if lower.ends_with(".tsv") { '\t' } else { ',' };
+        let text = raw
+            .lines()
+            .skip(1) // header row
+            .map(|l| l.split(sep).collect::<Vec<_>>().join(" "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        return (text, false);
+    }
+    (raw.to_string(), false)
+}
+
+/// Extract one JSON string field value (handles common escapes).
+fn json_string_field(line: &str, key: &str) -> Option<String> {
+    let pat = format!("\"{key}\"");
+    let rest = line.split(&pat).nth(1)?;
+    let rest = rest.trim_start().strip_prefix(':')?.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => match chars.next()? {
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                'r' => out.push('\r'),
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                '/' => out.push('/'),
+                'u' => {
+                    let hex: String = chars.by_ref().take(4).collect();
+                    if let Some(ch) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                        out.push(ch);
+                    }
+                }
+                other => out.push(other),
+            },
+            c => out.push(c),
+        }
+    }
+    None
+}
+
 /// Core streaming trainer over any reader. `bytes_total`/`start_offset`
 /// are for progress + resume accounting. Cancel via flag or cancel file.
 #[allow(clippy::too_many_arguments)]
@@ -376,8 +491,8 @@ pub fn train_reader<R: Read>(
         let mut sentences = Vec::new();
         split_sentences(&text, &mut carry, &mut sentences);
 
-        for sentence in sentences {
-            let mut chunks = chunk(&sentence);
+        let sentence_chunks = parallel_chunk_sentences(&sentences, limits.threads);
+        for (sentence, mut chunks) in sentences.into_iter().zip(sentence_chunks) {
             chunks.truncate(512); // one monster line can't blow her up
             if chunks.is_empty() {
                 continue;
@@ -882,4 +997,39 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn parallel_chunking_matches_sequential_and_uses_threads() {
+        let sentences: Vec<String> = (0..64)
+            .map(|i| format!("the cat{i} sleeps warm today number{i}"))
+            .collect();
+        let one = parallel_chunk_sentences(&sentences, 1);
+        let many = parallel_chunk_sentences(&sentences, 8);
+        assert_eq!(one, many, "order + content identical at any thread count");
+        assert_eq!(many.len(), 64);
+        let mut limits = TrainLimits::default();
+        limits.threads = 64;
+        assert!(limits.phone_safe().threads <= 16);
+    }
+
+    #[test]
+    fn hf_dataset_text_extraction_jsonl_pairs_and_text() {
+        let jsonl = "{\"instruction\":\"what color is the sky\",\"output\":\"sky is blue\"}\n\
+                     {\"text\":\"the cat sleeps warm\"}\n";
+        let (text, is_pairs) = dataset_text_to_trainable(jsonl, "train.jsonl");
+        assert!(is_pairs);
+        assert!(text.contains("user: what color is the sky"), "{text}");
+        assert!(text.contains("qumi: sky is blue"), "{text}");
+
+        let (text, is_pairs) =
+            dataset_text_to_trainable("{\"text\":\"apple is red\\nsweet\"}\n", "data.jsonl");
+        assert!(!is_pairs);
+        assert!(text.contains("apple is red"), "{text}");
+
+        let (text, _) = dataset_text_to_trainable("a,b\nhello,world\n", "data.csv");
+        assert!(text.contains("hello world"), "{text}");
+        let (text, is_pairs) = dataset_text_to_trainable("plain text here", "notes.txt");
+        assert_eq!(text, "plain text here");
+        assert!(!is_pairs);
+    }
+
 }
