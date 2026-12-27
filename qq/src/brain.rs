@@ -168,7 +168,10 @@ pub struct Brain {
     pub confidence_log: Vec<f32>,
     /// Why the last reply was generated / echoed / withheld (debug UI).
     pub last_reply_reason: String,
-    pub last_echo: bool,
+    /// Whether her last reply was echo babble (true) or generated /
+    /// quiet (false). None = not recorded yet (newborn, or an older
+    /// brain from before this fact was persisted) — never guessed.
+    pub last_echo: Option<bool>,
     /// Previous user prompt, for conversational turn learning.
     pub last_prompt: Vec<String>,
     /// Think steps from her most recent generation.
@@ -840,6 +843,44 @@ impl Brain {
         out
     }
 
+    /// `qq play echo-or-new [echo|new]`: a tiny guessing game over
+    /// her last reply. Without a guess it shows only her fragment
+    /// and how to guess; with one it reveals the recorded echo fact
+    /// plus what she heard, as labeled facts. Read-only: guessing
+    /// teaches and changes nothing (yes/no in talk is the teaching
+    /// path), and an unrecorded echo fact says so instead of
+    /// dressing a guess up as her history. No scripted lines.
+    pub fn echo_or_new(&self, guess: Option<bool>) -> String {
+        if self.last_path.is_empty() {
+            return "  none yet — she has not replied yet (talk to her first: qq say \"...\", then play)\n".to_string();
+        }
+        let Some(echo) = self.last_echo else {
+            return "  not recorded — this brain's last reply predates the echo fact, so no answer is invented (talk to her once, then play)\n".to_string();
+        };
+        let mut out = String::new();
+        out.push_str(&format!("  [Qumi fragment] {}\n", self.last_path.join(" ")));
+        match guess {
+            None => {
+                out.push_str("  [facts] echo (she babbled back sounds she just heard) or new (generated from her links)?\n");
+                out.push_str("  [facts] guess: qq play echo-or-new echo   or   qq play echo-or-new new\n");
+            }
+            Some(g) => {
+                out.push_str(&format!(
+                    "  [facts] she heard: {}\n",
+                    if self.last_prompt.is_empty() { "(no prompt recorded)".to_string() } else { self.last_prompt.join(" ") }
+                ));
+                out.push_str(&format!(
+                    "  [facts] answer: {} — your guess ({}) {}\n",
+                    if echo { "echo" } else { "new" },
+                    if g { "echo" } else { "new" },
+                    if g == echo { "matched" } else { "did not match" }
+                ));
+                out.push_str("  [facts] guessing taught and changed nothing; yes/no while talking is how she learns.\n");
+            }
+        }
+        out
+    }
+
     /// `qq say --dry-run "..."`: preview one conversational turn on
     /// a clone of her brain and report labeled-fact differences —
     /// reply she would give, new chunks, new/changed links — while
@@ -1212,7 +1253,7 @@ impl Brain {
             for line in &solution.think {
                 on_event(GenEvent::ThinkLine(line.clone()));
             }
-            self.last_echo = false;
+            self.last_echo = Some(false);
             self.last_confidence = if solution.value.is_finite() { 1.0 } else { 0.0 };
             self.last_reply_reason = format!(
                 "math by thought: computed {} and checked it in the think block",
@@ -1325,7 +1366,7 @@ impl Brain {
             }
         }
 
-        self.last_echo = false;
+        self.last_echo = Some(false);
         self.last_reply_reason = String::new();
         if known_count == 0 {
             // She knows none of these chunks yet: babble = echo what she
@@ -1341,7 +1382,7 @@ impl Brain {
                 path.push(chunk.clone());
             }
             self.last_confidence = 0.0;
-            self.last_echo = true;
+            self.last_echo = Some(true);
             self.last_reply_reason =
                 "echo: truly unknown chunks, newborn babble".to_string();
             self.last_path = path.clone();
@@ -1961,6 +2002,32 @@ mod tests {
     }
 
     #[test]
+    fn echo_or_new_game_honest_and_read_only() {
+        let mut brain = Brain::newborn(11);
+        // No reply yet, and older-brain unrecorded fact: honest gaps.
+        assert!(brain.echo_or_new(None).contains("none yet"));
+        brain.last_prompt = vec!["zebra".into()];
+        brain.last_path = vec!["zebra".into()];
+        assert!(brain.echo_or_new(Some(true)).contains("not recorded"));
+        // Recorded echo: prompt hidden until the guess, then facts.
+        brain.last_echo = Some(true);
+        let ask = brain.echo_or_new(None);
+        assert!(ask.contains("[Qumi fragment] zebra"), "{ask}");
+        assert!(ask.contains("qq play echo-or-new echo"), "{ask}");
+        let edges_before = brain.edges.len();
+        let hit = brain.echo_or_new(Some(true));
+        assert!(hit.contains("she heard: zebra"), "{hit}");
+        assert!(hit.contains("answer: echo"), "{hit}");
+        assert!(hit.contains("matched"), "{hit}");
+        assert!(brain.echo_or_new(Some(false)).contains("did not match"));
+        // Generated reply answers "new"; guessing changed nothing.
+        brain.last_echo = Some(false);
+        assert!(brain.echo_or_new(Some(false)).contains("answer: new"));
+        assert_eq!(brain.edges.len(), edges_before);
+        assert_eq!(brain.last_path, vec!["zebra".to_string()]);
+    }
+
+    #[test]
     fn why_last_facts_weakest_and_honest_gaps() {
         let mut brain = Brain::newborn(11);
         // No reply yet: honest gap, nothing invented.
@@ -2161,7 +2228,7 @@ mod tests {
         brain.learn_turn(&chunk("sup"), &chunk("hey there"), "turn:train");
         let out = brain.respond_to(&chunk("hi"), "serve");
         assert!(out.contains(&"hello".to_string()), "hi -> {out:?} reason {}", brain.last_reply_reason);
-        assert!(!brain.last_echo);
+        assert_eq!(brain.last_echo, Some(false));
         let out = brain.respond_to(&chunk("what's new"), "serve");
         assert_ne!(out, vec!["new".to_string()], "what's new echoed: {out:?}");
         assert!(out.iter().any(|c| ["not","much","today"].contains(&c.as_str())), "{out:?}");
@@ -2175,12 +2242,12 @@ mod tests {
         brain.learn(&chunk("zebra"));
         let out = brain.respond_to(&chunk("zebra"), "serve");
         assert!(out.is_empty(), "known chunk must not parrot: {out:?}");
-        assert!(!brain.last_echo);
+        assert_eq!(brain.last_echo, Some(false));
         assert!(brain.last_reply_reason.contains("not echoing"), "{}", brain.last_reply_reason);
         // Truly unknown still babbles honestly.
         let out = brain.generate(&chunk("quasar"), 6, |_| {});
         assert_eq!(out, vec!["quasar".to_string()]);
-        assert!(brain.last_echo);
+        assert_eq!(brain.last_echo, Some(true));
     }
 
     #[test]
@@ -2195,7 +2262,7 @@ mod tests {
         assert!(brain.nodes.len() >= 99, "chunks {}", brain.nodes.len());
         let out = brain.respond_to(&chunk("topich"), "serve");
         assert!(out.iter().any(|c| c.contains("brighth") || c.contains("glowsh")), "{out:?}");
-        assert!(!brain.last_echo);
+        assert_eq!(brain.last_echo, Some(false));
     }
 
     #[test]

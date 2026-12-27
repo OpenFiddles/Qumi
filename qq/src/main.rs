@@ -351,6 +351,20 @@ fn real_main() {
                 println!("usage: qq why --last  labeled facts behind her last reply, read-only");
             }
         }
+        "play" => {
+            // Read-only game over her last reply: load, report,
+            // save nothing. Guessing teaches/changes nothing.
+            let brain = load_brain(&store);
+            match (args.get(1).map(|s| s.as_str()), args.get(2).map(|s| s.as_str())) {
+                (Some("echo-or-new"), None) => {
+                    println!("{SKY}echo or new?{RESET} {DIM}([Qumi fragment] + [facts], read-only — guessing teaches nothing){RESET}");
+                    print!("{}", brain.echo_or_new(None));
+                }
+                (Some("echo-or-new"), Some("echo")) => print!("{}", brain.echo_or_new(Some(true))),
+                (Some("echo-or-new"), Some("new")) => print!("{}", brain.echo_or_new(Some(false))),
+                _ => println!("usage: qq play echo-or-new [echo|new]  guess whether her last reply was echo babble or generated, read-only"),
+            }
+        }
         "completions" => {
             // Prints a script only: no brain born/loaded/taught/saved,
             // and qq never edits her shell files — installing is her choice.
@@ -453,6 +467,7 @@ fn real_main() {
             println!("  qq chunks --sleepy [--limit N]  coldest chunks, read-only (reteach favorites; never auto-pruned)");
             println!("  qq chunks --neighbors <word> [--limit N]  strongest links of one chunk, read-only");
             println!("  qq why --last     labeled facts behind her last reply, read-only (weakest link flagged)");
+            println!("  qq play echo-or-new [echo|new]  guess echo babble vs generated last reply, read-only");
             println!("  qq eval           growth test on a sandbox copy (never pollutes her memory)");
             println!("  qq learn-repo <path>  learn code+docs patterns from a local repo (capped, .git skipped)");
             println!("  qq ask-tool <name> \"...\"  ask a registered tool (Buffy/ChatGPT entry), learn from answer");

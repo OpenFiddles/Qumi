@@ -422,7 +422,7 @@ pub fn say_stream<F: FnMut(&str)>(
         json_escape(&think_block),
         thought,
         guard.brain.last_confidence,
-        guard.brain.last_echo,
+        guard.brain.last_echo.unwrap_or(false),
         json_escape(&guard.brain.last_reply_reason),
         guard.brain.mood,
         guard.brain.curiosity,

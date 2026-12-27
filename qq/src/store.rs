@@ -202,7 +202,7 @@ impl Store {
         write_atomic(&self.file(".quKnowledge"), &knowledge)?;
 
         let mut math = format!(
-            "last_path={}\nlast_sequence={}\nlast_prompt={}\n",
+            "last_path={}\nlast_sequence={}\nlast_prompt={}\n{}",
             brain
                 .last_path
                 .iter()
@@ -220,7 +220,13 @@ impl Store {
                 .iter()
                 .map(|c| esc(c))
                 .collect::<Vec<_>>()
-                .join(" ")
+                .join(" "),
+            // Only written once recorded; older brains load as None.
+            match brain.last_echo {
+                Some(true) => "last_echo=1\n",
+                Some(false) => "last_echo=0\n",
+                None => "",
+            }
         );
         for src in &brain.sources {
             math.push_str(&format!("source={}\n", esc(src)));
@@ -643,6 +649,12 @@ impl Store {
                     brain.last_prompt = v.split_whitespace().map(unesc).collect();
                 } else if let Some(v) = line.strip_prefix("last_path=") {
                     brain.last_path = v.split_whitespace().map(unesc).collect();
+                } else if let Some(v) = line.strip_prefix("last_echo=") {
+                    brain.last_echo = match v.trim() {
+                        "1" => Some(true),
+                        "0" => Some(false),
+                        _ => None,
+                    };
                 } else if let Some(v) = line.strip_prefix("episode=") {
                     let parts: Vec<&str> = v.split('\t').collect();
                     if parts.len() == 3 {
