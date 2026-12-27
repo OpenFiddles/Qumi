@@ -167,3 +167,74 @@ shell loads them and falls back to chat with a plain toast on 404.
   no release key. Phone-untested (TCL K33): drawer, dynamic color,
   LAN token flow, permission flows, icon masking all need on-device
   verification.
+
+## v0.8.0 maximum native + minimum (2026-12-26)
+
+Alyshia's Dec 26 plan, Android side. The WebView main UI and its
+huge header are gone.
+
+- **Compose Material 3 / Material You** (`compose/`): official
+  setup per developer.android.com/develop/ui/compose/
+  designsystems/material3 + m3.material.io — Compose BOM
+  2025.09.01, material3, `dynamicLight/DarkColorScheme` on
+  Android 12+, Ember baby-sky/soft-orange fallback, purple/blue
+  stars sleep scheme. Slim TopAppBar, ModalNavigationDrawer
+  (recent chats + QBits), NavigationBar portrait /
+  NavigationRail landscape-wide, streaming chat bubbles.
+- **Java fallback** (this folder, `build-apk.sh`): same native UI
+  shape without Gradle — slim 52dp bar, bottom nav / rail,
+  drawer, Live/QBits pages, sleep stars. Always buildable with
+  aapt2+javac+d8. Shared core: `QumiServer`, `QumiApi`,
+  `ChatStore`, `PermissionCatalog`, `SettingsExtra`.
+- **Chat session restore fixed:** transcripts persist to
+  `files/chat-ui-v1.json` (outside her brain dir) on every
+  message and restore on launch; recent chats in the drawer.
+- **Streaming:** client tries `POST /api/say/stream` (SSE/NDJSON
+  tokens) first; older qq builds lack it, so it
+  falls back to `/api/say` and reveals tokens locally — labeled
+  in the status line, never faked as live streaming.
+- **QBits menu:** create (name + optional seed topic, via
+  `qq qbit spawn`, opt-in gate in qq) and open/talk, in drawer
+  and QBits page.
+- **Settings:** server token show/copy/rotate (restart = new
+  token, old links die)/LAN-off with warnings (no unsafe
+  LAN-without-token mode); appearance system/light/dark +
+  Material You/Ember/Sky/Grape/Mint; CPU cores choice
+  (`QQ_CPU_CORES` env); bundled-tools choice (ffmpeg/browser/
+  node not bundled yet — labeled; Termux detected); deep-hidden
+  ADB/wireless/Shizuku pairing section (7 taps on version;
+  instructions + system-settings intents + pairing-code note;
+  Qumi never bypasses pairing).
+- **New permissions, all off-by-default warned stubs**
+  (`PermissionCatalog`): email (intent-only, no Android
+  permission exists), Android Auto/car, body sensors + physical
+  activity (teen+ age-gate note), draw-over-apps, modes/DND,
+  media output, PiP (manifest-declared), premium SMS
+  (declare-only, never sent, not even requested from the stub),
+  install-unknown-apps (Android confirmation only), exact
+  alarms, full-screen notifications, Wi-Fi/nearby. Premium SMS
+  and VR helper were cut as pointless for an assistant.
+  **Ignore-warnings consent:** 10 escalating dialogs per
+  permission, then locked-enabled — but the feature runs only
+  if Android actually granted it; denial stays off.
+- **Minimum edition:** `../android-minimum` — separate WebView
+  full-featured app, own package, minSdk 26 (libqq floor,
+  documented).
+- Install-over: same package + debug signature, versionCode 8.
+  Brain in app storage untouched. Phone-untested (TCL K33)
+  until Alyshia installs it.
+
+- **Permission → assistant feature mapping** (every permission
+  must name its feature; shown in Settings under each entry):
+  screen streaming/MediaProjection → she sees your screen with
+  per-session consent and helps (consent flow only, encoder not
+  built, no frames captured); notifications → nudges/alerts;
+  files/photos → learn/look on tap; mic → voice input on tap;
+  camera → vision on tap; draw-over → floating bubble assistant;
+  PiP → mini assistant window; alarms → reminders; Wi-Fi/host →
+  LAN dashboard hosting; email → draft in your mail app; car →
+  Android Auto driving assistant; body sensors/activity →
+  health/movement context (teen+); modes → Focus/DND respect;
+  media output → voice routing; install apps → her own updates
+  via Android installer; full-screen → urgent alerts only.
+  All off-by-default, warned, denial = feature off.

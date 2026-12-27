@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.openfiddles.qumi.minimum"
+    android:versionCode="8"
+    android:versionName="0.8.0">
+    <!-- Minimum edition: only what the WebView shell needs.
+         INTERNET is for her localhost server + URLs her person
+         gives her to scrape; cleartext only to 127.0.0.1. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- minSdk 26 floor = libqq.so API-26 NDK build. Java is
+         API-24-ready; see README for the libqq-minimum path. -->
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+    <application
+        android:label="Qumi Minimum"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:extractNativeLibs="true"
+        android:hardwareAccelerated="true"
+        android:allowBackup="true">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

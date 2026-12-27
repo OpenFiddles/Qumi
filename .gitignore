@@ -18,3 +18,11 @@ android/debug.keystore
 *.keystore
 *.so
 device.json
+
+dashboard/target/
+android/compose/.gradle/
+android/compose/app/build/
+android/compose/build/
+android-minimum/build/
+android-minimum/out/
+android/app/lib/

@@ -4,12 +4,12 @@ import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.os.Build;
 
-/** Native-shell appearance. Honest scope: this themes the native
- *  Android shell (top bar, drawer, splash, Settings) with Material 3
- *  dynamic color on Android 12+ (system_accent1 palette, no extra
- *  dependency) or a chosen accent. The chat itself is still the
- *  Rust-served WebView page; its appearance is server-side. Solid
- *  Ember colors only — no liquid glass on phone. */
+/** Native appearance (v0.8): the whole main UI is native now
+ *  (Compose Material 3 / Material You, or this Java fallback with
+ *  the same palette). Dynamic color on Android 12+ via the
+ *  system_accent1 palette, else Ember baby-sky + softened orange.
+ *  Solid colors only — no liquid glass on phone. Sleep state gets
+ *  a purple/blue night palette with stars drawn by the UI. */
 public final class Appearance {
     private Appearance() {}
     public static SharedPreferences prefs(Context c) { return QumiService.prefs(c); }
@@ -46,9 +46,17 @@ public final class Appearance {
     public static int text(Context c) { return isDark(c) ? 0xFFF2F6FA : 0xFF1D2B3A; }
     public static int muted(Context c) { return isDark(c) ? 0xFFA9BCCB : 0xFF5F7488; }
     public static String describe(Context c) {
-        return "Native shell: " + mode(c) + " mode, accent " + accentName(c)
-            + (dynamicAvailable() ? " (Material You dynamic color available, Android 12+)"
-                                  : " (Material You needs Android 12+; using chosen accent)")
-            + ". Chat page itself is Rust-served WebView.";
+        return "Native Material 3: " + mode(c) + " mode, accent " + accentName(c)
+            + (dynamicAvailable() ? " (Material You dynamic color, Android 12+)"
+                                  : " (Material You needs Android 12+; Ember palette fallback)")
+            + ". No WebView in the main UI.";
+    }
+    // Sleep theme: deep purple/blue night (stars drawn by the UI).
+    public static int sleepBackground() { return 0xFF141033; }
+    public static int sleepSurface() { return 0xFF241B4D; }
+    public static int sleepAccent() { return 0xFF9D8CFF; }
+    public static int sleepText() { return 0xFFEDE9FF; }
+    public static boolean materialYou(Context c) {
+        return "dynamic".equals(accentName(c)) && dynamicAvailable();
     }
 }

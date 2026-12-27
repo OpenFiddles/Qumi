@@ -244,8 +244,10 @@ public class SettingsActivity extends Activity {
             build();
         });
 
+        new SettingsExtra(this, root, this::build).buildAll();
+
         title("About");
-        note("Qumi 0.7.0 · self-human-model · Rust brain on this phone only\n"
+        note("Qumi 0.8.0 · self-human-model · Rust brain on this phone only\n"
             + birthdayText());
         btn("Back to chat", this::finish);
     }
@@ -254,7 +256,9 @@ public class SettingsActivity extends Activity {
         title("Appearance");
         note(Appearance.describe(this)
             + " Solid Ember, no liquid glass on phone. "
-            + "Older Android keeps the WebView chat with this native shell around it.");
+            + "Material You = dynamic color from your wallpaper (Android 12+); "
+            + "otherwise the Ember baby-sky/soft-orange palette. Sleep turns "
+            + "the UI purple/blue with stars — she decides when.");
         for (String m : new String[]{"system", "light", "dark"})
             btn("Mode: " + m + (m.equals(Appearance.mode(this)) ? " (current)" : ""),
                 () -> { p.edit().putString("appearance_mode", m).apply(); recreate(); });
@@ -273,17 +277,16 @@ public class SettingsActivity extends Activity {
         toggle("LAN dashboard on (all addresses + token)",
             p.getBoolean("lan_enabled", true),
             v -> { p.edit().putBoolean("lan_enabled", v).apply(); build(); });
-        note("Dashboard URL: " + MainActivity.lanDashboardUrl(this));
+        note("Dashboard URL: " + QumiServer.lanDashboardUrl(this));
         btn("Copy dashboard URL", () -> {
             android.content.ClipboardManager cm =
                 getSystemService(android.content.ClipboardManager.class);
             if (cm != null) cm.setPrimaryClip(ClipData.newPlainText(
-                "Qumi dashboard", MainActivity.lanDashboardUrl(this)));
+                "Qumi dashboard", QumiServer.lanDashboardUrl(this)));
             toast("Dashboard URL copied");
         });
-        btn("Open dashboard here", () -> {
+        btn("Open Live page here (native)", () -> {
             Intent i = new Intent(this, MainActivity.class);
-            i.putExtra("route", "/dashboard");
             startActivity(i);
         });
     }
@@ -366,10 +369,10 @@ public class SettingsActivity extends Activity {
             warnThen("Read SMS",
                 "Qumi could read your text messages, including sign-in codes. Very sensitive.",
                 () -> requestPermissions(new String[]{Manifest.permission.READ_SMS}, 52)));
-        btn("SMS send (incl. premium): " + onOff(has(Manifest.permission.SEND_SMS)), () ->
-            warnThen("Send SMS / premium SMS",
-                "Qumi could send texts as you. Premium SMS can cost money; Android asks "
-                + "separately before premium messages, and this build never sends SMS by itself.",
+        btn("SMS send (assistant texts for you): " + onOff(has(Manifest.permission.SEND_SMS)), () ->
+            warnThen("Send SMS",
+                "Qumi could send texts as you, as your assistant. This build never "
+                + "sends SMS by itself — only a future explicit send action would.",
                 () -> requestPermissions(new String[]{Manifest.permission.SEND_SMS}, 53)));
         btn("Device admin: " + onOff(deviceAdminOn()), () ->
             warnThen("Device admin",
