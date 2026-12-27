@@ -66,7 +66,7 @@ import kotlinx.coroutines.launch
 import kotlin.random.Random
 
 /**
- * Qumi v0.8 — maximum native Android: Jetpack Compose Material 3 /
+ * Qumi v0.9 — maximum native Android: Jetpack Compose Material 3 /
  * Material You (official BOM + material3 + dynamic color), NO
  * WebView in the main UI, slim top bar (the old huge WebView
  * header is gone), bottom navigation in portrait and a
@@ -204,6 +204,15 @@ fun QumiApp(activity: MainActivity) {
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
                         }
                     }
+                    Text("Her windows", fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 4.dp))
+                    listOf("dreams" to "🌙 Dreams", "diary" to "📔 Diary",
+                           "train" to "🌱 Train", "live" to "💓 Live stats").forEach { (id, label) ->
+                        NavigationDrawerItem(
+                            label = { Text(label) }, selected = page == id,
+                            onClick = { scope.launch { drawerState.close() }; page = id },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+                    }
                     Text("QBits", fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 4.dp))
                     NavigationDrawerItem(
@@ -222,7 +231,8 @@ fun QumiApp(activity: MainActivity) {
                 Row(Modifier.fillMaxSize()) {
                     if (wide) {
                         NavigationRail {
-                            listOf("chat" to "💬", "live" to "💓",
+                            listOf("chat" to "💬", "live" to "💓", "dreams" to "🌙",
+                                   "diary" to "📔", "train" to "🌱",
                                    "qbits" to "🧩", "settings" to "⚙").forEach { (id, icon) ->
                                 NavigationRailItem(
                                     selected = page == id,
@@ -259,8 +269,9 @@ fun QumiApp(activity: MainActivity) {
                         bottomBar = {
                             if (!wide) {
                                 NavigationBar {
-                                    listOf("chat" to "💬", "live" to "💓",
-                                           "qbits" to "🧩", "settings" to "⚙").forEach { (id, icon) ->
+                                    listOf("chat" to "💬", "live" to "💓", "dreams" to "🌙",
+                                           "diary" to "📔", "train" to "🌱",
+                                           "settings" to "⚙").forEach { (id, icon) ->
                                         NavigationBarItem(
                                             selected = page == id,
                                             onClick = { page = id },
@@ -280,6 +291,9 @@ fun QumiApp(activity: MainActivity) {
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
                                 when (page) {
                                     "live" -> LivePage(activity)
+                                    "dreams" -> DreamsPage(activity)
+                                    "diary" -> DiaryPage(activity)
+                                    "train" -> TrainPage(activity)
                                     "qbits" -> QBitsPage(activity) { who ->
                                         val found = store.sessions().firstOrNull { it.target == who }
                                         if (found != null) loadSession(found) else newChat(who)

@@ -67,6 +67,21 @@ public final class QumiApi {
         return body.trim().isEmpty() ? new JSONObject() : new JSONObject(body);
     }
 
+    /** POST plain text (train). Returns JSON response. */
+    public static JSONObject postText(Context c, String path, String text)
+            throws Exception {
+        HttpURLConnection conn = conn(c, path, "POST");
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "text/plain");
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(text.getBytes("UTF-8"));
+        }
+        int code = conn.getResponseCode();
+        String body = read(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
+        if (code < 200 || code >= 300) throw new Exception("HTTP " + code + " " + path + ": " + body);
+        return body.trim().isEmpty() ? new JSONObject() : new JSONObject(body);
+    }
+
     private static String read(InputStream in) throws Exception {
         if (in == null) return "";
         StringBuilder sb = new StringBuilder();
