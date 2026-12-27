@@ -45,7 +45,7 @@ impl Store {
 
     /// `qq setup`: detect device, generate only what she needs. No bloat.
     pub fn setup(&self) -> std::io::Result<String> {
-        fs::create_dir_all(&self.dir)?;
+        create_private_dir_all(&self.dir)?;
         let cores = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(1);
@@ -72,8 +72,8 @@ impl Store {
             if self.birthday_unix().is_none() {
                 let birthday = crate::life::now_unix();
                 let existing = fs::read_to_string(self.file(".qumi")).unwrap_or_default();
-                let _ = fs::write(
-                    self.file(".qumi"),
+                let _ = write_private(
+                    &self.file(".qumi"),
                     format!("{existing}birthday_unix={birthday}\nbirthday={}\n", format_date(birthday)),
                 );
                 report.push_str(&format!("recorded her birthday: {}\n", format_date(birthday)));
@@ -85,15 +85,15 @@ impl Store {
 
         let brain = Brain::newborn(0x5155_4d49); // "QUMI"
         let birthday = crate::life::now_unix();
-        fs::write(
-            self.file(".qumi"),
+        write_private(
+            &self.file(".qumi"),
             format!(
                 "name=Qumi\nkind=self-human-model\nversion=0.4.0\nseed=positive-negative-words\nbirthday_unix={birthday}\nbirthday={}\n",
                 format_date(birthday)
             ),
         )?;
-        fs::write(
-            self.file(".qumi-config"),
+        write_private(
+            &self.file(".qumi-config"),
             format!(
                 "cores={cores}\ncontext_ram_percent=40\nweights_ram_percent=20\ncontext_budget_mb={}\nweights_budget_mb={}\nstorage_backed_warn=true\n",
                 context_mb.map(|v| v.to_string()).unwrap_or_else(|| "unknown".into()),
@@ -106,6 +106,8 @@ impl Store {
             self.dir.display()
         ));
         report.push_str("She starts knowing only weighted positive/negative words. Talk to her; she learns little by little.\n");
+        #[cfg(unix)]
+        report.push_str("Her new home and files are owner-only (0700/0600) — private by default.\n");
         report.push_str(&crate::agent::ensure_agent_layout(self)?);
         report.push_str(&self.generate_daemon_files()?);
         Ok(report)
@@ -116,7 +118,7 @@ impl Store {
     /// in the background deciding for herself. Her person installs
     /// them if they want; qq setup only writes the files.
     pub fn generate_daemon_files(&self) -> std::io::Result<String> {
-        fs::create_dir_all(&self.dir)?;
+        create_private_dir_all(&self.dir)?;
         let exe = std::env::current_exe()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|_| "qq".to_string());
@@ -149,7 +151,7 @@ impl Store {
     }
 
     pub fn save(&self, brain: &Brain) -> std::io::Result<()> {
-        fs::create_dir_all(&self.dir)?;
+        create_private_dir_all(&self.dir)?;
         let mut phonics = String::new();
         let mut nodes: Vec<_> = brain.nodes.iter().collect();
         nodes.sort_by(|a, b| a.0.cmp(b.0));
@@ -337,7 +339,7 @@ impl Store {
 
     /// Append a config line if not already present exactly.
     pub fn config_append(&self, line: &str) -> std::io::Result<()> {
-        fs::create_dir_all(&self.dir)?;
+        create_private_dir_all(&self.dir)?;
         let path = self.file(".qumi-config");
         let existing = fs::read_to_string(&path).unwrap_or_default();
         if existing.lines().any(|l| l == line) {
@@ -354,7 +356,7 @@ impl Store {
 
     /// Set/replace a key=value config line.
     pub fn config_set(&self, key: &str, value: &str) -> std::io::Result<()> {
-        fs::create_dir_all(&self.dir)?;
+        create_private_dir_all(&self.dir)?;
         let prefix = format!("{key}=");
         let mut lines: Vec<String> = self
             .config_lines()
@@ -378,7 +380,7 @@ impl Store {
             return Ok(());
         }
         let bak = self.dir.join("last-good");
-        fs::create_dir_all(&bak)?;
+        create_private_dir_all(&bak)?;
         for name in Self::CORE_FILES {
             let src = self.file(name);
             if src.exists() {
@@ -387,8 +389,8 @@ impl Store {
                 fs::rename(&tmp, bak.join(name))?;
             }
         }
-        let _ = fs::write(
-            bak.join("backup-unix.txt"),
+        let _ = write_private(
+            &bak.join("backup-unix.txt"),
             format!("{}\n", crate::life::now_unix()),
         );
         Ok(())
@@ -447,7 +449,7 @@ impl Store {
         // Keep the corrupt files for inspection, restore last-good.
         let stamp = crate::life::now_unix();
         let quarantine = self.dir.join(format!("corrupt-{stamp}"));
-        let _ = fs::create_dir_all(&quarantine);
+        let _ = create_private_dir_all(&quarantine);
         for name in Self::CORE_FILES {
             let cur = self.file(name);
             if cur.exists() {
@@ -465,7 +467,7 @@ impl Store {
             "recovered from last-good backup at unix {stamp}: problem was [{problem}]; restored {nodes} chunks / {assoc} associations; corrupt files kept in {}\n",
             quarantine.display()
         );
-        let _ = fs::write(self.file("recovery-report.txt"), &note);
+        let _ = write_private(&self.file("recovery-report.txt"), &note);
         Some(note)
     }
 
@@ -717,9 +719,44 @@ pub fn age_text(birthday_unix: u64, now: u64) -> String {
     }
 }
 
+/// Create dirs owner-only on unix (0700). Dirs that already exist
+/// keep whatever mode they have — qq never chmods an existing home
+/// silently; `qq doctor` reports loose paths for her person to fix.
+pub(crate) fn create_private_dir_all(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(path)
+    }
+}
+
+/// Write a file born owner-only on unix (0600). If the file already
+/// exists its mode is left exactly as-is (mode only applies at
+/// creation) — contents change, permissions are never silently
+/// tightened or loosened on a file qq did not just create.
+pub(crate) fn write_private(path: &Path, content: impl AsRef<str>) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(path)?;
+    f.write_all(content.as_ref().as_bytes())
+}
+
 fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
-    fs::write(&tmp, content)?;
+    // A stale tmp from a crash could carry a loose mode; start fresh
+    // so the renamed brain file is born owner-only, no loose window.
+    let _ = fs::remove_file(&tmp);
+    write_private(&tmp, content)?;
     fs::rename(&tmp, path)
 }
 
@@ -875,6 +912,38 @@ mod tests {
         assert!(reborn.nodes.len() >= 8, "not wiped: {}", reborn.nodes.len());
         assert!(reborn.edge_weight("apple", "is") > 0.5, "memory restored");
         assert!(store.dir.join("recovery-report.txt").exists());
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fresh_setup_is_private_by_default_existing_untouched() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let store = temp_store("private-setup");
+        let report = store.setup().unwrap();
+        assert!(report.contains("private by default"), "{report}");
+        assert_eq!(mode(&store.dir), 0o700);
+        for name in Store::CORE_FILES {
+            assert_eq!(mode(&store.dir.join(name)), 0o600, "{name}");
+        }
+        // Whole fresh home (agent layout + daemon files too) is clean.
+        assert!(
+            crate::agent::loose_permission_paths(&store.dir).is_empty(),
+            "{:?}",
+            crate::agent::loose_permission_paths(&store.dir)
+        );
+        // Existing loose file: re-setup never chmods it silently.
+        let phonics = store.dir.join(".quPhonics");
+        let before = fs::read_to_string(&phonics).unwrap();
+        fs::set_permissions(&phonics, fs::Permissions::from_mode(0o644)).unwrap();
+        store.setup().unwrap();
+        assert_eq!(mode(&phonics), 0o644);
+        assert_eq!(fs::read_to_string(&phonics).unwrap(), before);
+        // But a brain file qq itself rewrites is born owner-only again.
+        let brain = store.load().unwrap();
+        store.save(&brain).unwrap();
+        assert_eq!(mode(&phonics), 0o600);
         let _ = fs::remove_dir_all(&store.dir);
     }
 

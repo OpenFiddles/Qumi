@@ -97,7 +97,7 @@ pub fn temp_dir(store: &Store) -> PathBuf {
 }
 pub fn ensure_temp_dir(store: &Store) -> std::io::Result<PathBuf> {
     let d = temp_dir(store);
-    std::fs::create_dir_all(&d)?;
+    crate::store::create_private_dir_all(&d)?;
     Ok(d)
 }
 
@@ -106,9 +106,9 @@ fn write_if_absent(path: &Path, content: &str) -> std::io::Result<bool> {
         return Ok(false);
     }
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        crate::store::create_private_dir_all(parent)?;
     }
-    std::fs::write(path, content)?;
+    crate::store::write_private(path, content)?;
     Ok(true)
 }
 
@@ -125,7 +125,7 @@ pub fn ensure_agent_layout(store: &Store) -> std::io::Result<String> {
         "knowledge",
         "models",
     ] {
-        std::fs::create_dir_all(root.join(sub))?;
+        crate::store::create_private_dir_all(&root.join(sub))?;
     }
     let mut made: Vec<&str> = Vec::new();
     if write_if_absent(&prompt_path(store), DEFAULT_PROMPT)? {
@@ -184,9 +184,9 @@ pub fn read_prompt(store: &Store) -> String {
 pub fn write_prompt(store: &Store, text: &str) -> std::io::Result<()> {
     let p = prompt_path(store);
     if let Some(parent) = p.parent() {
-        std::fs::create_dir_all(parent)?;
+        crate::store::create_private_dir_all(parent)?;
     }
-    std::fs::write(p, text)
+    crate::store::write_private(&p, text)
 }
 
 /// UUID-shaped id from time+pid+counter hash (no rand dep; ids only
@@ -650,7 +650,7 @@ pub fn doctor(store: &Store, brain: &Brain) -> String {
                 .filter(|s| !s.is_empty())
                 .collect();
             check(&mut out, false, "brain file permissions",
-                format!("{} path(s) group/other can access{} — your choice to tighten, e.g. chmod -R go-rwx {} (qq never chmods silently)",
+                format!("{} path(s) group/other can access{} — your choice to tighten, e.g. chmod -R go-rwx {} (qq never chmods silently; files qq writes are born owner-only)",
                     loose.len(),
                     if examples.is_empty() { String::new() } else { format!(" (e.g. {})", examples.join(", ")) },
                     store.dir.display()));

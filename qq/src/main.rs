@@ -89,10 +89,17 @@ fn main() {
             );
             eprint!("{msg}");
             if let Some(parent) = crash_path.parent() {
-                let _ = std::fs::create_dir_all(parent);
+                let _ = store::create_private_dir_all(parent);
             }
             use std::io::Write as _;
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&crash_path) {
+            let mut opts = std::fs::OpenOptions::new();
+            opts.create(true).append(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600); // born owner-only, like her brain files
+            }
+            if let Ok(mut f) = opts.open(&crash_path) {
                 let _ = f.write_all(msg.as_bytes());
             }
         }));
