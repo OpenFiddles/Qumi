@@ -291,8 +291,32 @@ fn real_main() {
                 for (name, age_days, importance, seen, retention) in sleepy {
                     println!("  {name} · last seen {age_days:.1}d ago · importance {importance:.2} · seen {seen}x · retention {retention:.2}");
                 }
+            } else if let Some(word) = args.windows(2)
+                .find(|w| w[0] == "--neighbors")
+                .map(|w| w[1].clone())
+            {
+                let limit = args.windows(2)
+                    .find(|w| w[0] == "--limit")
+                    .and_then(|w| w[1].parse::<usize>().ok())
+                    .unwrap_or(12).clamp(1, 100);
+                println!("{SKY}Qumi's neighbors for '{word}'{RESET} {DIM}([facts] strongest link first, read-only — reteach wobbly links, nothing changed){RESET}");
+                match brain.chunk_neighbors(&word, limit) {
+                    None => println!("  none yet — she does not know that chunk yet (teach her: qq say \"...\")"),
+                    Some(neighbors) if neighbors.is_empty() => {
+                        println!("  she knows '{word}', but no links to it are recorded yet")
+                    }
+                    Some(neighbors) => {
+                        for (name, outgoing, incoming) in neighbors {
+                            let mut parts = Vec::new();
+                            if let Some(w) = outgoing { parts.push(format!("{word} -> {name} {w:.2}")); }
+                            if let Some(w) = incoming { parts.push(format!("{name} -> {word} {w:.2}")); }
+                            println!("  {name} · {}", parts.join(" · "));
+                        }
+                    }
+                }
             } else {
                 println!("usage: qq chunks --sleepy [--limit N]  coldest chunks, read-only");
+                println!("       qq chunks --neighbors <word> [--limit N]  strongest links of one chunk, read-only");
             }
         }
         "why" => {
@@ -393,6 +417,7 @@ fn real_main() {
             println!("  qq body [status|heal|immune]  her body systems (functional analogies)");
             println!("  qq diary [--firsts|--confidence] her diary from her own state (facts vs her fragments; --firsts = read-only milestones, --confidence = read-only reply-confidence facts)");
             println!("  qq chunks --sleepy [--limit N]  coldest chunks, read-only (reteach favorites; never auto-pruned)");
+            println!("  qq chunks --neighbors <word> [--limit N]  strongest links of one chunk, read-only");
             println!("  qq why --last     labeled facts behind her last reply, read-only (weakest link flagged)");
             println!("  qq eval           growth test on a sandbox copy (never pollutes her memory)");
             println!("  qq learn-repo <path>  learn code+docs patterns from a local repo (capped, .git skipped)");

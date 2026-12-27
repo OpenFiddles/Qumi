@@ -687,6 +687,60 @@ impl Brain {
         out
     }
 
+    /// Strongest linked neighbors of one chunk, for
+    /// `qq chunks --neighbors <word>`: (neighbor, weight
+    /// word->neighbor, weight neighbor->word), strongest link
+    /// first. Read-only labeled facts so wobbly links can be
+    /// retaught exactly — never changes or prunes anything.
+    /// `None` when she does not know the chunk (or it is a
+    /// valence seed word, not a memory); `Some(empty)` when she
+    /// knows it but no links are recorded. Valence neighbors
+    /// and self-loops are left out.
+    pub fn chunk_neighbors(
+        &self,
+        word: &str,
+        limit: usize,
+    ) -> Option<Vec<(String, Option<f32>, Option<f32>)>> {
+        let word = word.to_ascii_lowercase();
+        if self.is_valence_word(&word) || !self.nodes.contains_key(&word) {
+            return None;
+        }
+        let mut out: Vec<(String, Option<f32>, Option<f32>)> = Vec::new();
+        for ((from, to), w) in &self.edges {
+            let (neighbor, outgoing) = if from == &word {
+                (to, true)
+            } else if to == &word {
+                (from, false)
+            } else {
+                continue;
+            };
+            if neighbor == &word || self.is_valence_word(neighbor) {
+                continue;
+            }
+            match out.iter_mut().find(|(n, _, _)| n == neighbor) {
+                Some(entry) => {
+                    if outgoing { entry.1 = Some(*w) } else { entry.2 = Some(*w) }
+                }
+                None => out.push((
+                    neighbor.clone(),
+                    if outgoing { Some(*w) } else { None },
+                    if outgoing { None } else { Some(*w) },
+                )),
+            }
+        }
+        let strength = |e: &(String, Option<f32>, Option<f32>)| {
+            e.1.unwrap_or(0.0).abs().max(e.2.unwrap_or(0.0).abs())
+        };
+        out.sort_by(|a, b| {
+            strength(b)
+                .partial_cmp(&strength(a))
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        out.truncate(limit);
+        Some(out)
+    }
+
     /// Read-only labeled facts behind her last reply, for
     /// `qq why --last`: the prompt chunks, the path she walked,
     /// her recorded confidence, and the current link weight of
@@ -1804,6 +1858,33 @@ mod tests {
         // Limit honored; reading changed nothing.
         assert_eq!(brain.sleepy_chunks(now, 1).len(), 1);
         assert_eq!(brain.nodes.len(), before);
+    }
+
+    #[test]
+    fn chunk_neighbors_strongest_first_read_only() {
+        let mut brain = Brain::newborn(11);
+        for name in ["sky", "blue", "cloud", "lonely"] {
+            brain.nodes.insert(name.into(), Node::new(0.5, 3));
+        }
+        brain.edges.insert(("sky".into(), "blue".into()), 0.9);
+        brain.edges.insert(("blue".into(), "sky".into()), 0.4);
+        brain.edges.insert(("cloud".into(), "sky".into()), 0.2);
+        brain.edges.insert(("sky".into(), "sky".into()), 5.0);
+        let (nodes, edges) = (brain.nodes.len(), brain.edges.len());
+        let got = brain.chunk_neighbors("SKY", 10).expect("known chunk");
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0].0, "blue");
+        assert_eq!(got[0].1, Some(0.9));
+        assert_eq!(got[0].2, Some(0.4));
+        assert_eq!(got[1], ("cloud".to_string(), None, Some(0.2)));
+        // Limit honored; known-but-unlinked is honestly empty;
+        // unknown is None, never invented.
+        assert_eq!(brain.chunk_neighbors("sky", 1).unwrap().len(), 1);
+        assert_eq!(brain.chunk_neighbors("lonely", 10), Some(Vec::new()));
+        assert_eq!(brain.chunk_neighbors("zebra", 10), None);
+        // Reading changed nothing.
+        assert_eq!(brain.nodes.len(), nodes);
+        assert_eq!(brain.edges.len(), edges);
     }
 
     #[test]
