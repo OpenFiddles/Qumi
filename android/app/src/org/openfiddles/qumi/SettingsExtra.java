@@ -61,10 +61,272 @@ public final class SettingsExtra {
     private void toast(String m) { Toast.makeText(a, m, Toast.LENGTH_LONG).show(); }
 
     public void buildAll() {
+        buildAssistant();
+        buildTrain();
+        buildEnvDashboard();
         buildToken();
         buildCpuAndTools();
         buildNewPermissions();
         buildHiddenAdb();
+    }
+
+    private EditText input(String hint) {
+        EditText e = new EditText(a);
+        e.setHint(hint);
+        e.setTextColor(Appearance.text(a));
+        root.addView(e);
+        return e;
+    }
+
+    private Switch toggleRow(String label, String prefKey) {
+        Switch sw = new Switch(a);
+        sw.setText(label);
+        sw.setChecked(prefs().getBoolean(prefKey, false));
+        sw.setMinHeight(100);
+        sw.setOnCheckedChangeListener((v, checked) ->
+                prefs().edit().putBoolean(prefKey, checked).apply());
+        root.addView(sw);
+        return sw;
+    }
+
+    // ---- assistant actions: stream, bubble, reminders, reads ----
+    private void buildAssistant() {
+        title("Assistant actions");
+        note("Real actions, each gated by Android's grant + your opt-in. "
+                + "Off by default. Qumi never bypasses a denial.");
+
+        note("Screen streaming (H.264): " + (ScreenStreamService.isRunning()
+                ? "RUNNING — " + ScreenStreamService.streamUrl(a)
+                : "off. Android asks consent every session; default is "
+                  + "this-phone-only, LAN needs the toggle + token."));
+        if (!ScreenStreamService.lastError().isEmpty())
+            note(ScreenStreamService.lastError());
+        btn(ScreenStreamService.isRunning() ? "Stop screen streaming"
+                : "Start screen streaming (Android consent)", () -> {
+            if (ScreenStreamService.isRunning()) {
+                ScreenStreamService.stop(a);
+                toast("Streaming stopped");
+                rebuild.run();
+                return;
+            }
+            warnThen("Screen streaming",
+                    "Android will ask to share your screen. Qumi encodes it "
+                    + "as H.264 and serves it at " + ScreenStreamService.streamUrl(a)
+                    + " — play it with ffplay/VLC. Stop anytime from the "
+                    + "notification. Nothing is recorded to disk.",
+                    () -> {
+                        try {
+                            android.media.projection.MediaProjectionManager mpm =
+                                    a.getSystemService(android.media.projection.MediaProjectionManager.class);
+                            a.startActivityForResult(mpm.createScreenCaptureIntent(), 71);
+                        } catch (Exception e) {
+                            toast("Screen streaming unavailable: " + e.getMessage());
+                        }
+                    });
+        });
+        toggleRow("Stream to LAN too (token required, trusted Wi-Fi only)", "stream_lan");
+        btn("Copy stream URL", () -> {
+            ClipboardManager cm = a.getSystemService(ClipboardManager.class);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText(
+                    "Qumi stream", ScreenStreamService.streamUrl(a)));
+            toast("Stream URL copied (contains its token — treat like a password)");
+        });
+
+        note("Floating bubble: " + (BubbleService.isRunning() ? "floating"
+                : BubbleService.canDraw(a) ? "allowed, not floating"
+                : "draw-over-apps not granted"));
+        btn(BubbleService.isRunning() ? "Hide floating bubble" : "Show floating bubble",
+                () -> {
+            if (BubbleService.isRunning()) {
+                BubbleService.stop(a); rebuild.run(); return;
+            }
+            if (!BubbleService.canDraw(a)) {
+                warnThen("Draw over other apps",
+                        "Android will open special-access Settings. The bubble "
+                        + "only opens Qumi; it reads/captures nothing. Unofficial "
+                        + "builds could abuse overlay — official build only.",
+                        () -> {
+                            try {
+                                a.startActivity(new Intent(
+                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        Uri.parse("package:" + a.getPackageName())));
+                            } catch (Exception e) { toast("Overlay settings unavailable"); }
+                        });
+                return;
+            }
+            BubbleService.start(a);
+            toast("Qumi is floating. Tap her to talk, long-press to hide.");
+            rebuild.run();
+        });
+
+        title("Reminders & alarms");
+        note("Exact alarms: " + (AssistantActions.canExactAlarm(a)
+                ? "granted — reminders fire on the minute."
+                : "not granted — reminders fire approximately (grant in "
+                  + "More permissions below for exact)."));
+        EditText label = input("Reminder label (e.g. drink water)");
+        EditText minutes = input("In how many minutes? (e.g. 30)");
+        minutes.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        btn("Set reminder", () -> {
+            try {
+                long mins = Long.parseLong(minutes.getText().toString().trim());
+                String text = label.getText().toString().trim();
+                toast(AssistantActions.scheduleReminder(a,
+                        System.currentTimeMillis() + mins * 60_000,
+                        text.isEmpty() ? "Reminder" : text));
+                rebuild.run();
+            } catch (Exception e) { toast("Minutes must be a number"); }
+        });
+        for (AssistantActions.Reminder r : AssistantActions.reminders(a)) {
+            btn("Cancel: " + r.label + " · " + new java.util.Date(r.atMillis)
+                    + (r.exact ? " (exact)" : " (approx)"),
+                    () -> { toast(AssistantActions.cancelReminder(a, r.id)); rebuild.run(); });
+        }
+
+        title("Read-only assistant reads (opt-in)");
+        note("Each read needs BOTH its toggle here and Android's grant "
+                + "(Sensitive permissions in full Settings). Read-only: "
+                + "Qumi never sends SMS, and never premium SMS.");
+        toggleRow("Assistant may read SMS (read-only)", "assistant_read_sms");
+        btn("Show recent texts", () -> showText("Recent texts",
+                AssistantActions.smsSummary(a, 10)));
+        toggleRow("Assistant may read call log (read-only)", "assistant_read_calls");
+        btn("Show recent calls", () -> showText("Recent calls",
+                AssistantActions.callLogSummary(a, 10)));
+        toggleRow("Assistant may read active notifications", "assistant_read_notifications");
+        btn("Show active notifications", () -> showText("Notifications",
+                QumiNotificationListener.activeSummary(a, 10)));
+        toggleRow("Learn from screen TEXT (accessibility, queued asleep/forced)",
+                "perm_learn_screen_text");
+        note("Screen text is the spyware-shaped one: only with accessibility "
+                + "enabled in Android Settings AND this toggle. Password fields "
+                + "are skipped, text is capped/throttled, training only asleep/forced.");
+        btn("Where am I? (one location fix, tap-only)", () ->
+                AssistantActions.locationOnce(a, text -> a.runOnUiThread(() ->
+                        showText("Location", text))));
+        if (AssistantActions.termuxInstalled(a)) {
+            EditText cmd = input("Termux command (you type it, visible session)");
+            btn("Run in Termux", () ->
+                    showText("Termux", AssistantActions.runInTermux(a,
+                            cmd.getText().toString())));
+        } else {
+            note("Termux is not installed, so run-commands are not offered.");
+        }
+    }
+
+    private void showText(String title, String body) {
+        new AlertDialog.Builder(a).setTitle(title).setMessage(body)
+                .setPositiveButton("OK", null).show();
+    }
+
+    // ---- Train A / B / C ----
+    private void buildTrain() {
+        title("Train her");
+        note("A: corpus text · B: user:/qumi: expected pairs · "
+                + "C: scrape one page you explicitly agree to. "
+                + "Epochs 1-20. Progress + cancel below; she has caps "
+                + "and session budgets, she does not suffer.");
+        EditText epochs = input("Epochs (1-20, default 1)");
+        epochs.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        EditText textA = input("A: paste corpus text (sentences she learns from)");
+        textA.setMinLines(3);
+        btn("Train A (corpus)", () -> trainAsync("A", () ->
+                QumiApi.trainReport(QumiApi.trainA(a,
+                        textA.getText().toString(), epochsOf(epochs)))));
+        EditText textB = input("B: user: hi\nqumi: hello friend (one pair per 2 lines)");
+        textB.setMinLines(3);
+        btn("Train B (pairs)", () -> trainAsync("B", () ->
+                QumiApi.trainReport(QumiApi.trainB(a,
+                        textB.getText().toString(), epochsOf(epochs)))));
+        EditText urlC = input("C: https:// page to scrape + train");
+        btn("Train C (scrape, consent first)", () -> {
+            String url = urlC.getText().toString().trim();
+            new AlertDialog.Builder(a).setTitle("Scrape this exact page?")
+                    .setMessage("Qumi will fetch " + url + " and learn from its "
+                            + "text. Only agree for pages you have the right to "
+                            + "use. This consent is for this one page, this once.")
+                    .setPositiveButton("I agree, scrape it", (d, w) ->
+                            trainAsync("C", () -> QumiApi.trainReport(
+                                    QumiApi.trainC(a, url, true))))
+                    .setNegativeButton("Cancel", null).show();
+        });
+        btn("Training status", () -> trainAsync("status", () ->
+                QumiApi.trainReport(QumiApi.trainStatus(a))));
+        btn("Cancel training", () -> trainAsync("cancel", () ->
+                QumiApi.trainReport(QumiApi.trainCancel(a))));
+    }
+
+    private int epochsOf(EditText e) {
+        try { return Integer.parseInt(e.getText().toString().trim()); }
+        catch (Exception ex) { return 1; }
+    }
+
+    private interface TrainCall { String run() throws Exception; }
+
+    private void trainAsync(String which, TrainCall call) {
+        toast("Training " + which + "…");
+        new Thread(() -> {
+            String out;
+            try { out = call.run(); }
+            catch (Exception e) { out = "Train " + which + " failed: " + e.getMessage(); }
+            String msg = out;
+            a.runOnUiThread(() -> showText("Train " + which, msg));
+        }).start();
+    }
+
+    // ---- libqq-env + bundled dashboard ----
+    private void buildEnvDashboard() {
+        title("Tiny Linux env (libqq-env)");
+        note(EnvInstaller.statusText(a));
+        note("Source (official mirror only): " + EnvInstaller.downloadUrl()
+                + " — SHA-256 checked against Alpine's published checksum "
+                + "before unpacking; unpack rejects path traversal, symlinks, "
+                + "and device nodes. Not bundled, off by default, files only.");
+        EditText pin = input("Optional pinned SHA-256 (blank = Alpine's published)");
+        btn(EnvInstaller.installed(a) ? "Reinstall tiny Linux env" : "Download tiny Linux env",
+                () -> new AlertDialog.Builder(a)
+                        .setTitle("Download tiny Linux env?")
+                        .setMessage("Downloads ~3-4 MB from dl-cdn.alpinelinux.org, "
+                                + "verifies SHA-256, unpacks into app storage. "
+                                + "Qumi does not execute it yet.")
+                        .setPositiveButton("Download + verify", (d, w) -> {
+                            toast("Downloading env…");
+                            new Thread(() -> {
+                                String out;
+                                try {
+                                    out = EnvInstaller.install(a,
+                                            pin.getText().toString(),
+                                            (stage, done, total) -> {});
+                                } catch (Exception e) {
+                                    out = "Env install failed: " + e.getMessage();
+                                }
+                                String msg = out;
+                                a.runOnUiThread(() -> { showText("Tiny Linux env", msg); rebuild.run(); });
+                            }).start();
+                        })
+                        .setNegativeButton("Cancel", null).show());
+        if (EnvInstaller.installed(a))
+            btn("Delete tiny Linux env", () -> { toast(EnvInstaller.remove(a)); rebuild.run(); });
+
+        title("Standalone dashboard");
+        note(DashboardRunner.statusText(a));
+        if (DashboardRunner.bundled(a)) {
+            btn(DashboardRunner.isRunning() ? "Stop dashboard" : "Start dashboard", () -> {
+                if (DashboardRunner.isRunning()) toast(DashboardRunner.stop());
+                else new Thread(() -> {
+                    String out = DashboardRunner.start(a);
+                    a.runOnUiThread(() -> { showText("Dashboard", out); rebuild.run(); });
+                }).start();
+                rebuild.run();
+            });
+            btn("Copy dashboard URL", () -> {
+                ClipboardManager cm = a.getSystemService(ClipboardManager.class);
+                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText(
+                        "Qumi dashboard", DashboardRunner.url(a)));
+                toast("Dashboard URL copied");
+            });
+        }
+        note("Session restore: " + new ChatStore(a).restoreReport());
     }
 
     // ---- server token: show / rotate / off (with warnings) ----
@@ -220,16 +482,14 @@ public final class SettingsExtra {
     private void requestPermission(PermissionCatalog.Spec s) {
         if ("screen_stream".equals(s.id)) {
             // MediaProjection: Android's own per-session consent.
-            // No permission to grant in advance; capture can never
-            // start without this dialog, and this build captures
-            // no frames yet (encoder not built) — consent only.
+            // Capture can never start without this dialog; the
+            // result starts ScreenStreamService (H.264 encoder).
             try {
                 android.media.projection.MediaProjectionManager mpm =
                         a.getSystemService(android.media.projection.MediaProjectionManager.class);
                 a.startActivityForResult(mpm.createScreenCaptureIntent(), 71);
                 toast("Android will ask to share your screen. "
-                        + "Streaming encoder is not built yet — "
-                        + "no frames are captured or sent in this build.");
+                        + "Streaming starts only if you allow it.");
             } catch (Exception e) {
                 toast("Screen streaming unavailable: " + e.getMessage());
             }
@@ -298,15 +558,8 @@ public final class SettingsExtra {
                 + "permissions, or run shell commands from this screen. "
                 + "Anyone who pairs a device can control this phone — "
                 + "only pair computers you own.");
-        note("Wireless debugging pairing, step by step:\n"
-                + "1. Open Developer options (button below). If it is not "
-                + "there: Settings > About phone > tap Build number 7 times.\n"
-                + "2. Turn on Wireless debugging.\n"
-                + "3. Tap 'Pair device with pairing code' — Android shows "
-                + "an IP:port and a 6-digit code.\n"
-                + "4. On your computer: adb pair <ip:port> and type the code.\n"
-                + "5. Then: adb connect <ip:port from the main Wireless "
-                + "debugging screen>.");
+        note(DeepMenu.statusText(a));
+        note(DeepMenu.pairingInstructions());
         btn("Open Developer options", () -> openSettings(
                 Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
         btn("Open Wireless debugging settings", () -> {
@@ -315,11 +568,7 @@ public final class SettingsExtra {
             try { a.startActivity(i); }
             catch (Exception e) { openSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS); }
         });
-        boolean shizuku = installed("moe.shizuku.privileged.api");
-        note("Shizuku " + (shizuku ? "is installed." : "is not installed.")
-                + " Shizuku lets apps use system APIs with your permission, "
-                + "started via wireless debugging pairing inside Shizuku "
-                + "itself. Qumi does not bundle or start Shizuku.");
+        boolean shizuku = DeepMenu.shizukuInstalled(a);
         if (shizuku) {
             btn("Open Shizuku (pair there)", () -> {
                 Intent i = a.getPackageManager()

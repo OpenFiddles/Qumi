@@ -112,3 +112,45 @@ service in-process via FFI is future work (run the binary for now).
 `cargo test` — auth fail-closed, traversal rejection, upload/download
 round-trip, SHA-256 vectors, mirror allowlist, env gate, ffmpeg argv
 safety, config round-trip without token leak, honest 501 scaffold.
+
+## Update 2026-12-26 (AREA C): chat, queues, env install, WebTek client
+
+- **Chat to her**: `POST /api/chat` and streaming `POST /api/chat/stream`
+  proxy to the qq host (`--qq-endpoint`, default `http://127.0.0.1:7777`;
+  token via `QUMI_QQ_TOKEN` env, sent as `X-Qq-Token`). NDJSON
+  think/token/done lines relay live, unbuffered. Live section has the
+  chat UI. No host = honest 502, never a fake reply.
+- **Device commands**: `POST /api/commands` queues ping/notify/open_url/
+  sync_files/stream_request for a named device; the device polls
+  `POST /api/commands/claim` and acks via `/api/commands/ack` (only the
+  claimer may ack). Nothing is pushed or force-run.
+- **Workload sharing**: `POST /api/jobs` (train_text/hash_text/echo),
+  any device claims/acks. Queues persist in `<data_dir>/queues.tsv`;
+  claimed-but-unacked work requeues on restart.
+- **Training management**: `GET /api/train/inbox`, `POST
+  /api/train/forward` (sends inbox to qq `/api/train`, clears only on
+  success; qq caps/429 relayed), `GET /api/train/status`, `POST
+  /api/train/cancel`.
+- **Statistics graphs**: real counts in `/api/stats`, sampled history at
+  `/api/stats/history`, SVG bars at `/api/stats.svg`, canvas graph in UI.
+- **Screen stream**: consent switch (Settings, off by default) +
+  explicit `consent:true` start spawns host ffmpeg (argv, MJPEG to
+  stdout); `GET /api/stream/screen` relays `multipart/x-mixed-replace`
+  to the Live viewer (JS frame parser, token header). Wayland/Android
+  still refused with the honest OS-consent explanation. Capture on a
+  real display is untested in this environment (no display).
+- **libqq-env real install**: `POST /api/env/install` (gate + confirm
+  exact URL) downloads via curl/wget (https, official mirror only, no
+  redirects), verifies SHA-256 against the mirror checksum, lists the
+  archive and refuses absolute/`..`/through-symlink entries, unpacks to
+  staging, renames into `<data_dir>/env/`. Proven live 2026-12-26 with
+  Alpine 3.22.2 x86_64 (3,657,952 bytes, sha256 verified, 520 entries).
+  TinyCore refused by the installer (MD5-only upstream; plan remains).
+  `GET /api/env/status` reports installs + VNC/X11/Termux:X11 display
+  instructions. `GET /api/tools` detects ffmpeg/node/browser per the
+  tools choice, with versions.
+- **WebTek client**: `src/webtek.rs` — real API client (me/devices/
+  register/sync plan/merge-asked-first), https-required (curl transport,
+  token via stdin config, env `QUMI_WEBTEK_TOKEN`), local manifest
+  hashing + diff (conflicts keep both), offline mock-transport tests.
+  No WebTek server exists yet; endpoints answer honestly until it does.

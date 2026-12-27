@@ -10,6 +10,11 @@ fn main() {
     if let Ok(token) = std::env::var("QUMI_DASH_TOKEN") {
         config.token = token;
     }
+    // Secrets/endpoints from env only (never CLI args: ps shows them).
+    if let Ok(v) = std::env::var("QUMI_QQ_ENDPOINT") { config.qq_endpoint = v; }
+    if let Ok(v) = std::env::var("QUMI_QQ_TOKEN") { config.qq_token = v; }
+    if let Ok(v) = std::env::var("QUMI_WEBTEK_URL") { config.webtek_url = v; }
+    if let Ok(v) = std::env::var("QUMI_WEBTEK_TOKEN") { config.webtek_token = v; }
     if let Ok(cfg_path) = std::env::var("QUMI_DASH_CONFIG") {
         if let Ok(text) = std::fs::read_to_string(&cfg_path) {
             let file_cfg = Config::from_kv(&text);
@@ -34,10 +39,11 @@ fn main() {
                     config.tools = t;
                 }
             }
+            "--qq-endpoint" => config.qq_endpoint = next,
             "--help" | "-h" => {
                 println!(
                     "libqq-dashboard — Qumi dashboard service\n\
-                     usage: libqq-dashboard [--bind IP] [--port N] [--data-dir DIR]\n\
+                     usage: libqq-dashboard [--bind IP] [--port N] [--data-dir DIR] [--qq-endpoint URL]\n\
                      \x20                      [--share-dir DIR] [--tools system|termux|bundled]\n\
                      token: set QUMI_DASH_TOKEN in the environment.\n\
                      LAN access: --bind 0.0.0.0 (only with a long token; anyone on\n\

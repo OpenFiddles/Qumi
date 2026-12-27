@@ -569,6 +569,84 @@ pub fn association_think(
     lines
 }
 
+
+// ---- think training: teach her weights WHEN to reason ----
+
+#[derive(Debug, Clone)]
+pub struct ThinkTrainReport {
+    pub examples: usize,
+    pub epochs: usize,
+    /// Held-in probes whose reply contained the computed answer.
+    pub correct_before: usize,
+    pub correct_after: usize,
+    /// Probes whose reply opened a think block after training.
+    pub think_emitted_after: usize,
+}
+
+/// Deterministic arithmetic curriculum: prompt -> think block ->
+/// computed answer. Examples are computed (solve_math), not canned
+/// personality; she learns the association prompt->think->answer.
+pub fn think_examples(count: usize) -> Vec<(String, String)> {
+    let ops = ['+', '-', '*'];
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while out.len() < count.max(1) {
+        let a = (i * 7 + 3) % 20 + 2;
+        let b = (i * 5 + 4) % 12 + 2;
+        let op = ops[i % ops.len()];
+        let prompt = format!("what is {a} {op} {b}?");
+        if let Some(sol) = solve_math(&prompt) {
+            out.push((prompt, format!("{} {}", sol.think_block(), sol.answer)));
+        }
+        i += 1;
+    }
+    out
+}
+
+fn probe(brain: &crate::brain::Brain, examples: &[(String, String)]) -> (usize, usize) {
+    // Probe on a clone so measuring never teaches her.
+    let mut correct = 0;
+    let mut think = 0;
+    for (prompt, expected) in examples.iter().take(12) {
+        let mut copy = brain.clone();
+        // Association path only (no math solver): measures what her
+        // weights learned, not the computed-answer shortcut.
+        let reply = copy.generate(&crate::chunker::chunk(prompt), 16, |_| {}).join(" ");
+        let answer = expected.rsplit('=').next().unwrap_or("").trim();
+        if !answer.is_empty() && reply.split_whitespace().any(|w| w == answer) {
+            correct += 1;
+        }
+        if reply.contains("<|think_s>") {
+            think += 1;
+        }
+    }
+    (correct, think)
+}
+
+/// Train think-token use for `epochs` passes over computed
+/// examples (option-B pairs under the hood), probing before/after
+/// on clones. Math itself stays computed by solve_math at reply
+/// time; this trains her weights to open reasoning and carry the
+/// answer sequence.
+pub fn train_think(brain: &mut crate::brain::Brain, examples: usize, epochs: usize)
+    -> ThinkTrainReport {
+    let examples = think_examples(examples.clamp(4, 200));
+    let epochs = epochs.clamp(1, 20);
+    let (correct_before, _) = probe(brain, &examples);
+    let pairs_text: String = examples.iter()
+        .map(|(u, q)| format!("user: {u}\nqumi: {}\n", q.replace('\n', " ")))
+        .collect();
+    crate::agent::train_pairs(brain, &pairs_text, epochs);
+    let (correct_after, think_emitted_after) = probe(brain, &examples);
+    ThinkTrainReport {
+        examples: examples.len(),
+        epochs,
+        correct_before,
+        correct_after,
+        think_emitted_after,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -627,5 +705,20 @@ mod tests {
         assert!(lines.iter().any(|l| l.starts_with("[guess]")));
         assert!(lines.iter().any(|l| l.starts_with("[correction]")));
         assert!(lines.iter().any(|l| l.starts_with("[check]")));
+    }
+
+    #[test]
+    fn think_training_teaches_markers_and_answers() {
+        let mut brain = crate::brain::Brain::newborn(11);
+        let report = train_think(&mut brain, 24, 6);
+        assert_eq!(report.examples, 24);
+        assert!(brain.nodes.contains_key("<|think_s>"), "marker chunk learned");
+        assert!(brain.nodes.contains_key("<|think_e>"));
+        // Association from a math prompt toward thinking exists.
+        assert!(brain.edge_weight("what", "<|think_s>") > 0.0
+            || brain.transition_weight("what", "is", "<|think_s>") > 0.0,
+            "prompt->think link trained");
+        assert!(report.correct_after >= report.correct_before,
+            "before {} after {}", report.correct_before, report.correct_after);
     }
 }

@@ -445,8 +445,13 @@ starter subsets, not "huge" datasets yet.
   one, never stored), and `.quChunk` chunk compress/decompress
   (independent chunks; RLE only wins on repetitive data, stored
   fallback otherwise). Tiny pure-Rust llama inference exists for
-  small F32/F16 GGUF only (see Dec 26 section) — quantized/big
-  models are honestly refused, never faked.
+  small GGUF including dequantized Q4_0/Q4_1/Q5_0/Q5_1/Q8_0/
+  Q4_K/Q5_K/Q6_K (see below) — other quant types/big models are
+  honestly refused, never faked. HF pulls check the repo license
+  first (`qq model hf-info <owner/name> [--dataset]`): gated/private
+  needs your own `HF_TOKEN`, unlicensed repos refuse unless you set
+  `QQ_HF_ALLOW_UNKNOWN_LICENSE=1`; license is recorded in the
+  registry manifest / dataset `license.txt` sidecar.
 - Portable desktop: if `qq.data/` exists beside the exe (or you pass
   `--portable`), she lives there. Explicit `--data-dir` still wins.
 
@@ -477,9 +482,14 @@ starter subsets, not "huge" datasets yet.
   `qq model select <name>`, `qq model vocab <file|name>`,
   `qq model generate <name|file.gguf> "prompt" [--max N]` — a tiny
   pure-Rust llama forward pass (RMSNorm/RoPE/GQA/SwiGLU, KV cache,
-  greedy decode, streamed) for **small F32/F16 llama GGUF only**
-  (dim ≤512, layers ≤8, vocab ≤32768). Quantized (Q4/Q8/K/IQ),
+  greedy decode, streamed) for **small llama GGUF** (dim ≤1024,
+  layers ≤32, vocab ≤65536, ≤48M params — dequantized weights are
+  f32 in RAM, so the param cap is the RAM guard). F32/F16/BF16 and
+  Q4_0/Q4_1/Q5_0/Q5_1/Q8_0/Q4_K/Q5_K/Q6_K dequantize for real
+  (`src/quant.rs`, known-value tests); IQ*/Q2_K/Q3_K/Q8_K,
   oversized, or non-llama models are refused with the reason named.
+  Chunk-compressed selected models decompress to the temp dir
+  automatically for generation.
   In serve/dashboard the model's reply is a separate labeled field,
   never merged into Qumi's own reply.
 - **HF datasets:** `qq train --hf-dataset <owner/name> <file>
@@ -497,7 +507,36 @@ starter subsets, not "huge" datasets yet.
   talk-mode `/restore <id>`; `POST /api/qbits` creates a QBit
   (still opt-in gated, 403 with instructions when disabled).
 - **Media hooks (honest):** `qq create image|audio|video [prompt]
-  [--out path]` writes real PPM/WAV/animated-GIF artifacts from her
-  learned chunk walk; `qq media train image|audio|video <file>`
-  learns fact chunks from a file. These are chunk-walk renders,
-  **not** diffusion/video/voice models.
+  [--out path]` writes real PNG/PPM, WAV (MP3/OGG via ffmpeg),
+  animated GIF or MP4/WebM (via ffmpeg, honest error without it)
+  artifacts from her learned chunk walk; `qq media train
+  image|audio|video <file>` learns fact chunks from a file. These
+  are chunk-walk renders, **not** diffusion/video/voice models.
+- **Option C training:** `qq train <file> --alongside [--epochs N]
+  [--background]` trains her native brain and the selected
+  alongside model's bias adapter (real cross-entropy gradient
+  descent, base GGUF weights frozen, adapter saved beside the
+  model and applied at generation) under the 40%-of-RAM guard,
+  with the staged growth plan (600k → … → 600M → 1B; a stage is
+  chosen only when its f32 footprint fits the RAM budget).
+- **Think training:** `qq think-train` trains think-token use on
+  computed arithmetic examples (prompt → `<|think_s>`…`<|think_e>`
+  → answer); the chunker keeps think markers as single chunks.
+  Scrape+train takes `--epochs N` (fetched once, robots honored,
+  consent per exact URL).
+- **Workload sharing:** devices register, allowlisted jobs
+  (train_text/think_math/say/stats/media_*/scrape_train — never
+  shell) queue with leases, claim/result over `qq work …` or
+  `/api/devices/register`, `/api/work/jobs|claim|jobs/<id>/result|run`.
+  Sync is ask-first: `POST /api/sync/propose?device=…` (raw
+  .neurons) stores a pending proposal with diff preview;
+  approve merges (backup first), reject merges nothing.
+- **Dashboard endpoints (qq side):** `GET /api/dashboard`,
+  `POST /api/dashboard/chat {"message":…}`,
+  `POST /api/dashboard/control {"action":"tick|train_cancel|model_select"}`
+  (tick = she decides sleep/dream/nudge; no force-sleep).
+- **Assistant tools:** `qq tools list|run <name> [arg] [--consent]`
+  / `GET /api/tools`, `POST /api/tools/<name>` — registry naming
+  each tool's permission/risk/consent; sensitive platform tools
+  (SMS/health/screen/Termux/install/…) are catalogued unavailable
+  in core and refuse — OS permissions are never bypassed.

@@ -35,3 +35,9 @@ QUMI_SDK=/path/to/android/sdk bash build-apk.sh
 Verified 2026-12-26: APK builds, apksigner v2+v3, badging
 `org.openfiddles.qumi.minimum` 0.8.0 (8), minSdk 26, target 36.
 Untested on a real old phone.
+
+AREA B (2026-12-26 evening): rotation handled without WebView
+reload (configChanges + onConfigurationChanged, status bar hides
+in landscape), WebView save/restore state for session restore.
+Streaming/bubble/assistant actions live in the main app only —
+Minimum stays the tiny WebView shell. Phone-untested.

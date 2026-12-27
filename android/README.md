@@ -227,8 +227,8 @@ huge header are gone.
 - **Permission → assistant feature mapping** (every permission
   must name its feature; shown in Settings under each entry):
   screen streaming/MediaProjection → she sees your screen with
-  per-session consent and helps (consent flow only, encoder not
-  built, no frames captured); notifications → nudges/alerts;
+  per-session consent and helps (H.264 encoder, local HTTP,
+  Stop in notification); notifications → nudges/alerts;
   files/photos → learn/look on tap; mic → voice input on tap;
   camera → vision on tap; draw-over → floating bubble assistant;
   PiP → mini assistant window; alarms → reminders; Wi-Fi/host →
@@ -238,3 +238,44 @@ huge header are gone.
   media output → voice routing; install apps → her own updates
   via Android installer; full-screen → urgent alerts only.
   All off-by-default, warned, denial = feature off.
+
+## AREA B additions (2026-12-26 evening, uncommitted working tree)
+
+- **Screen streaming (real encoder):** `ScreenStreamService` —
+  MediaProjection consent per session (refuses without it) →
+  VirtualDisplay → MediaCodec H.264 → HTTP chunked Annex-B on
+  `127.0.0.1:7780/stream.h264?t=<token>` (ffplay/VLC) + raw TCP
+  7781. LAN bind is a separate toggle, token always required.
+  Foreground notification with Stop; `/stop?t=` also stops.
+  Nothing recorded to disk.
+- **Floating bubble:** `BubbleService`, draw-over grant gated,
+  drag + spring snap-to-edge, tap opens Qumi, long-press hides.
+- **Assistant actions:** `AssistantActions` — AlarmManager
+  reminders (exact only if granted, else labeled approximate),
+  tap-only single location fix, SMS/call-log/notification
+  read-only summaries (opt-in + grant; no send path, never
+  premium SMS; SMS draft opens the user's SMS app), Termux
+  detection + RUN_COMMAND intent (user-typed, visible session).
+  Accessibility screen-text is a separate opt-in (password fields
+  skipped, capped/throttled, queued asleep/forced only).
+- **ADB/Shizuku deep menu:** `DeepMenu` live status (dev options /
+  adb / wireless debugging flags, Shizuku installed+version),
+  pairing instructions + code-note entry, system-settings
+  intents. No Shizuku API library bundled, no bypass.
+- **libqq-env:** `EnvInstaller` — not bundled; on confirm,
+  downloads Alpine minirootfs from dl-cdn.alpinelinux.org only,
+  SHA-256 vs Alpine's published checksum (+ optional pin),
+  traversal/symlink/device-safe tar.gz unpack. Files only, not
+  executed yet.
+- **Bundled dashboard:** `DashboardRunner` + build-apk.sh package
+  `dashboard/target/<triple>/release/qq-dashboard` as
+  `libqq-dashboard.so` when present; Settings says plainly when
+  it is not bundled. Token via `QUMI_DASH_TOKEN` env.
+- **Train A/B/C UI** wired to qq `/api/train`,
+  `/api/train/pairs`, `/api/train/scrape?consent=1` (+ status /
+  cancel) in both Settings UIs.
+- Chat spring pop-in (Compose spring + Java overshoot), twinkling
+  sleep stars, PiP button + auto-PiP while streaming, QBits mood,
+  ChatStore .bak restore fallback + restore report, landscape
+  rail / rotation without losing chat.
+- Phone-untested (TCL K33); no emulator/screenshot claim.

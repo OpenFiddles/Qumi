@@ -20,6 +20,9 @@ let package = Package(
         .executable(name: "Qumi", targets: ["Qumi"])
     ],
     targets: [
-        .executableTarget(name: "Qumi", path: "Sources/Qumi")
+        .executableTarget(name: "Qumi", path: "Sources/Qumi"),
+        // Offline unit tests (NDJSON parse, merge diff, WebTek mock).
+        // Run by the qumi-apple CI workflow on macOS runners.
+        .testTarget(name: "QumiTests", dependencies: ["Qumi"], path: "Tests/QumiTests")
     ]
 )

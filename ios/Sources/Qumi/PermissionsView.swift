@@ -1,13 +1,17 @@
 import SwiftUI
+import UserNotifications
+#if canImport(CoreLocation)
+import CoreLocation
+#endif
 
 /// Permissions, off by default, with warnings (PDF plan).
 ///
-/// Honest scaffold: these toggles only record the user's choice locally.
-/// They do NOT request any OS permission yet, and flipping one grants
-/// Qumi nothing until the real per-permission code (with the system
-/// prompt) is built and reviewed. Several PDF permissions are simply
-/// impossible on iOS (Apple does not offer them to apps at all) and are
-/// labelled that way instead of being faked.
+/// Toggles record the user's choice locally (off by default). For the
+/// two permissions wired so far — notifications and location — turning
+/// the toggle on fires the real OS request; the OS prompt decides, and
+/// a denial is shown honestly. Health (HealthKit consent sheet) and
+/// mic/camera are not wired yet and say so. Several PDF permissions are
+/// impossible on iOS and are labelled that way instead of faked.
 struct PermissionsView: View {
     struct Item: Identifiable {
         let id: String
@@ -18,7 +22,10 @@ struct PermissionsView: View {
 
     private let items: [Item] = [
         .init(id: "location", title: "Location",
-              detail: "Sensitive. Only if you turn it on; iOS will still ask you itself.",
+              detail: "Sensitive. Turning this on asks iOS itself; its prompt decides.",
+              possibleOnApple: true),
+        .init(id: "notifications", title: "Notifications (send)",
+              detail: "Let Qumi nudge you. Turning this on asks iOS itself. Reading other apps' notifications stays impossible on iOS.",
               possibleOnApple: true),
         .init(id: "health", title: "Health status",
               detail: "Sensitive. Would use HealthKit with Apple's own consent sheet.",
@@ -69,6 +76,8 @@ struct PermissionsView: View {
 private struct PermissionRow: View {
     let item: PermissionsView.Item
     @AppStorage private var enabled: Bool
+    @State private var statusText: String =
+        "Recorded as your choice. Nothing is shared until the OS grants it."
 
     init(item: PermissionsView.Item) {
         self.item = item
@@ -79,11 +88,14 @@ private struct PermissionRow: View {
         VStack(alignment: .leading, spacing: 4) {
             Toggle(item.title, isOn: $enabled)
                 .disabled(!item.possibleOnApple)
+                .onChange(of: enabled) { newValue in
+                    if newValue { requestSystemPermission() }
+                }
             Text(item.detail)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             if enabled && item.possibleOnApple {
-                Text("Recorded as your choice. The real system permission request is not built yet, so nothing is shared.")
+                Text(statusText)
                     .font(.footnote)
                     .foregroundStyle(.orange)
             }
@@ -91,3 +103,64 @@ private struct PermissionRow: View {
         .padding(.vertical, 2)
     }
 }
+
+
+extension PermissionRow {
+    /// Real OS requests for the wired permissions. The system prompt is
+    /// the decision; we only report its answer honestly.
+    func requestSystemPermission() {
+        switch item.id {
+        case "notifications":
+            UNUserNotificationCenter.current()
+                .requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+                    DispatchQueue.main.async {
+                        statusText = granted
+                            ? "iOS granted notifications."
+                            : "iOS said no. Qumi cannot notify you; the toggle alone grants nothing."
+                    }
+                }
+        case "location":
+            #if canImport(CoreLocation)
+            LocationRequester.shared.request { granted in
+                statusText = granted
+                    ? "iOS granted location (when in use)."
+                    : "iOS said no (or not yet). No location is shared."
+            }
+            #else
+            statusText = "Location is not available on this platform."
+            #endif
+        default:
+            statusText = "Recorded as your choice. The system request for this one is not wired yet, so nothing is shared."
+        }
+    }
+}
+
+#if canImport(CoreLocation)
+/// One-shot location authorization requester (no tracking, no updates
+/// are started here — this only asks).
+final class LocationRequester: NSObject, CLLocationManagerDelegate {
+    static let shared = LocationRequester()
+    private let manager = CLLocationManager()
+    private var completion: ((Bool) -> Void)?
+
+    func request(completion: @escaping (Bool) -> Void) {
+        self.completion = completion
+        manager.delegate = self
+        switch manager.authorizationStatus {
+        case .authorizedWhenInUse, .authorizedAlways:
+            completion(true)
+        case .denied, .restricted:
+            completion(false)
+        default:
+            manager.requestWhenInUseAuthorization()
+        }
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let granted = manager.authorizationStatus == .authorizedWhenInUse
+            || manager.authorizationStatus == .authorizedAlways
+        completion?(granted)
+        completion = nil
+    }
+}
+#endif

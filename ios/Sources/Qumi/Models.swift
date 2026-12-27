@@ -1,19 +1,23 @@
 import Foundation
 
-/// A recent chat. On the CLI this is keyed by session id; here the id is
-/// whatever the host server reports. Scaffold: sessions are local stubs
-/// until the host's session-list endpoint exists — see HostClient.
+/// A recent chat, as qq's GET /api/sessions reports it
+/// ({id, preview, lines} — verified in qq/src/serve.rs).
 struct ChatSession: Identifiable, Codable, Hashable {
     var id: String
-    var title: String
-    var updatedAt: Date
+    var preview: String
+    var lines: Int
+    var title: String { preview.isEmpty ? id : preview }
 }
 
-/// A QBit sibling (opt-in only, per Qumi's rules). Scaffold model only;
-/// creating/talking to QBits goes through the host server, not faked here.
+/// A QBit sibling (opt-in only, per Qumi's rules), as GET /api/qbits
+/// reports it. Creating/talking to QBits goes through the host.
 struct QBit: Identifiable, Codable, Hashable {
-    var id: String
     var name: String
+    var chunks: Int?
+    var mood: Double?
+    var curiosity: Double?
+    var exchanges: Int?
+    var id: String { name }
 }
 
 struct ChatMessage: Identifiable, Codable, Hashable {

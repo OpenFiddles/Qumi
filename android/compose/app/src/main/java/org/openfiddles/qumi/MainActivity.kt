@@ -4,7 +4,10 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -79,6 +83,40 @@ class MainActivity : ComponentActivity() {
         } catch (ignored: Exception) {}
         QumiService.writeDeviceStats(this)
         setContent { QumiApp(this) }
+    }
+
+    @Deprecated("startActivityForResult for MediaProjection consent")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 71) {
+            // MediaProjection consent -> real H.264 stream service.
+            val ok = ScreenStreamService.startWithConsent(this, resultCode, data)
+            android.widget.Toast.makeText(this,
+                if (ok) "Screen streaming started: " + ScreenStreamService.streamUrl(this)
+                else ScreenStreamService.lastError(),
+                android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun enterPip() {
+        if (android.os.Build.VERSION.SDK_INT < 26) return
+        try {
+            val params = android.app.PictureInPictureParams.Builder()
+                .setAspectRatio(android.util.Rational(3, 4)).build()
+            enterPictureInPictureMode(params)
+        } catch (e: Exception) {
+            android.widget.Toast.makeText(this,
+                "PiP unavailable here (check Settings > Apps > Qumi > PiP)",
+                android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (ScreenStreamService.isRunning() &&
+            QumiService.prefs(this).getBoolean("pip_while_streaming", true)) {
+            enterPip()
+        }
     }
 
     override fun onResume() {
@@ -211,6 +249,7 @@ fun QumiApp(activity: MainActivity) {
                                     }
                                 },
                                 actions = {
+                                    TextButton(onClick = { activity.enterPip() }) { Text("PiP") }
                                     TextButton(onClick = { newChat() }) { Text("＋") }
                                 },
                                 colors = TopAppBarDefaults.topAppBarColors(
@@ -299,13 +338,28 @@ fun QumiApp(activity: MainActivity) {
 
 @Composable
 private fun StarField(modifier: Modifier = Modifier) {
+    // Purple sleep stars that twinkle (she decided to sleep).
     val stars = remember {
         val r = Random(42)
-        List(110) { Triple(r.nextFloat(), r.nextFloat(), 1f + r.nextFloat() * 2.5f) }
+        List(110) {
+            listOf(r.nextFloat(), r.nextFloat(), 1f + r.nextFloat() * 2.5f,
+                r.nextFloat() * 6.28f)
+        }
     }
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(
+        label = "stars")
+    val phase by transition.animateFloat(
+        initialValue = 0f, targetValue = 6.283f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(
+                4400, easing = androidx.compose.animation.core.LinearEasing),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Restart),
+        label = "twinkle")
     Canvas(modifier) {
-        stars.forEach { (x, y, radius) ->
-            drawCircle(Color.White.copy(alpha = 0.8f), radius,
+        stars.forEach { (x, y, radius, offset) ->
+            val tw = 0.55f + 0.45f * kotlin.math.sin((phase + offset).toDouble()).toFloat()
+            drawCircle(Color.White.copy(alpha = 0.85f * tw),
+                radius * (0.8f + 0.3f * tw),
                 Offset(x * size.width, y * size.height))
         }
     }
@@ -343,7 +397,25 @@ private fun ChatPage(
                         modifier = Modifier.padding(8.dp))
                 }
             }
-            items(messages) { m -> Bubble(m.role, m.text) }
+            items(messages) { m ->
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = true,
+                    enter = androidx.compose.animation.fadeIn(
+                        androidx.compose.animation.core.spring(
+                            dampingRatio = 0.55f, stiffness = 320f)) +
+                        androidx.compose.animation.scaleIn(
+                            initialScale = 0.85f,
+                            animationSpec = androidx.compose.animation.core.spring(
+                                dampingRatio = 0.5f, stiffness = 300f)) +
+                        androidx.compose.animation.slideInVertically(
+                            initialOffsetY = { it / 3 },
+                            animationSpec = androidx.compose.animation.core.spring(
+                                dampingRatio = 0.6f, stiffness = 300f)),
+                    modifier = Modifier.animateItem(
+                        placementSpec = androidx.compose.animation.core.spring(
+                            dampingRatio = 0.7f, stiffness = 260f)),
+                ) { Bubble(m.role, m.text) }
+            }
             if (streaming != null) item { Bubble(target, streaming) }
         }
         Row(
@@ -387,34 +459,173 @@ private fun Bubble(role: String, text: String) {
 
 @Composable
 private fun LivePage(activity: MainActivity) {
+    // Real graphs from qq /api/stats (snapshot values) + on-device
+    // recorded history (StatsHistory). No fake data: every bar is
+    // a value qq reported; history points are snapshots this phone
+    // recorded when Live was opened.
     val context = LocalContext.current
-    var text by remember { mutableStateOf("Loading her live stats…") }
-    LaunchedEffect(Unit) {
+    var stats by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    var error by remember { mutableStateOf("") }
+    var tick by remember { mutableStateOf(0) }
+    LaunchedEffect(tick) {
         Thread {
-            val body = try {
+            try {
                 val s = QumiApi.getJson(context, "/api/stats")
-                buildString {
-                    append(if (s.optBoolean("sleeping")) "🌙 Sleeping (she decided)\n" else "☀ Awake\n")
-                    append("Stage: ${s.optString("stage")} · age ${s.optString("age")}\n")
-                    append("Chunks: ${s.optLong("chunks")} · associations: " +
-                        "${s.optLong("associations")} · exchanges: ${s.optLong("exchanges")}\n")
-                    append("Mood %.2f · curiosity %.2f · energy %.2f\n".format(
-                        s.optDouble("mood"), s.optDouble("curiosity"), s.optDouble("energy")))
-                    append("Heartbeat %.1f bpm · confidence %.2f\n".format(
-                        s.optDouble("heartbeat_bpm"), s.optDouble("confidence")))
-                    append("Last decision: ${s.optString("last_decision")}\n")
-                    append("Roles: ${s.optString("roles")}\n\n")
-                    append("LAN dashboard:\n${QumiServer.lanDashboardUrl(context)}\n" +
-                        "Plain HTTP + token, trusted network only.")
-                }
-            } catch (e: Exception) { "Stats unavailable: ${e.message}" }
-            activity.runOnUiThread { text = body }
+                StatsHistory.record(context, s)
+                activity.runOnUiThread { stats = s; error = "" }
+            } catch (e: Exception) {
+                activity.runOnUiThread { error = "Stats unavailable: ${e.message}" }
+            }
         }.start()
     }
-    Surface(Modifier.fillMaxSize().padding(16.dp), shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface) {
-        Text(text, style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.padding(16.dp))
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("Live stats", style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold)
+        Button(onClick = { tick++ }) { Text("Refresh stats") }
+        if (error.isNotEmpty()) Text(error)
+        val s = stats
+        if (s == null && error.isEmpty()) Text("Loading her live stats…")
+        if (s != null) {
+            Text((if (s.optBoolean("sleeping")) "🌙 Sleeping (she decided)"
+                  else "☀ Awake") +
+                " · Stage: ${s.optString("stage")} · age ${s.optString("age")}" +
+                "\nLast decision: ${s.optString("last_decision")}" +
+                "\nRoles: ${s.optString("roles")}")
+            StatsSection("Brain (log scale, exact counts labeled)")
+            CountBar("Chunks", s.optLong("chunks"))
+            CountBar("Associations", s.optLong("associations"))
+            CountBar("Transitions", s.optLong("transitions"))
+            CountBar("Compounds", s.optLong("compounds"))
+            CountBar("Exchanges", s.optLong("exchanges"))
+            CountBar("Sources", s.optLong("sources"))
+            CountBar("Prediction errors", s.optLong("prediction_errors"))
+            StatsSection("Feelings")
+            MoodBar(s.optDouble("mood"))
+            UnitBar("Curiosity", s.optDouble("curiosity"))
+            UnitBar("Energy", s.optDouble("energy"))
+            UnitBar("Hunger", s.optDouble("hunger"))
+            UnitBar("Confidence", s.optDouble("confidence"))
+            StatsSection("Qu-hormones")
+            UnitBar("Dopamine", s.optDouble("qu_dopamine"))
+            UnitBar("Serotonin", s.optDouble("qu_serotonin"))
+            UnitBar("Cortisol", s.optDouble("qu_cortisol"))
+            UnitBar("Melatonin (sleep)", s.optDouble("qu_melatonin"))
+            StatsSection("Body")
+            StatBar("Heartbeat", "%.0f bpm".format(s.optDouble("heartbeat_bpm")),
+                ((s.optDouble("heartbeat_bpm") - 30) / 120.0).coerceIn(0.0, 1.0))
+            CountBar("Signals", s.optLong("signals"))
+            CountBar("Reflex", s.optLong("reflex"))
+            CountBar("Deliberate", s.optLong("deliberate"))
+            StatsSection("Chunks history (recorded on this phone)")
+            HistoryChart(StatsHistory.points(context))
+            Text("LAN dashboard:\n${QumiServer.lanDashboardUrl(context)}\n" +
+                "Plain HTTP + token, trusted network only.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun StatsSection(title: String) {
+    Text(title, fontWeight = FontWeight.Bold,
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.padding(top = 10.dp))
+}
+
+@Composable
+private fun CountBar(label: String, value: Long) {
+    val frac = if (value <= 0) 0.0
+        else (kotlin.math.log10((value + 1).toDouble()) /
+            kotlin.math.log10(100001.0)).coerceIn(0.0, 1.0)
+    StatBar(label, value.toString(), frac)
+}
+
+@Composable
+private fun UnitBar(label: String, value: Double) {
+    StatBar(label, "%.2f".format(value), value.coerceIn(0.0, 1.0))
+}
+
+@Composable
+private fun StatBar(label: String, valueText: String, frac: Double) {
+    val track = MaterialTheme.colorScheme.surface
+    val fill = MaterialTheme.colorScheme.primary
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.widthIn(min = 130.dp, max = 130.dp),
+            style = MaterialTheme.typography.bodyMedium)
+        Canvas(Modifier.weight(1f).height(14.dp).padding(horizontal = 8.dp)) {
+            val h = 14.dp.toPx()
+            drawRoundRect(track, size = androidx.compose.ui.geometry.Size(size.width, h),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2, h / 2))
+            if (frac > 0) {
+                drawRoundRect(fill,
+                    size = androidx.compose.ui.geometry.Size(
+                        (size.width * frac).toFloat().coerceAtLeast(h), h),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2, h / 2))
+            }
+        }
+        Text(valueText, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun MoodBar(mood: Double) {
+    val track = MaterialTheme.colorScheme.surface
+    val fill = if (mood >= 0) MaterialTheme.colorScheme.primary
+               else Color(0xFF7B5CD6)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Mood", Modifier.widthIn(min = 130.dp, max = 130.dp),
+            style = MaterialTheme.typography.bodyMedium)
+        Canvas(Modifier.weight(1f).height(14.dp).padding(horizontal = 8.dp)) {
+            val h = 14.dp.toPx()
+            drawRoundRect(track, size = androidx.compose.ui.geometry.Size(size.width, h),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2, h / 2))
+            val mid = size.width / 2
+            val end = mid + (size.width / 2 * mood.coerceIn(-1.0, 1.0)).toFloat()
+            drawRoundRect(fill,
+                topLeft = Offset(minOf(mid, end), 0f),
+                size = androidx.compose.ui.geometry.Size(
+                    kotlin.math.abs(end - mid).coerceAtLeast(2f), h),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2, h / 2))
+        }
+        Text("%+.2f".format(mood), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun HistoryChart(points: List<StatsHistory.Point>) {
+    val fill = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.surface
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+        color = track) {
+        Column(Modifier.padding(12.dp)) {
+            if (points.size < 2) {
+                Text("Open Live a few times over days — her growth line " +
+                    "records real snapshots here." +
+                    if (points.size == 1) "\n1 point so far: ${points[0].chunks} chunks"
+                    else "")
+            } else {
+                Text("${points.first().chunks} → ${points.last().chunks} chunks · " +
+                    "${points.size} snapshots",
+                    style = MaterialTheme.typography.bodySmall)
+                Canvas(Modifier.fillMaxWidth().height(110.dp).padding(top = 8.dp)) {
+                    val chartH = 110.dp.toPx()
+                    val max = points.maxOf { it.chunks }.coerceAtLeast(1)
+                    val path = androidx.compose.ui.graphics.Path()
+                    points.forEachIndexed { i, p ->
+                        val px = 10f + (size.width - 20f) * i / (points.size - 1)
+                        val py = chartH - 12f - (chartH - 28f) * p.chunks / max
+                        if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                    }
+                    drawPath(path, fill,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                            width = 2.5.dp.toPx()))
+                }
+            }
+        }
     }
 }
 
@@ -448,7 +659,8 @@ private fun QBitsPage(activity: MainActivity, onOpen: (String) -> Unit) {
                 if (qbits.isEmpty()) Text("No QBits yet — create one above.")
                 qbits.forEach { q ->
                     Button(onClick = { onOpen(q.name) }) {
-                        Text("🧩 ${q.name} · ${q.chunks} chunks · ${q.exchanges} exchanges")
+                        Text("🧩 ${q.name} · ${q.chunks} chunks · ${q.exchanges} exchanges" +
+                            " · mood %.2f".format(q.mood))
                     }
                 }
             }

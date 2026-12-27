@@ -20,6 +20,9 @@ mod files;
 mod growth;
 mod life;
 mod model;
+mod quant;
+mod tools;
+mod work;
 mod neurons;
 mod qbits;
 mod senses;
@@ -219,6 +222,9 @@ fn real_main() {
         "shards" => shards_qumi(&store, &args),
         "automate" => automate_qumi(&store, &args),
         "tool" => tool_qumi(&store, &args),
+        "tools" => tools_qumi(&store, &args),
+        "work" => work_qumi(&store, &args),
+        "think-train" => think_train_qumi(&store, &args),
         "pc" => pc_qumi(&store, &args),
         "create" => create_qumi(&store, &args),
         "bake-train" => bake_qumi(&store, &args),
@@ -330,7 +336,12 @@ fn real_main() {
             println!("  qq automate list|add|run-due  tasks in .qumi-config (>=1 min)");
             println!("  qq tool list|register|run     tools she learns outcomes from");
             println!("  qq pc status|setup            her little FlairiumOS PC (honest)");
-            println!("  qq create music|image|audio|video [prompt] [--out path]  .mid/.ppm/.wav/.gif chunk-walk hooks (not diffusion)");
+            println!("  qq create music|image|audio|video [prompt] [--out path]  .mid/.png/.ppm/.wav/.mp3/.gif/.mp4 chunk-walk hooks (not diffusion; mp3/mp4 via ffmpeg)");
+            println!("  qq tools list|run <name> [arg] [--consent]  assistant tool registry (permissions named, never bypassed)");
+            println!("  qq work devices|register <name> [kind]|jobs|enqueue <kind> <payload>|claim <device>|run <job-id>");
+            println!("                    workload sharing queue for connected devices");
+            println!("  qq think-train [--examples N] [--epochs N]  train think-token use on computed examples");
+            println!("  qq train <file> --alongside [--epochs N] [--background]  Option C: native + alongside adapter, 40% RAM guard");
             println!("  qq media train image|audio|video <file>  learn fact chunks from a media file");
             println!("  qq bake-train low|high [path] .neurons variant for low/high-end");
             println!("  qq flairiumos [setup]  detect + generate first-boot config/unit/desktop/AirCake draft (future)");
@@ -352,7 +363,7 @@ fn real_main() {
             println!("  qq model inspect <file.gguf>|vocab <file|name>|select <name|none>");
             println!("  qq model generate <name|file.gguf> \"prompt\" [--max N]  tiny pure-Rust llama, streamed");
             println!("  qq model compress <in> <out>|decompress <in> <out>");
-            println!("                    small F32/F16 llama only; quantized/big honestly refused");
+            println!("                    small llama; F32/F16/Q4/Q5/Q8_0/Q4_K/Q5_K/Q6_K dequantized, big/other honestly refused");
             println!("  qq memory list|short <title> <text>|long <name> <text>  qq.agent brain memories");
             println!("  qq sessions       recent chats (session ids) + QBits menu");
             println!("  qq icon           her Q icon as ANSI art");
@@ -1214,13 +1225,13 @@ fn create_qumi(store: &store::Store, args: &[String]) {
         }
         Some(kind @ ("image" | "audio" | "video")) => {
             let (default_name, label) = match kind {
-                "image" => ("qumi.ppm", "PPM image"),
-                "audio" => ("qumi.wav", "WAV audio"),
-                _ => ("qumi.gif", "animated GIF"),
+                "image" => ("qumi.png", "image"),
+                "audio" => ("qumi.wav", "audio"),
+                _ => ("qumi.gif", "video"),
             };
             // Back-compat: `qq create image out.ppm` positional path.
             let positional_path = pos.get(1).filter(|p| {
-                [".ppm", ".wav", ".gif"].iter().any(|ext| p.ends_with(ext))
+                [".ppm", ".png", ".wav", ".mp3", ".ogg", ".gif", ".mp4", ".webm"].iter().any(|ext| p.ends_with(ext))
             }).cloned();
             let dest = out_path
                 .or(positional_path)
@@ -1549,16 +1560,17 @@ fn train_qumi(store: &store::Store, args: &[String]) {
             eprintln!("scrape+train needs --consent (her person agrees to this exact page). Nothing fetched.");
             std::process::exit(2);
         }
+        let epochs: usize = args.iter().position(|a| a == "--epochs")
+            .and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok())
+            .unwrap_or(1).clamp(1, 20);
         let mut brain = load_brain(store);
-        println!("{SKY}qq train{RESET} scrape+train {url} (consent given)");
-        match scrape::fetch(url) {
-            Ok(bytes) => {
-                let text = scrape::html_to_text(&String::from_utf8_lossy(&bytes));
-                let report = scrape::learn_from_text(&mut brain, &text, url);
+        println!("{SKY}qq train{RESET} scrape+train {url} (consent given, {epochs} epochs, fetched once)");
+        match scrape::scrape_train_epochs(&mut brain, url, epochs, true) {
+            Ok(report) => {
                 store.save(&brain).expect("save Qumi");
                 println!(
-                    "kept {} of {} sentences, learned {} chunks; page discarded, source recorded",
-                    report.sentences_kept, report.sentences_seen, report.chunks_learned
+                    "kept {} sentences x {} epochs, learned {} chunks; page discarded, source recorded",
+                    report.sentences_kept, report.epochs, report.chunks_learned
                 );
             }
             Err(e) => {
@@ -1611,6 +1623,9 @@ fn train_qumi(store: &store::Store, args: &[String]) {
                 pairs_mode = true;
                 i += 1;
             }
+            "--alongside" | "--consent" => {
+                i += 1;
+            }
             "--threads" => {
                 let value = args.get(i + 1).cloned().unwrap_or_else(|| "all".into());
                 limits.threads = config::resolve_threads_value(Some(&value));
@@ -1652,6 +1667,38 @@ fn train_qumi(store: &store::Store, args: &[String]) {
     }
     if agent::over_ram_budget(40) == Some(true) {
         println!("RAM guard: qq RSS already over 40% of total RAM — training cancelled before starting (40% rule).");
+        return;
+    }
+    if args.iter().any(|a| a == "--alongside") {
+        let text = if source == "-" {
+            use std::io::Read as _;
+            let mut buf = String::new();
+            let _ = std::io::stdin().read_to_string(&mut buf);
+            buf
+        } else {
+            match std::fs::read_to_string(&source) {
+                Ok(t) => t,
+                Err(e) => { eprintln!("train --alongside: {e}"); std::process::exit(1); }
+            }
+        };
+        println!("{SKY}qq train --alongside{RESET} Option C: native + alongside model, {epochs} epochs, 40% RAM guard");
+        match train::train_alongside(store, &mut brain, &text, epochs, &limits) {
+            Ok(report) => {
+                store.save(&brain).expect("save Qumi");
+                println!("  native: {} sentences / {} chunks — {}",
+                    report.native_sentences, report.native_chunks, report.stop_reason);
+                println!("  growth: stage {} params ({})",
+                    report.growth.chosen_stage_params, report.growth.note);
+                if report.model_name.is_empty() {
+                    println!("  alongside: {}", report.model_note);
+                } else {
+                    println!("  alongside {}: adapter loss {:?} -> {:?} ({})",
+                        report.model_name, report.adapter_loss_before,
+                        report.adapter_loss_after, report.model_note);
+                }
+            }
+            Err(e) => { eprintln!("train --alongside failed: {e}"); std::process::exit(1); }
+        }
         return;
     }
     if pairs_mode {
@@ -2194,6 +2241,27 @@ fn model_qumi(store: &store::Store, args: &[String]) {
     let (pos, _force) = positionals(args);
     let pos: Vec<String> = pos.into_iter().filter(|a| a != "--compress").collect();
     match pos.first().map(|s| s.as_str()) {
+        Some("hf-info") => {
+            let Some(repo) = pos.get(1) else {
+                eprintln!("usage: qq model hf-info <owner/name> [--dataset]");
+                std::process::exit(2);
+            };
+            let result = if args.iter().any(|a| a == "--dataset") {
+                model::hf_dataset_info(repo)
+            } else {
+                model::hf_model_info(repo)
+            };
+            match result {
+                Ok(info) => {
+                    println!("{SKY}qq model hf-info{RESET} {}", info.id);
+                    println!("  license : {}", info.license.as_deref().unwrap_or("unknown (pull would refuse)"));
+                    println!("  gated   : {} · private: {}", info.gated, info.private);
+                    println!("  files   : {}", info.siblings.iter().take(20)
+                        .cloned().collect::<Vec<_>>().join(", "));
+                }
+                Err(e) => { eprintln!("hf-info failed: {e}"); std::process::exit(1); }
+            }
+        }
         Some("list") | None => {
             let models = model::list_models(store);
             println!("{SKY}qq model list{RESET} ({})", model::models_dir(store).display());
@@ -2444,4 +2512,149 @@ fn model_qumi(store: &store::Store, args: &[String]) {
             std::process::exit(2);
         }
     }
+}
+
+
+/// `qq tools list|run <name> [arg...] [--consent]` — assistant
+/// tool registry; sensitive platform tools refuse honestly.
+fn tools_qumi(store: &store::Store, args: &[String]) {
+    ensure_born(store);
+    let consent = args.iter().any(|a| a == "--consent");
+    let (pos, _force) = positionals(args);
+    let pos: Vec<String> = pos.into_iter().filter(|a| a != "--consent").collect();
+    match pos.first().map(|s| s.as_str()) {
+        Some("list") | None => {
+            println!("{SKY}qq tools{RESET} assistant actions (permission · risk · consent)");
+            for t in tools::catalog() {
+                println!("  {:<16} {:<12} {:<10} {}{} — {}{}",
+                    t.name, t.permission, t.risk,
+                    if t.needs_consent { "consent " } else { "" },
+                    if t.available { "available" } else { "UNAVAILABLE in core" },
+                    t.description,
+                    if t.note.is_empty() { String::new() } else { format!(" ({})", t.note) });
+            }
+        }
+        Some("run") => {
+            let Some(name) = pos.get(1) else {
+                eprintln!("usage: qq tools run <name> [arg...] [--consent]");
+                std::process::exit(2);
+            };
+            let arg = pos[2..].join(" ");
+            let mut brain = load_brain(store);
+            match tools::run_tool(store, &mut brain, name, &arg, consent) {
+                Ok(out) => {
+                    store.save(&brain).expect("save Qumi");
+                    println!("{SKY}qq tools {name}{RESET}\n{out}");
+                }
+                Err(e) => { eprintln!("tool failed: {e}"); std::process::exit(1); }
+            }
+        }
+        _ => { eprintln!("usage: qq tools list|run <name> [arg] [--consent]"); std::process::exit(2); }
+    }
+}
+
+/// `qq work ...` — workload sharing queue for connected devices.
+fn work_qumi(store: &store::Store, args: &[String]) {
+    ensure_born(store);
+    let _ = agent::ensure_agent_layout(store);
+    let consent = args.iter().any(|a| a == "--consent");
+    let (pos, _force) = positionals(args);
+    let pos: Vec<String> = pos.into_iter().filter(|a| a != "--consent").collect();
+    match pos.first().map(|s| s.as_str()) {
+        Some("devices") | None => {
+            let devices = work::list_devices(store);
+            println!("{SKY}qq work devices{RESET} {} registered", devices.len());
+            for d in devices {
+                println!("  {} · {} · last seen {}", d.id, d.kind, d.last_seen);
+            }
+        }
+        Some("register") => {
+            let Some(name) = pos.get(1) else {
+                eprintln!("usage: qq work register <name> [kind]");
+                std::process::exit(2);
+            };
+            match work::register_device(store, name, pos.get(2).map(|s| s.as_str()).unwrap_or("")) {
+                Ok(d) => println!("{SKY}qq work{RESET} registered {} ({})", d.id, d.kind),
+                Err(e) => { eprintln!("register failed: {e}"); std::process::exit(1); }
+            }
+        }
+        Some("jobs") => {
+            for job in work::list_jobs(store) {
+                println!("  {} · {} · {} · claimed_by={} · {}",
+                    job.id, job.kind, job.status, job.claimed_by,
+                    job.payload.chars().take(60).collect::<String>());
+            }
+        }
+        Some("enqueue") => {
+            let Some(kind) = pos.get(1) else {
+                eprintln!("usage: qq work enqueue <kind> <payload...> [--consent]");
+                std::process::exit(2);
+            };
+            let payload = pos[2..].join(" ");
+            match work::enqueue_job(store, kind, &payload, consent) {
+                Ok(job) => println!("{SKY}qq work{RESET} queued {} ({})", job.id, job.kind),
+                Err(e) => { eprintln!("enqueue failed: {e}"); std::process::exit(1); }
+            }
+        }
+        Some("claim") => {
+            let Some(device) = pos.get(1) else {
+                eprintln!("usage: qq work claim <device>");
+                std::process::exit(2);
+            };
+            match work::claim_job(store, device) {
+                Ok(Some(job)) => println!("claimed {} ({})\npayload: {}", job.id, job.kind, job.payload),
+                Ok(None) => println!("no queued jobs"),
+                Err(e) => { eprintln!("claim failed: {e}"); std::process::exit(1); }
+            }
+        }
+        Some("run") => {
+            let Some(id) = pos.get(1) else {
+                eprintln!("usage: qq work run <job-id>");
+                std::process::exit(2);
+            };
+            let _ = work::register_device(store, "host", "qq-cli");
+            let Some(job) = work::get_job(store, id) else {
+                eprintln!("no job {id}");
+                std::process::exit(1);
+            };
+            let job = if job.status == "queued" {
+                match work::claim_job(store, "host") {
+                    Ok(Some(claimed)) if claimed.id == job.id => claimed,
+                    _ => job,
+                }
+            } else { job };
+            let mut brain = load_brain(store);
+            match work::execute_job(store, &mut brain, &job) {
+                Ok(result) => {
+                    store.save(&brain).expect("save Qumi");
+                    let _ = work::complete_job(store, id, &job.claimed_by, &result, true);
+                    println!("{SKY}qq work run{RESET} {} done\n{result}", job.id);
+                }
+                Err(e) => {
+                    let _ = work::complete_job(store, id, &job.claimed_by, &e, false);
+                    eprintln!("job failed: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        _ => {
+            eprintln!("usage: qq work devices|register|jobs|enqueue|claim|run");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// `qq think-train [--examples N] [--epochs N]`
+fn think_train_qumi(store: &store::Store, args: &[String]) {
+    ensure_born(store);
+    let get = |flag: &str, default: usize| args.iter().position(|a| a == flag)
+        .and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()).unwrap_or(default);
+    let mut brain = load_brain(store);
+    let report = think::train_think(&mut brain, get("--examples", 48), get("--epochs", 6));
+    store.save(&brain).expect("save Qumi");
+    println!("{SKY}qq think-train{RESET} {} computed examples x {} epochs",
+        report.examples, report.epochs);
+    println!("  probes correct {} -> {} · think block emitted in {}/12 probes",
+        report.correct_before, report.correct_after, report.think_emitted_after);
+    println!("{DIM}math stays computed at reply time; this trains her weights to reason first{RESET}");
 }

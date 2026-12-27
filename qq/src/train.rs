@@ -792,6 +792,171 @@ pub fn train_stdin(
     )
 }
 
+
+// ---- Option C: train alongside (native + open-weight together) ----
+
+/// Staged growth ladder from the plan: 600k -> ... -> 600M -> 1B.
+/// A stage is only chosen when its f32 weight footprint fits the
+/// 40%-of-RAM budget; bigger stages are named, never faked.
+pub const GROWTH_STAGES: &[u64] = &[
+    600_000, 2_000_000, 6_000_000, 20_000_000, 60_000_000,
+    200_000_000, 600_000_000, 1_000_000_000,
+];
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)] // fields reported via CLI/dashboard JSON
+pub struct GrowthPlan {
+    pub total_ram_mb: Option<u64>,
+    pub budget_mb: Option<u64>, // 40% of total
+    pub chosen_stage_params: u64,
+    pub next_stage_params: Option<u64>,
+    pub note: String,
+}
+
+pub fn growth_plan() -> GrowthPlan {
+    let total = crate::agent::total_ram_mb();
+    let budget = crate::agent::ram_budget_mb(40);
+    let chosen = match budget {
+        Some(budget_mb) => GROWTH_STAGES.iter().copied()
+            .filter(|params| params * 4 / (1024 * 1024) <= budget_mb)
+            .last().unwrap_or(GROWTH_STAGES[0]),
+        None => GROWTH_STAGES[0],
+    };
+    let next = GROWTH_STAGES.iter().copied().find(|p| *p > chosen);
+    GrowthPlan {
+        total_ram_mb: total,
+        budget_mb: budget,
+        chosen_stage_params: chosen,
+        next_stage_params: next,
+        note: match (total, budget) {
+            (Some(t), Some(b)) => format!(
+                "40% of {t} MB RAM = {b} MB budget; stage {chosen} params fits as f32, {}",
+                next.map(|n| format!("next stage {n} needs {} MB and waits for more RAM",
+                    n * 4 / (1024 * 1024))).unwrap_or_else(|| "top stage reached".into())),
+            _ => "total RAM unknown on this OS — staying at the 600k stage, not guessing".into(),
+        },
+    }
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct AlongsideReport {
+    pub epochs: usize,
+    pub native_sentences: usize,
+    pub native_chunks: usize,
+    pub model_name: String,
+    pub adapter_loss_before: Option<f32>,
+    pub adapter_loss_after: Option<f32>,
+    pub model_note: String,
+    pub growth: GrowthPlan,
+    pub stop_reason: String,
+}
+
+/// Option C training: each epoch trains her native brain on the
+/// text AND (when a model is selected) trains the alongside
+/// model's bias adapter on user:/qumi: pairs in the same text, or
+/// on sentence continuations when there are no pairs. The 40% RAM
+/// guard cancels before starting when RSS already exceeds budget.
+/// Adapter training is real gradient descent; base GGUF weights
+/// are frozen (honest scope, see model::train_bias_adapter).
+pub fn train_alongside(
+    store: &Store,
+    brain: &mut Brain,
+    text: &str,
+    epochs: usize,
+    limits: &TrainLimits,
+) -> Result<AlongsideReport, String> {
+    let growth = growth_plan();
+    if crate::agent::over_ram_budget(40) == Some(true) {
+        return Ok(AlongsideReport {
+            epochs: 0,
+            native_sentences: 0,
+            native_chunks: 0,
+            model_name: String::new(),
+            adapter_loss_before: None,
+            adapter_loss_after: None,
+            model_note: String::new(),
+            growth,
+            stop_reason: "cancelled-ram: RSS already over 40% of total RAM (40% rule)".into(),
+        });
+    }
+    let epochs = epochs.clamp(1, 20);
+    let mut sentences = 0;
+    let mut chunks = 0;
+    let mut stop_reason = "completed".to_string();
+    for _ in 0..epochs {
+        let mut progress = |_p: &TrainProgress| {};
+        let report = train_text(store, brain, text, limits, None, &mut progress)
+            .map_err(|e| e.to_string())?;
+        sentences += report.progress.sentences;
+        chunks += report.progress.chunks_learned;
+        if report.progress.stop_reason != "completed" {
+            stop_reason = report.progress.stop_reason.clone();
+            break;
+        }
+        if crate::agent::over_ram_budget(40) == Some(true) {
+            stop_reason = "cancelled-ram: crossed 40% of total RAM mid-training".into();
+            break;
+        }
+    }
+    // Alongside adapter: pairs if present, else first-half ->
+    // second-half sentence continuations.
+    let (model_name, loss_before, loss_after, model_note) =
+        match crate::config::selected_model(store) {
+            None => (String::new(), None, None,
+                "no alongside model selected — native trained alone (qq config model <name>)".to_string()),
+            Some(name) => {
+                let pairs = crate::agent::parse_pairs(text);
+                let pairs: Vec<(String, String)> = if !pairs.is_empty() {
+                    pairs
+                } else {
+                    crate::scrape::sentences(text).into_iter().take(24)
+                        .filter_map(|sentence| {
+                            let words: Vec<&str> = sentence.split_whitespace().collect();
+                            if words.len() < 4 { return None; }
+                            let mid = words.len() / 2;
+                            Some((words[..mid].join(" "), words[mid..].join(" ")))
+                        }).collect()
+                };
+                match train_adapter_for_selected(store, &name, &pairs, epochs) {
+                    Ok((before, after)) => (name, Some(before), Some(after),
+                        "bias adapter trained (base weights frozen), saved beside the model".into()),
+                    Err(e) => (name, None, None, format!("adapter not trained: {e}")),
+                }
+            }
+        };
+    Ok(AlongsideReport {
+        epochs,
+        native_sentences: sentences,
+        native_chunks: chunks,
+        model_name,
+        adapter_loss_before: loss_before,
+        adapter_loss_after: loss_after,
+        model_note,
+        growth,
+        stop_reason,
+    })
+}
+
+fn train_adapter_for_selected(
+    store: &Store,
+    name: &str,
+    pairs: &[(String, String)],
+    epochs: usize,
+) -> Result<(f32, f32), String> {
+    let path = crate::model::model_file_path(store, name)
+        .ok_or_else(|| format!("selected model {name:?} file missing"))?;
+    if path.to_string_lossy().ends_with(".quChunk") {
+        return Err("model is chunk-compressed; decompress before adapter training".into());
+    }
+    let llama = crate::model::TinyLlama::load(&path)?;
+    let bias = crate::model::load_adapter_bias(store, name);
+    let (before, after, bias) =
+        llama.train_bias_adapter(pairs, epochs * 10, 0.3, bias)?;
+    crate::model::save_adapter_bias(store, name, &bias)?;
+    Ok((before, after))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1032,4 +1197,32 @@ mod tests {
         assert!(!is_pairs);
     }
 
+
+    #[test]
+    fn growth_plan_respects_ram_budget() {
+        let plan = growth_plan();
+        assert!(GROWTH_STAGES.contains(&plan.chosen_stage_params));
+        if let Some(budget) = plan.budget_mb {
+            assert!(plan.chosen_stage_params * 4 / (1024 * 1024) <= budget
+                || plan.chosen_stage_params == GROWTH_STAGES[0]);
+        }
+        assert!(!plan.note.is_empty());
+    }
+
+    #[test]
+    fn train_alongside_native_epochs_without_model() {
+        let dir = std::env::temp_dir().join(format!("qumi-alongside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.join("home"));
+        store.setup().unwrap();
+        crate::agent::ensure_agent_layout(&store).unwrap();
+        let mut brain = store.load().unwrap();
+        let limits = TrainLimits::default();
+        let report = train_alongside(&store, &mut brain,
+            "the cat sleeps warm today. the dog runs fast outside.", 2, &limits).unwrap();
+        assert_eq!(report.epochs, 2);
+        assert!(report.native_chunks > 0, "{report:?}");
+        assert!(report.model_note.contains("no alongside model"), "{report:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

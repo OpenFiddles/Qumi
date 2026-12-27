@@ -39,6 +39,24 @@ javac -source 17 -target 17 -cp "$PLATFORM" -d build/classes \
 "$BT/d8" --lib "$PLATFORM" --min-api 26 --output build/dex \
   build/classes/org/openfiddles/qumi/*.class
 
+echo "== optional bundled dashboard (libqq-dashboard.so) =="
+# The dashboard is a separate Rust service (../dashboard). Android
+# only extracts lib*.so as executables, so its binary is packaged
+# as libqq-dashboard.so when a prebuilt artifact exists. Absent =
+# honest "not bundled" in Settings; the qq LAN dashboard still works.
+for pair in "arm64-v8a:aarch64-linux-android" "x86_64:x86_64-linux-android"; do
+  abi="${pair%%:*}"; triple="${pair##*:}"
+  src="../dashboard/target/$triple/release/qq-dashboard"
+  [ -f "$src" ] || src="../dashboard/target/$triple/release/libqq-dashboard"
+  if [ -f "$src" ]; then
+    mkdir -p "app/lib/$abi"
+    cp "$src" "app/lib/$abi/libqq-dashboard.so"
+    echo "bundled dashboard for $abi from $src"
+  else
+    echo "no dashboard artifact for $abi ($src) — not bundled"
+  fi
+done
+
 echo "== package native libs + dex =="
 cd build
 cp qumi-unsigned.apk qumi-packed.apk
@@ -51,6 +69,13 @@ cp ../app/lib/x86_64/libqq.so lib/x86_64/
 "$NDK_BIN/llvm-strip" lib/arm64-v8a/libqq.so lib/x86_64/libqq.so 2>/dev/null || true
 ls -lh lib/arm64-v8a/libqq.so lib/x86_64/libqq.so
 zip -q -0 qumi-packed.apk lib/arm64-v8a/libqq.so lib/x86_64/libqq.so
+for abi in arm64-v8a x86_64; do
+  if [ -f "../app/lib/$abi/libqq-dashboard.so" ]; then
+    cp "../app/lib/$abi/libqq-dashboard.so" "lib/$abi/libqq-dashboard.so"
+    zip -q -0 qumi-packed.apk "lib/$abi/libqq-dashboard.so"
+    echo "packaged lib/$abi/libqq-dashboard.so"
+  fi
+done
 cd ..
 
 echo "== align + debug sign =="

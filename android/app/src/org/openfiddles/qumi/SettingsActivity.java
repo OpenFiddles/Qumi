@@ -343,6 +343,11 @@ public class SettingsActivity extends Activity {
         toggle("Learn from screen/app context (queued, asleep/forced only)",
             p.getBoolean("perm_learn_screen", false),
             v -> p.edit().putBoolean("perm_learn_screen", v).apply());
+        toggle("Learn from screen TEXT (separate opt-in, queued asleep/forced)",
+            p.getBoolean("perm_learn_screen_text", false),
+            v -> p.edit().putBoolean("perm_learn_screen_text", v).apply());
+        note("Screen text: password fields skipped, capped + throttled. "
+            + "This is the spyware-shaped capability — official build only.");
 
         if (termuxInstalled()) {
             btn("Run commands in Termux: " + onOff(has("com.termux.permission.RUN_COMMAND")), () ->
@@ -369,11 +374,15 @@ public class SettingsActivity extends Activity {
             warnThen("Read SMS",
                 "Qumi could read your text messages, including sign-in codes. Very sensitive.",
                 () -> requestPermissions(new String[]{Manifest.permission.READ_SMS}, 52)));
-        btn("SMS send (assistant texts for you): " + onOff(has(Manifest.permission.SEND_SMS)), () ->
-            warnThen("Send SMS",
-                "Qumi could send texts as you, as your assistant. This build never "
-                + "sends SMS by itself — only a future explicit send action would.",
-                () -> requestPermissions(new String[]{Manifest.permission.SEND_SMS}, 53)));
+        btn("SMS draft (opens your SMS app, you press send)", () ->
+            warnThen("SMS draft",
+                "Qumi opens your SMS app with a draft you review and send "
+                + "yourself. Qumi never sends SMS by itself, and never "
+                + "premium SMS. No SEND_SMS grant is needed for a draft.",
+                () -> {
+                    try { startActivity(AssistantActions.smsDraftIntent("", "")); }
+                    catch (Exception e) { toast("No SMS app found"); }
+                }));
         btn("Device admin: " + onOff(deviceAdminOn()), () ->
             warnThen("Device admin",
                 "Device admin makes Qumi harder to uninstall. This build declares no lock, "
@@ -512,6 +521,17 @@ public class SettingsActivity extends Activity {
     }
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == 71) {
+            // MediaProjection consent result -> real H.264 stream.
+            if (ScreenStreamService.startWithConsent(this, res, data)) {
+                toast("Screen streaming started: " + ScreenStreamService.streamUrl(this)
+                        + " Stop it from the notification.");
+            } else {
+                toast(ScreenStreamService.lastError());
+            }
+            build();
+            return;
+        }
         if (res != RESULT_OK || data == null) return;
         if (req == REQ_FOLDER && data.getData() != null) {
             Uri uri = data.getData();

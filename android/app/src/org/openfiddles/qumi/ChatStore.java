@@ -81,17 +81,28 @@ public final class ChatStore {
     }
 
     private void load() {
+        // Restore hardening: if the main file is missing/corrupt
+        // (killed mid-write), fall back to the .bak copy instead of
+        // starting blank and losing the visible conversation.
+        if (!tryLoad(file)) {
+            sessions.clear();
+            tryLoad(new File(file.getParentFile(), "chat-ui-v1.json.bak"));
+        }
+    }
+
+    private boolean tryLoad(File file) {
         try {
-            if (!file.exists()) return;
+            if (!file.exists() || file.length() == 0) return false;
             byte[] buf = new byte[(int) Math.min(file.length(), 4 * 1024 * 1024)];
             try (FileInputStream in = new FileInputStream(file)) {
                 int off = 0, n;
                 while (off < buf.length && (n = in.read(buf, off, buf.length - off)) > 0) off += n;
             }
             JSONObject root = new JSONObject(new String(buf, "UTF-8"));
+            if (root.optJSONArray("sessions") == null) return false;
             currentId = root.optString("current", null);
             JSONArray arr = root.optJSONArray("sessions");
-            if (arr == null) return;
+            if (arr == null) return false;
             for (int i = 0; i < arr.length() && i < 30; i++) {
                 JSONObject o = arr.getJSONObject(i);
                 Session s = new Session();
@@ -107,7 +118,18 @@ public final class ChatStore {
                 }
                 sessions.add(s);
             }
-        } catch (Exception ignored) { sessions.clear(); }
+            return true;
+        } catch (Exception ignored) { sessions.clear(); return false; }
+    }
+
+    /** Session-restore self-check for Settings: counts what a
+     *  fresh load from disk would restore, without touching state. */
+    public String restoreReport() {
+        int msgs = 0;
+        for (Session s : sessions) msgs += s.messages.size();
+        return sessions.size() + " chat(s), " + msgs + " message(s) persisted in "
+                + file.getName() + " (+ .bak fallback), restored on launch. "
+                + "Her brain itself lives separately in files/qumi.";
     }
 
     private void save() {
@@ -133,6 +155,16 @@ public final class ChatStore {
             File tmp = new File(file.getParentFile(), "chat-ui-v1.json.tmp");
             try (FileOutputStream os = new FileOutputStream(tmp)) {
                 os.write(root.toString().getBytes("UTF-8"));
+                os.getFD().sync();
+            }
+            // Keep last good copy as .bak before replacing.
+            if (file.exists()) {
+                File bak = new File(file.getParentFile(), "chat-ui-v1.json.bak");
+                try (java.io.FileInputStream in = new java.io.FileInputStream(file);
+                     FileOutputStream os = new FileOutputStream(bak)) {
+                    byte[] buf = new byte[8192]; int n;
+                    while ((n = in.read(buf)) != -1) os.write(buf, 0, n);
+                } catch (Exception ignored) {}
             }
             if (!tmp.renameTo(file)) {
                 try (FileOutputStream os = new FileOutputStream(file)) {

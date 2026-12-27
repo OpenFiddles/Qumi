@@ -52,9 +52,9 @@ public final class PermissionCatalog {
             + "see and help on-screen, like a real assistant. Android "
             + "shows its own screen-capture consent every session; "
             + "nothing is captured without it, and the system "
-            + "recording indicator stays visible. Encoder/streaming "
-            + "transport is not built yet — consent flow only, no "
-            + "frames leave the phone in this build.",
+            + "recording indicator stays visible. The H.264 encoder "
+            + "streams to this phone only by default (LAN is a separate "
+            + "toggle + token), with a Stop action in the notification.",
             null, null, false,
             "Screen-streaming assistant: she sees your screen (with per-session consent) and helps"));
         out.add(new Spec("notifications", "Notifications",
@@ -100,7 +100,8 @@ public final class PermissionCatalog {
         out.add(new Spec("overlay", "Draw over other apps",
             "A floating Qumi bubble over other apps. This can also be "
             + "abused to spy or trick taps, which is why Android hides "
-            + "it in special-access Settings. Stub: no bubble yet.",
+            + "it in special-access Settings. The bubble itself only "
+            + "opens Qumi; it reads and captures nothing.",
             "android.permission.SYSTEM_ALERT_WINDOW",
             Settings.ACTION_MANAGE_OVERLAY_PERMISSION, false, "Floating Qumi bubble assistant over other apps"));
         out.add(new Spec("modes", "Modes / Do Not Disturb access",
@@ -116,7 +117,8 @@ public final class PermissionCatalog {
         out.add(new Spec("pip", "Picture-in-picture",
             "Keep a small Qumi window while you use other apps. No "
             + "runtime permission exists for PiP; Android controls it "
-            + "per-app in Settings. Declared in the manifest, stub UI.",
+            + "per-app in Settings. Use the PiP button in chat (handy "
+            + "while screen streaming).",
             null, "android.settings.PICTURE_IN_PICTURE_SETTINGS", false, "Mini Qumi assistant window while you use other apps"));
         out.add(new Spec("install_apps", "Install unknown apps",
             "Lets Qumi hand an APK (like her own update) to Android's "
@@ -127,7 +129,8 @@ public final class PermissionCatalog {
             Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, false, "Assistant hands her own updates to Android's installer"));
         out.add(new Spec("alarms", "Exact alarms",
             "Wake-up/reminder alarms at an exact time. Android 12+ "
-            + "asks in special-access Settings. Stub only.",
+            + "asks in special-access Settings. Without it reminders "
+            + "still fire, just approximately — and Qumi says so.",
             "android.permission.SCHEDULE_EXACT_ALARM",
             "android.settings.REQUEST_SCHEDULE_EXACT_ALARM", false, "Assistant reminders/alarms at an exact time"));
         out.add(new Spec("fullscreen_notif", "Full-screen notifications",

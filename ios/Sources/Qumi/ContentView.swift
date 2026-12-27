@@ -8,13 +8,14 @@ enum Destination: Hashable {
 }
 
 /// Sidebar (recent chats + QBits) beside the main pane, per the PDF plan.
-/// Scaffold honesty: the recent-chat and QBit lists start empty because
-/// the host endpoints that would fill them do not exist yet in this tree.
-/// Empty states say so instead of showing seeded fake chats.
+/// Lists load from the qq host (GET /api/sessions, /api/qbits); empty
+/// states say so instead of showing seeded fake chats.
 struct ContentView: View {
     @State private var destination: Destination = .chat
     @State private var sessions: [ChatSession] = []
     @State private var qbits: [QBit] = []
+    @AppStorage("hostURL") private var hostURL: String = ""
+    @StateObject private var client = HostClient()
 
     var body: some View {
         #if os(watchOS)
@@ -72,6 +73,16 @@ struct ContentView: View {
         .navigationTitle("Qumi")
         // Springy, math-based motion instead of stiff stock transitions.
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: destination)
+        .task { await refreshSidebar() }
+        .refreshable { await refreshSidebar() }
+    }
+
+    /// Real host data: recent sessions + QBits from qq. Empty (with the
+    /// honest empty-state text) when no host is set/reachable.
+    private func refreshSidebar() async {
+        guard !hostURL.isEmpty else { return }
+        sessions = await client.fetchSessions(hostURLString: hostURL)
+        qbits = await client.fetchQBits(hostURLString: hostURL).qbits
     }
 
     @ViewBuilder

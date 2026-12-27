@@ -86,6 +86,9 @@ fun SettingsPage(activity: MainActivity, onAppearance: (String, String) -> Unit)
         if (!Appearance.dynamicAvailable())
             Text("Material You dynamic color needs Android 12+; Ember palette is used instead.")
 
+        AssistantSection(activity, ::refresh)
+        TrainSection(context)
+        EnvDashboardSection(context, ::refresh)
         TokenSection(context, ::refresh)
         CpuToolsSection(context, ::refresh)
         PermissionsSection(activity, ::refresh)
@@ -281,15 +284,15 @@ private fun PermissionsSection(activity: MainActivity, refresh: () -> Unit) {
 
 private fun requestPermission(activity: MainActivity, s: PermissionCatalog.Spec) {
     if (s.id == "screen_stream") {
-        // MediaProjection per-session consent; encoder not built
-        // yet, so no frames are captured or sent in this build.
+        // MediaProjection per-session consent; result starts the
+        // real H.264 ScreenStreamService (MainActivity.onActivityResult).
         try {
             val mpm = activity.getSystemService(
                 android.media.projection.MediaProjectionManager::class.java)
             activity.startActivityForResult(mpm.createScreenCaptureIntent(), 71)
             Toast.makeText(activity,
                 "Android will ask to share your screen. Streaming " +
-                    "encoder is not built yet — nothing is captured.",
+                    "starts only if you allow it.",
                 Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
             Toast.makeText(activity, "Screen streaming unavailable: ${e.message}",
@@ -331,6 +334,7 @@ private fun HiddenAdbSection(context: Context, refresh: () -> Unit) {
     }) { Text("Qumi 0.8.0 · native Material 3 · tap 7 times for developer pairing") }
     if (!revealed) return
     Section("Developer pairing (ADB / Shizuku) — hidden on purpose")
+    Text(DeepMenu.statusText(context))
     Text("Developers only. Qumi never bypasses Android security: pairing " +
         "happens in Android's Wireless debugging screen or in Shizuku, " +
         "with a code YOU type there. Anyone who pairs can control this " +
@@ -395,5 +399,285 @@ private fun openSettings(context: Context, action: String) {
     catch (e: Exception) {
         try { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
         catch (ignored: Exception) {}
+    }
+}
+
+@Composable
+private fun AssistantSection(activity: MainActivity, refresh: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = QumiService.prefs(context)
+    var dialog by remember { mutableStateOf<Pair<String, String>?>(null) }
+    Section("Assistant actions")
+    Text("Real actions, each gated by Android's grant + your opt-in. " +
+        "Off by default. Qumi never bypasses a denial.")
+    Text("Screen streaming (H.264): " + if (ScreenStreamService.isRunning())
+            "RUNNING — " + ScreenStreamService.streamUrl(context)
+        else "off. Android asks consent every session; this-phone-only " +
+            "by default, LAN needs the toggle + token.")
+    if (ScreenStreamService.lastError().isNotEmpty())
+        Text(ScreenStreamService.lastError())
+    Button(onClick = {
+        if (ScreenStreamService.isRunning()) {
+            ScreenStreamService.stop(context); refresh()
+        } else {
+            try {
+                val mpm = activity.getSystemService(
+                    android.media.projection.MediaProjectionManager::class.java)
+                activity.startActivityForResult(mpm.createScreenCaptureIntent(), 71)
+            } catch (e: Exception) {
+                Toast.makeText(context, "Streaming unavailable: ${e.message}",
+                    Toast.LENGTH_SHORT).show()
+            }
+        }
+    }) {
+        Text(if (ScreenStreamService.isRunning()) "Stop screen streaming"
+             else "Start screen streaming (Android consent)")
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Switch(checked = prefs.getBoolean("stream_lan", false), onCheckedChange = {
+            prefs.edit().putBoolean("stream_lan", it).apply(); refresh()
+        })
+        Text("Stream to LAN too (token required)", Modifier.padding(start = 8.dp))
+    }
+    Button(onClick = {
+        val cm = context.getSystemService(ClipboardManager::class.java)
+        cm?.setPrimaryClip(ClipData.newPlainText("Qumi stream",
+            ScreenStreamService.streamUrl(context)))
+        Toast.makeText(context, "Stream URL copied (has its token)",
+            Toast.LENGTH_SHORT).show()
+    }) { Text("Copy stream URL") }
+
+    Text("Floating bubble: " + when {
+        BubbleService.isRunning() -> "floating"
+        BubbleService.canDraw(context) -> "allowed, not floating"
+        else -> "draw-over-apps not granted"
+    })
+    Button(onClick = {
+        when {
+            BubbleService.isRunning() -> { BubbleService.stop(context); refresh() }
+            !BubbleService.canDraw(context) -> {
+                try {
+                    context.startActivity(Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:" + context.packageName)))
+                } catch (e: Exception) {
+                    Toast.makeText(context, "Overlay settings unavailable",
+                        Toast.LENGTH_SHORT).show()
+                }
+            }
+            else -> { BubbleService.start(context); refresh() }
+        }
+    }) {
+        Text(if (BubbleService.isRunning()) "Hide floating bubble"
+             else "Show floating bubble")
+    }
+
+    Section("Reminders & alarms")
+    Text("Exact alarms: " + if (AssistantActions.canExactAlarm(context))
+            "granted — reminders fire on the minute."
+        else "not granted — reminders fire approximately.")
+    var label by remember { mutableStateOf("") }
+    var minutes by remember { mutableStateOf("") }
+    OutlinedTextField(label, { label = it }, label = { Text("Reminder label") })
+    OutlinedTextField(minutes, { minutes = it },
+        label = { Text("In how many minutes?") })
+    Button(onClick = {
+        val mins = minutes.trim().toLongOrNull()
+        if (mins == null) {
+            Toast.makeText(context, "Minutes must be a number", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, AssistantActions.scheduleReminder(context,
+                System.currentTimeMillis() + mins * 60_000,
+                label.ifBlank { "Reminder" }), Toast.LENGTH_LONG).show()
+            refresh()
+        }
+    }) { Text("Set reminder") }
+    AssistantActions.reminders(context).forEach { r ->
+        Button(onClick = {
+            Toast.makeText(context, AssistantActions.cancelReminder(context, r.id),
+                Toast.LENGTH_SHORT).show(); refresh()
+        }) {
+            Text("Cancel: ${r.label} · ${java.util.Date(r.atMillis)}" +
+                if (r.exact) " (exact)" else " (approx)")
+        }
+    }
+
+    Section("Read-only assistant reads (opt-in)")
+    Text("Each read needs its toggle AND Android's grant. Read-only: " +
+        "Qumi never sends SMS, and never premium SMS.")
+    listOf(
+        "assistant_read_sms" to "Assistant may read SMS (read-only)",
+        "assistant_read_calls" to "Assistant may read call log (read-only)",
+        "assistant_read_notifications" to "Assistant may read active notifications",
+        "perm_learn_screen_text" to "Learn from screen TEXT (queued asleep/forced)",
+    ).forEach { (key, text) ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(checked = prefs.getBoolean(key, false), onCheckedChange = {
+                prefs.edit().putBoolean(key, it).apply(); refresh()
+            })
+            Text(text, Modifier.padding(start = 8.dp))
+        }
+    }
+    Button(onClick = { dialog = "Recent texts" to AssistantActions.smsSummary(context, 10) }) {
+        Text("Show recent texts")
+    }
+    Button(onClick = { dialog = "Recent calls" to AssistantActions.callLogSummary(context, 10) }) {
+        Text("Show recent calls")
+    }
+    Button(onClick = {
+        dialog = "Notifications" to QumiNotificationListener.activeSummary(context, 10)
+    }) { Text("Show active notifications") }
+    Button(onClick = {
+        AssistantActions.locationOnce(context) { text ->
+            activity.runOnUiThread { dialog = "Location" to text }
+        }
+    }) { Text("Where am I? (one fix, tap-only)") }
+    if (AssistantActions.termuxInstalled(context)) {
+        var cmd by remember { mutableStateOf("") }
+        OutlinedTextField(cmd, { cmd = it },
+            label = { Text("Termux command (you type it)") })
+        Button(onClick = {
+            dialog = "Termux" to AssistantActions.runInTermux(context, cmd)
+        }) { Text("Run in Termux") }
+    } else {
+        Text("Termux is not installed, so run-commands are not offered.")
+    }
+    dialog?.let { (title, body) ->
+        AlertDialog(onDismissRequest = { dialog = null },
+            title = { Text(title) }, text = { Text(body) },
+            confirmButton = {
+                TextButton(onClick = { dialog = null }) { Text("OK") }
+            })
+    }
+}
+
+@Composable
+private fun TrainSection(context: Context) {
+    var epochs by remember { mutableStateOf("") }
+    var textA by remember { mutableStateOf("") }
+    var textB by remember { mutableStateOf("") }
+    var urlC by remember { mutableStateOf("") }
+    var confirmC by remember { mutableStateOf(false) }
+    var dialog by remember { mutableStateOf<Pair<String, String>?>(null) }
+    fun epochsOf() = epochs.trim().toIntOrNull() ?: 1
+    fun run(which: String, call: () -> String) {
+        Toast.makeText(context, "Training $which…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val out = try { call() }
+                catch (e: Exception) { "Train $which failed: ${e.message}" }
+            (context as? android.app.Activity)?.runOnUiThread {
+                dialog = "Train $which" to out
+            }
+        }.start()
+    }
+    Section("Train her")
+    Text("A: corpus text · B: user:/qumi: pairs · C: scrape one page " +
+        "you explicitly agree to. Epochs 1-20.")
+    OutlinedTextField(epochs, { epochs = it }, label = { Text("Epochs (1-20)") })
+    OutlinedTextField(textA, { textA = it },
+        label = { Text("A: corpus text") }, minLines = 3)
+    Button(onClick = {
+        run("A") { QumiApi.trainReport(QumiApi.trainA(context, textA, epochsOf())) }
+    }) { Text("Train A (corpus)") }
+    OutlinedTextField(textB, { textB = it },
+        label = { Text("B: user: hi / qumi: hello friend pairs") }, minLines = 3)
+    Button(onClick = {
+        run("B") { QumiApi.trainReport(QumiApi.trainB(context, textB, epochsOf())) }
+    }) { Text("Train B (pairs)") }
+    OutlinedTextField(urlC, { urlC = it },
+        label = { Text("C: https:// page to scrape + train") })
+    Button(onClick = { confirmC = true }) { Text("Train C (scrape, consent first)") }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = {
+            run("status") { QumiApi.trainReport(QumiApi.trainStatus(context)) }
+        }) { Text("Status") }
+        Button(onClick = {
+            run("cancel") { QumiApi.trainReport(QumiApi.trainCancel(context)) }
+        }) { Text("Cancel training") }
+    }
+    if (confirmC) {
+        AlertDialog(onDismissRequest = { confirmC = false },
+            title = { Text("Scrape this exact page?") },
+            text = { Text("Qumi will fetch $urlC and learn from its text. " +
+                "Only agree for pages you have the right to use. " +
+                "This consent is for this one page, this once.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmC = false
+                    val url = urlC.trim()
+                    run("C") { QumiApi.trainReport(QumiApi.trainC(context, url, true)) }
+                }) { Text("I agree, scrape it") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmC = false }) { Text("Cancel") }
+            })
+    }
+    dialog?.let { (title, body) ->
+        AlertDialog(onDismissRequest = { dialog = null },
+            title = { Text(title) }, text = { Text(body) },
+            confirmButton = {
+                TextButton(onClick = { dialog = null }) { Text("OK") }
+            })
+    }
+}
+
+@Composable
+private fun EnvDashboardSection(context: Context, refresh: () -> Unit) {
+    var pin by remember { mutableStateOf("") }
+    var dialog by remember { mutableStateOf<Pair<String, String>?>(null) }
+    Section("Tiny Linux env (libqq-env)")
+    Text(EnvInstaller.statusText(context))
+    Text("Official mirror only: " + EnvInstaller.downloadUrl() +
+        " — SHA-256 verified before unpacking; unpack rejects " +
+        "traversal/symlinks/devices. Not bundled, files only.")
+    OutlinedTextField(pin, { pin = it },
+        label = { Text("Optional pinned SHA-256") })
+    Button(onClick = {
+        Toast.makeText(context, "Downloading env…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val out = try {
+                EnvInstaller.install(context, pin) { _, _, _ -> }
+            } catch (e: Exception) { "Env install failed: ${e.message}" }
+            (context as? android.app.Activity)?.runOnUiThread {
+                dialog = "Tiny Linux env" to out; refresh()
+            }
+        }.start()
+    }) {
+        Text(if (EnvInstaller.installed(context)) "Reinstall tiny Linux env"
+             else "Download tiny Linux env")
+    }
+    if (EnvInstaller.installed(context)) {
+        Button(onClick = {
+            Toast.makeText(context, EnvInstaller.remove(context),
+                Toast.LENGTH_SHORT).show(); refresh()
+        }) { Text("Delete tiny Linux env") }
+    }
+    Section("Standalone dashboard")
+    Text(DashboardRunner.statusText(context))
+    if (DashboardRunner.bundled(context)) {
+        Button(onClick = {
+            if (DashboardRunner.isRunning()) {
+                Toast.makeText(context, DashboardRunner.stop(),
+                    Toast.LENGTH_SHORT).show(); refresh()
+            } else {
+                Thread {
+                    val out = DashboardRunner.start(context)
+                    (context as? android.app.Activity)?.runOnUiThread {
+                        dialog = "Dashboard" to out; refresh()
+                    }
+                }.start()
+            }
+        }) {
+            Text(if (DashboardRunner.isRunning()) "Stop dashboard"
+                 else "Start dashboard")
+        }
+    }
+    Text("Session restore: " + ChatStore(context).restoreReport())
+    dialog?.let { (title, body) ->
+        AlertDialog(onDismissRequest = { dialog = null },
+            title = { Text(title) }, text = { Text(body) },
+            confirmButton = {
+                TextButton(onClick = { dialog = null }) { Text("OK") }
+            })
     }
 }

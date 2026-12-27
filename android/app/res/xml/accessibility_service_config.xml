@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Stub config: no window-content retrieval, no gestures. -->
+<!-- canRetrieveWindowContent=true is required by Android before
+     screen text can EVER be read; Qumi's code still reads no text
+     unless the separate in-app "learn from screen text" opt-in is
+     on (default off). No gestures. See QumiAccessibilityService. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagDefault"
-    android:canRetrieveWindowContent="false"
+    android:canRetrieveWindowContent="true"
     android:notificationTimeout="500"
     android:description="@string/accessibility_description" />

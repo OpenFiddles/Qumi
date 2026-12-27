@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.openfiddles.qumi.minimum"
-    android:versionCode="8"
-    android:versionName="0.8.0">
+    android:versionCode="9"
+    android:versionName="0.8.1">
     <!-- Minimum edition: only what the WebView shell needs.
          INTERNET is for her localhost server + URLs her person
          gives her to scrape; cleartext only to 127.0.0.1. -->
@@ -24,7 +24,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:windowSoftInputMode="adjustResize"
-            android:configChanges="keyboardHidden">
+            android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

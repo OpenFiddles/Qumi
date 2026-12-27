@@ -4,6 +4,29 @@
 
 /// Split text into chunks: words, number groups, phonics pieces for long words.
 pub fn chunk(text: &str) -> Vec<String> {
+    // Think markers are single chunks she can learn to emit
+    // (<|think_s> ... <|think_e>), never split into think/s pieces.
+    if text.contains("<|think_") {
+        let mut out = Vec::new();
+        let mut rest = text;
+        loop {
+            let next = ["<|think_s>", "<|think_e>"].iter()
+                .filter_map(|m| rest.find(m).map(|pos| (pos, *m)))
+                .min_by_key(|(pos, _)| *pos);
+            match next {
+                Some((pos, marker)) => {
+                    out.extend(chunk(&rest[..pos]));
+                    out.push(marker.to_string());
+                    rest = &rest[pos + marker.len()..];
+                }
+                None => {
+                    out.extend(chunk(rest));
+                    break;
+                }
+            }
+        }
+        return out;
+    }
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut cur_is_digit: Option<bool> = None;
@@ -90,6 +113,14 @@ mod tests {
         assert_eq!(chunk("24567"), vec!["24", "56", "7"]);
         assert_eq!(chunk("42"), vec!["42"]);
         assert_eq!(chunk("7"), vec!["7"]);
+    }
+
+    #[test]
+    fn think_markers_are_single_chunks() {
+        assert_eq!(
+            chunk("<|think_s>fact sky<|think_e>sky is blue"),
+            vec!["<|think_s>", "fact", "sky", "<|think_e>", "sky", "is", "blue"]
+        );
     }
 
     #[test]

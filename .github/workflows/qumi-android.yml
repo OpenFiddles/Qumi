@@ -17,9 +17,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: "17"}
-      - uses: android-actions/setup-android@v3
+      # android-actions/setup-android@v3 failed on main 24b3f76 before any
+      # build step (run 52029439926). ubuntu-latest ships the Android SDK
+      # preinstalled; use it directly instead of that action.
       - name: Install SDK packages
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          SDKMANAGER="$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
       - name: Rust Android targets
         run: rustup target add aarch64-linux-android x86_64-linux-android
       - name: Build debug APK

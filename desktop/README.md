@@ -87,3 +87,24 @@ Windows/Linux: sensitive-permission menu right beside regular permissions.
 macOS: hidden menu, all off by default. Everything off by default
 everywhere; she trains from permitted data only while asleep or when
 forced. Nothing in this stub requests any permission.
+
+## Update 2026-12-26 (AREA C): real shell (TUI + web UI)
+
+egui/eframe is **not in the offline crate registry** available here, so
+instead of faking a GUI the desktop app is now a real std-only shell
+(380 KB release binary, measured):
+
+- **Terminal chat** (default): streaming NDJSON chat with the qq host
+  (think lines shown, tokens as they arrive). `--chat "hi"` one-shot.
+- **Local web UI** (`--serve`, 127.0.0.1:7788, solid Ember): chat with
+  live token streaming, settings form. LAN bind (`--lan`) refused
+  without `QUMI_DESKTOP_TOKEN`.
+- **Host/connect**: `--host http://…` or persisted `host=` setting;
+  `--check-host`, `--stats`, `--train-file <path>` (qq caps apply).
+- **RAM settings**: `ram_cap_percent` (80) / `train_ram_percent` (40)
+  validated 5–95, persisted in `qq.data/desktop-settings.kv` (no tokens
+  in the file); real total RAM on Linux (`/proc/meminfo`) / macOS
+  (`sysctl`), train budget computed from caps. Windows RAM is honestly
+  `null` until FFI lands.
+- Portable `qq.data/` beside the exe, as before. When eframe is
+  vendored it slots behind the `gui` feature reusing this client code.

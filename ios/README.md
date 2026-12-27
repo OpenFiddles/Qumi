@@ -79,3 +79,28 @@ or should do silently.
 Counts against the ~15 MB compiled budget (`../docs/SIZE-BUDGET.md`).
 A SwiftUI client with no bundled model should be small, but **no size has
 been measured** because nothing has compiled yet.
+
+## Update 2026-12-26 (AREA C): real host contract + WebTek client
+
+- **HostClient** now speaks qq's verified contract: `POST
+  /api/say/stream` NDJSON (think/token/done) streamed live into the
+  chat bubble, `X-Qq-Token` from the **Keychain** (`Keychain.swift`),
+  plus `GET /api/sessions`, `/api/qbits`, `/api/stats`. Sidebar loads
+  real sessions/QBits. The old assumed `POST /chat` contract is gone.
+- **SyncView** is a real plan/diff UI: local SHA-256 manifest
+  (CryptoKit), host stats check, WebTek config (URL + Keychain token),
+  merge-plan request, asked-first confirmation; conflicts keep both.
+  Merge honestly fails until a WebTek server exists.
+- **WebTekClient.swift**: same contract as dashboard `webtek.rs`,
+  https-required, injectable transport + offline mock.
+- **Permissions**: notifications + location toggles fire the real OS
+  requests and report the answer; HealthKit/mic/camera not wired yet
+  and labelled; impossible-on-iOS list unchanged.
+- **App/**: `Info.plist` (local-network + permission strings, ATS
+  local-networking only) and `PrivacyInfo.xcprivacy` for the future
+  Xcode app target. **Tests/**: offline XCTest target (NDJSON parse,
+  diff, WebTek mock) wired in `Package.swift`; `ci/qumi-apple.yml` is
+  the workflow template with the `swift test` step for the coordinator
+  to adopt into the root workflow (outside this area).
+- Still **never compiled here** (no Mac): first proof is the
+  qumi-apple CI run. Liquid Glass remains `#available` + compiler-gated.

@@ -38,6 +38,8 @@ jobs:
           swift --version
       - name: swift build (macOS)
         run: swift build
+      - name: swift test (offline unit tests)
+        run: swift test
       - name: List schemes
         run: xcodebuild -list
       - name: Build for iOS Simulator (unsigned, no signing keys)

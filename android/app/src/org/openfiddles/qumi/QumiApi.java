@@ -230,4 +230,92 @@ public final class QumiApi {
         try { return getJson(c, "/api/stats").optBoolean("sleeping", false); }
         catch (Exception e) { return false; }
     }
+
+    // ---- Train A / B / C, wired to qq's real endpoints ----
+    // A: POST /api/train?epochs=N        (corpus text, JSON {text})
+    // B: POST /api/train/pairs?epochs=N  (user:/qumi: expected pairs)
+    // C: POST /api/train/scrape?consent=1 (one URL, consent-first;
+    //    qq refuses without consent=1, and the UI only sends it
+    //    after the user confirms that exact page)
+    // Progress: GET /api/train/status · Cancel: POST /api/train/cancel
+
+    private static JSONObject postTrainJson(Context c, String path, String text)
+            throws Exception {
+        HttpURLConnection conn = conn(c, path, "POST");
+        conn.setDoOutput(true);
+        conn.setReadTimeout(30 * 60_000); // huge pastes chunk for a while
+        conn.setRequestProperty("Content-Type", "application/json");
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(new JSONObject().put("text", text).toString().getBytes("UTF-8"));
+        }
+        int code = conn.getResponseCode();
+        String body = read(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
+        if (code < 200 || code >= 300)
+            throw new Exception("HTTP " + code + " " + path + ": " + body);
+        return body.trim().isEmpty() ? new JSONObject() : new JSONObject(body);
+    }
+
+    private static int clampEpochs(int epochs) {
+        return Math.max(1, Math.min(20, epochs));
+    }
+
+    /** Train option A: plain corpus text. Blocking. */
+    public static JSONObject trainA(Context c, String text, int epochs) throws Exception {
+        if (text == null || text.trim().isEmpty())
+            throw new Exception("Paste or type training text first (option A).");
+        return postTrainJson(c, "/api/train?epochs=" + clampEpochs(epochs), text);
+    }
+
+    /** Train option B: user:/qumi: expected pairs. Blocking. */
+    public static JSONObject trainB(Context c, String pairs, int epochs) throws Exception {
+        if (pairs == null || !pairs.contains("user:") || !pairs.contains("qumi:"))
+            throw new Exception("Option B needs pairs like:\nuser: hi\nqumi: hello friend");
+        return postTrainJson(c, "/api/train/pairs?epochs=" + clampEpochs(epochs), pairs);
+    }
+
+    /** Train option C: scrape one page the user explicitly agreed
+     *  to. consentConfirmed must be true or nothing is sent. */
+    public static JSONObject trainC(Context c, String url, boolean consentConfirmed)
+            throws Exception {
+        if (!consentConfirmed)
+            throw new Exception("Scrape training needs your explicit consent "
+                    + "for that exact page first.");
+        String u = url == null ? "" : url.trim();
+        if (!u.startsWith("http://") && !u.startsWith("https://"))
+            throw new Exception("Option C needs an http(s) URL.");
+        return postTrainJson(c, "/api/train/scrape?consent=1", u);
+    }
+
+    public static JSONObject trainStatus(Context c) throws Exception {
+        return getJson(c, "/api/train/status");
+    }
+
+    public static JSONObject trainCancel(Context c) throws Exception {
+        return postJson(c, "/api/train/cancel", new JSONObject());
+    }
+
+    /** Plain-words one-liner from a train/status JSON reply. */
+    public static String trainReport(JSONObject o) {
+        if (o == null) return "(no reply)";
+        StringBuilder sb = new StringBuilder();
+        if (o.has("pairs")) sb.append(o.optLong("pairs")).append(" pairs × ")
+                .append(o.optLong("epochs")).append(" epochs learned. ");
+        if (o.has("chunks_learned")) sb.append(o.optLong("chunks_learned"))
+                .append(" chunks learned");
+        if (o.has("new_associations")) sb.append(", ")
+                .append(o.optLong("new_associations")).append(" new associations");
+        if (o.has("sentences_kept")) sb.append(o.optLong("sentences_kept"))
+                .append("/").append(o.optLong("sentences_seen")).append(" sentences kept");
+        if (o.optBoolean("running")) sb.append("Training running: ")
+                .append(o.optLong("bytes_done")).append("/")
+                .append(o.isNull("bytes_total") ? "?" : o.optLong("bytes_total"))
+                .append(" bytes, ").append(o.optLong("chunks_learned"))
+                .append(" chunks, ~").append(o.optDouble("rate_chunks_per_sec"))
+                .append(" chunks/s");
+        String stop = o.optString("stop_reason", "");
+        if (!stop.isEmpty()) sb.append(" Stop: ").append(stop);
+        if (o.has("error")) sb.append("Error: ").append(o.optString("error"));
+        String s = sb.toString().trim();
+        return s.isEmpty() ? o.toString() : s;
+    }
 }

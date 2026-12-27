@@ -19,13 +19,14 @@ val sharedDebugKeystore = File(rootDir, "../debug.keystore")
 android {
     namespace = "org.openfiddles.qumi"
     compileSdk = 36
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
         applicationId = "org.openfiddles.qumi"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.8.0"
+        versionCode = 9
+        versionName = "0.8.1"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 

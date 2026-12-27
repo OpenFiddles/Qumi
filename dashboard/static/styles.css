@@ -28,3 +28,23 @@ pre { white-space: pre-wrap; word-break: break-word; background: rgba(126,200,24
   transition: width .6s cubic-bezier(.34,1.3,.64,1); }
 label { display: block; margin: .4rem 0; }
 fieldset { border: 1px solid var(--sky); border-radius: .8rem; margin: 1rem 0; }
+#chat-log div { margin: 6px 0; }
+#chat-log .think { opacity: .65; font-size: .9em; }
+#stats-graph { max-width: 100%; border: 1px solid #8884; border-radius: 12px; }
+
+/* School iPad / Safari path (Alyshia 2026-12-26): dashboard web UI is the
+   Apple path for now, no native iOS app. Touch targets >=44px, no iOS
+   input zoom (16px), safe-area padding, narrow/portrait layout. */
+body { padding: env(safe-area-inset-top) env(safe-area-inset-right)
+  env(safe-area-inset-bottom) env(safe-area-inset-left);
+  -webkit-text-size-adjust: 100%; }
+button, nav button { min-height: 44px; min-width: 44px; touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent; }
+textarea, input, select { font-size: 16px; min-height: 44px; }
+img, canvas, video { max-width: 100%; height: auto; }
+@media (max-width: 700px) {
+  main { padding: 0 .75rem 1.5rem; }
+  nav { padding: .5rem .75rem; }
+  nav button { flex: 1 1 30%; }
+  textarea, input, select { max-width: 100%; }
+}

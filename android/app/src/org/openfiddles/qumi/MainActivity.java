@@ -135,6 +135,7 @@ public class MainActivity extends Activity {
         titleView.setTextColor(fg());
         bar.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
         bar.addView(barButton("＋", v -> newChat()));
+        bar.addView(barButton("PiP", v -> enterPip()));
         bar.addView(barButton("⚙", v ->
                 startActivity(new Intent(this, SettingsActivity.class))));
         main.addView(bar);
@@ -231,6 +232,35 @@ public class MainActivity extends Activity {
         if ("qbits".equals(page)) showQBits();
     }
 
+    /** Picture-in-picture mini Qumi (handy while streaming). */
+    private void enterPip() {
+        if (Build.VERSION.SDK_INT < 26) { toast("PiP needs Android 8+"); return; }
+        try {
+            android.app.PictureInPictureParams.Builder b =
+                    new android.app.PictureInPictureParams.Builder();
+            b.setAspectRatio(new android.util.Rational(3, 4));
+            enterPictureInPictureMode(b.build());
+        } catch (Exception e) {
+            toast("PiP unavailable here (check Settings > Apps > Qumi > PiP)");
+        }
+    }
+
+    @Override public void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        // While streaming, leaving shrinks her to PiP instead of
+        // vanishing — only if the user left that pref on (default on
+        // only matters during a consent-started stream).
+        if (ScreenStreamService.isRunning()
+                && QumiService.prefs(this).getBoolean("pip_while_streaming", true)) {
+            enterPip();
+        }
+    }
+
+    @Override public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        buildUi(); // portrait bottom bar <-> landscape rail, chat kept
+    }
+
     private String titleText() {
         String who = "qumi".equals(target) ? "Qumi" : target;
         return who + (sleeping ? "  🌙 sleeping" : "");
@@ -282,6 +312,8 @@ public class MainActivity extends Activity {
         scrollToBottom();
     }
 
+    private boolean animateNextBubble = false;
+
     private TextView addBubble(String role, String text) {
         boolean mine = "you".equals(role);
         TextView t = new TextView(this);
@@ -300,6 +332,16 @@ public class MainActivity extends Activity {
         // Cap bubble width so landscape does not stretch edge to edge.
         t.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.82));
         messagesBox.addView(t, lp);
+        if (animateNextBubble) {
+            animateNextBubble = false;
+            t.setAlpha(0f);
+            t.setScaleX(0.85f); t.setScaleY(0.85f);
+            t.setTranslationY(dp(14));
+            t.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0)
+                    .setDuration(380)
+                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.6f))
+                    .start();
+        }
         return t;
     }
 
@@ -314,7 +356,9 @@ public class MainActivity extends Activity {
         input.setText("");
         page = "chat";
         store.append(session.id, "you", text);
+        animateNextBubble = true;
         addBubble("you", text);
+        animateNextBubble = true;
         streamingBubble = addBubble(target, "…");
         scrollToBottom();
         final String who = target;
@@ -373,6 +417,18 @@ public class MainActivity extends Activity {
 
     private void showLive() {
         messagesBox.removeAllViews();
+        TextView head = new TextView(this);
+        head.setText("Live stats — real values from qq /api/stats");
+        head.setTextSize(18); head.setTypeface(Typeface.DEFAULT_BOLD);
+        head.setTextColor(fg());
+        messagesBox.addView(head);
+        Button refresh = new Button(this);
+        refresh.setText("Refresh stats");
+        refresh.setAllCaps(false);
+        refresh.setOnClickListener(v -> showLive());
+        messagesBox.addView(refresh);
+        StatsChartView chart = new StatsChartView(this);
+        messagesBox.addView(chart);
         TextView t = new TextView(this);
         t.setText("Loading her live stats…");
         t.setTextColor(fg()); t.setTextSize(15);
@@ -380,6 +436,8 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 JSONObject s = QumiApi.getJson(this, "/api/stats");
+                StatsHistory.record(this, s);
+                runOnUiThread(() -> chart.setData(s, StatsHistory.points(this)));
                 StringBuilder sb = new StringBuilder();
                 sb.append(sleeping ? "🌙 Sleeping (she decided)\n" : "☀ Awake\n");
                 sb.append("Stage: ").append(s.optString("stage")).append(" · age ")
@@ -451,7 +509,7 @@ public class MainActivity extends Activity {
                 for (QumiApi.QBitInfo q : qbits) {
                     Button b = new Button(this);
                     b.setText("🧩 " + q.name + " · " + q.chunks + " chunks · "
-                            + q.exchanges + " exchanges");
+                            + q.exchanges + " exchanges · mood " + fmt(q.mood));
                     b.setAllCaps(false);
                     b.setOnClickListener(v -> switchTarget(q.name));
                     list.addView(b);
@@ -764,10 +822,11 @@ public class MainActivity extends Activity {
         runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
     }
 
-    /** Purple/blue sleep star field (drawn, no image assets). */
+    /** Purple/blue sleep star field (drawn, no image assets).
+     *  Stars twinkle slowly while she sleeps. */
     static final class StarField extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final float[][] stars = new float[90][3];
+        private final float[][] stars = new float[110][4];
         StarField(android.content.Context c) {
             super(c);
             Random r = new Random(42);
@@ -775,13 +834,19 @@ public class MainActivity extends Activity {
                 stars[i][0] = r.nextFloat();
                 stars[i][1] = r.nextFloat();
                 stars[i][2] = 1f + r.nextFloat() * 2.5f;
+                stars[i][3] = r.nextFloat() * 6.28f; // twinkle phase
             }
-            paint.setColor(0xCCFFFFFF);
         }
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            for (float[] s : stars)
-                canvas.drawCircle(s[0] * getWidth(), s[1] * getHeight(), s[2], paint);
+            long now = System.currentTimeMillis();
+            for (float[] s : stars) {
+                double tw = 0.55 + 0.45 * Math.sin(now / 700.0 + s[3]);
+                paint.setColor(0xFFFFFF | ((int) (tw * 220) << 24));
+                canvas.drawCircle(s[0] * getWidth(), s[1] * getHeight(),
+                        (float) (s[2] * (0.8 + 0.3 * tw)), paint);
+            }
+            if (getVisibility() == VISIBLE) postInvalidateDelayed(90);
         }
     }
 }

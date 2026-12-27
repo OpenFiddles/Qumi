@@ -5,6 +5,7 @@ import SwiftUI
 /// an unreachable host shows an honest error, not a scripted line.
 struct ChatView: View {
     @AppStorage("hostURL") private var hostURL: String = ""
+    @State private var hostToken: String = Keychain.read(account: "qq-host-token") ?? ""
     @StateObject private var client = HostClient()
     @State private var messages: [ChatMessage] = []
     @State private var draft: String = ""
@@ -35,6 +36,11 @@ struct ChatView: View {
                 .keyboardType(.URL)
                 .autocapitalization(.none)
                 #endif
+            SecureField("Host token (if LAN)", text: $hostToken)
+                .textFieldStyle(.roundedBorder)
+                .onChange(of: hostToken) { newValue in
+                    Keychain.save(newValue, account: "qq-host-token")
+                }
             Toggle("Sleep preview", isOn: $sleepPreview)
                 .toggleStyle(.switch)
                 .fixedSize()
@@ -126,8 +132,36 @@ struct ChatView: View {
         guard !text.isEmpty else { return }
         draft = ""
         messages.append(ChatMessage(role: .user, text: text))
-        if let reply = await client.send(text, hostURLString: hostURL) {
-            messages.append(ChatMessage(role: .qumi, text: reply))
+        // Streaming: her bubble fills token by token; think lines land
+        // in the collapsible. Final reply replaces the streamed text.
+        var streamed = ""
+        var thinkLines: [String] = []
+        let placeholder = ChatMessage(role: .qumi, text: "…")
+        messages.append(placeholder)
+        let reply = await client.sendStreaming(text, hostURLString: hostURL) { event in
+            switch event {
+            case .token(let token):
+                streamed += token + " "
+                update(placeholder.id, text: streamed)
+            case .think(let line):
+                thinkLines.append(line)
+            case .done, .error:
+                break
+            }
+        }
+        if let reply {
+            let think = thinkLines.isEmpty
+                ? ""
+                : "<|think_s>\n" + thinkLines.joined(separator: "\n") + "\n<|think_e>\n"
+            update(placeholder.id, text: think + reply)
+        } else {
+            messages.removeAll { $0.id == placeholder.id }
+        }
+    }
+
+    private func update(_ id: UUID, text: String) {
+        if let index = messages.firstIndex(where: { $0.id == id }) {
+            messages[index].text = text
         }
     }
 }

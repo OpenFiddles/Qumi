@@ -8,10 +8,13 @@
 //! independently-decompressible chunks.
 //!
 //! Inference, honestly scoped: a tiny pure-Rust llama-style forward
-//! pass exists for SMALL models only (F32/F16 tensors, dim <= 512,
-//! layers <= 8, vocab <= 32768 — see TinyLlama). Quantized tensors
-//! (Q4/Q8/...), other architectures, and big models are refused
-//! with the reason named, never faked. Option C: a selected model
+//! pass exists for SMALL models only (F32/F16 plus dequantized
+//! Q4_0/Q4_1/Q5_0/Q5_1/Q8_0/Q4_K/Q5_K/Q6_K tensors, dim <= 1024,
+//! layers <= 32, vocab <= 65536, total params <= 48M — see
+//! TinyLlama; dequantized weights live as f32, so the param cap is
+//! the RAM guard). Other quant types (IQ*, Q2_K/Q3_K/Q8_K...),
+//! other architectures, and big models are refused with the reason
+//! named, never faked. Option C: a selected model
 //! runs ALONGSIDE her native brain, output labeled as the model's;
 //! her own learned-association brain remains the thing that talks.
 
@@ -21,7 +24,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 pub const INFERENCE_NOTE: &str =
-    "tiny pure-Rust llama inference for small F32/F16 GGUF only (dim<=512, layers<=8, vocab<=32768); quantized/big models are pulled/inspected/chunk-compressed but generation is honestly refused, never faked";
+    "tiny pure-Rust llama inference for small GGUF (F32/F16/Q4_0/Q4_1/Q5_0/Q5_1/Q8_0/Q4_K/Q5_K/Q6_K dequantized, dim<=1024, layers<=32, vocab<=65536, params<=48M); other quant types/architectures/big models are pulled/inspected/chunk-compressed but generation is honestly refused, never faked";
 
 // ---- GGUF header parser ----
 
@@ -575,6 +578,8 @@ pub struct ModelEntry {
     pub file: String,
     pub bytes: u64,
     pub compressed: bool,
+    /// HuggingFace license id when pulled from HF ("" local/unknown).
+    pub license: String,
 }
 
 pub fn list_models(store: &Store) -> Vec<ModelEntry> {
@@ -595,6 +600,7 @@ pub fn list_models(store: &Store) -> Vec<ModelEntry> {
                     file: get("file"),
                     bytes: get("bytes").parse().unwrap_or(0),
                     compressed: get("compressed") == "true",
+                    license: get("license"),
                 });
             }
         }
@@ -608,8 +614,8 @@ fn write_manifest(dir: &Path, entry: &ModelEntry) -> Result<(), String> {
     std::fs::write(
         dir.join("model.txt"),
         format!(
-            "name={}\nsource={}\nfile={}\nbytes={}\ncompressed={}\ninference=not-implemented\n",
-            entry.name, entry.source, entry.file, entry.bytes, entry.compressed
+            "name={}\nsource={}\nfile={}\nbytes={}\ncompressed={}\nlicense={}\n",
+            entry.name, entry.source, entry.file, entry.bytes, entry.compressed, entry.license
         ),
     )
     .map_err(|e| e.to_string())
@@ -642,6 +648,7 @@ pub fn add_local_model(store: &Store, path: &Path, compress: bool) -> Result<Mod
         file: file_name,
         bytes,
         compressed: compress,
+        license: String::new(),
     };
     write_manifest(&dir, &entry)?;
     Ok(entry)
@@ -800,29 +807,71 @@ fn stream_http<S: Read + Write>(
     }
     let tmp = dest.with_extension("part");
     let mut file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
-    let mut buf = [0u8; 64 * 1024];
+    let chunked = head_text.lines().any(|l| {
+        l.to_ascii_lowercase().starts_with("transfer-encoding:")
+            && l.to_ascii_lowercase().contains("chunked")
+    });
     let mut total = 0u64;
-    loop {
-        match stream.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                total += n as u64;
-                if let Some(cap) = max_bytes {
-                    if total > cap {
-                        drop(file);
-                        let _ = std::fs::remove_file(&tmp);
-                        return Err(format!(
-                            "download over the {cap}-byte cap — aborted, partial file removed"
-                        ));
-                    }
-                }
-                file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-            }
-            Err(e) => {
-                let _ = std::fs::remove_file(&tmp);
-                return Err(format!("download interrupted after {total} bytes: {e}"));
+    let write_capped = |file: &mut std::fs::File, data: &[u8], total: &mut u64|
+        -> Result<(), String> {
+        *total += data.len() as u64;
+        if let Some(cap) = max_bytes {
+            if *total > cap {
+                return Err(format!(
+                    "download over the {cap}-byte cap — aborted, partial file removed"
+                ));
             }
         }
+        file.write_all(data).map_err(|e| e.to_string())
+    };
+    let body_result: Result<(), String> = (|| {
+        if chunked {
+            // HTTP/1.1 chunked: hex size CRLF data CRLF ... 0 CRLF.
+            let mut reader = std::io::BufReader::new(&mut *stream);
+            loop {
+                let mut line = String::new();
+                use std::io::BufRead as _;
+                if reader.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
+                    return Err("chunked body ended early".into());
+                }
+                let size = usize::from_str_radix(
+                    line.trim().split(';').next().unwrap_or("0"), 16)
+                    .map_err(|_| format!("bad chunk size {line:?}"))?;
+                if size == 0 {
+                    break;
+                }
+                let mut remaining = size;
+                let mut buf = [0u8; 64 * 1024];
+                while remaining > 0 {
+                    let want = remaining.min(buf.len());
+                    let n = reader.read(&mut buf[..want]).map_err(|e| e.to_string())?;
+                    if n == 0 {
+                        return Err("chunked body truncated".into());
+                    }
+                    write_capped(&mut file, &buf[..n], &mut total)?;
+                    remaining -= n;
+                }
+                let mut crlf = [0u8; 2];
+                reader.read_exact(&mut crlf).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        } else {
+            let mut buf = [0u8; 64 * 1024];
+            loop {
+                match stream.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => write_capped(&mut file, &buf[..n], &mut total)?,
+                    Err(e) => return Err(format!(
+                        "download interrupted after {total} bytes: {e}")),
+                }
+            }
+            Ok(())
+        }
+    })();
+    if let Err(e) = body_result {
+        drop(file);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
     drop(file);
     std::fs::rename(&tmp, dest).map_err(|e| e.to_string())?;
@@ -859,12 +908,73 @@ fn download_once_tls(
         .map_err(|e| format!("tls server name: {e}"))?;
     let mut conn = rustls::ClientConnection::new(std::sync::Arc::new(config), server_name)
         .map_err(|e| format!("tls: {e}"))?;
-    let mut tcp = std::net::TcpStream::connect((host, port))
-        .map_err(|e| format!("connect {host}:{port}: {e}"))?;
+    // HTTPS through an HTTP CONNECT proxy when the environment
+    // says so; credentials used for the header only, never logged.
+    let proxy = std::env::var("https_proxy").ok()
+        .or_else(|| std::env::var("HTTPS_PROXY").ok())
+        .filter(|v| !v.is_empty());
+    let mut tcp = match &proxy {
+        Some(proxy) => connect_via_proxy(proxy, host, port)?,
+        None => std::net::TcpStream::connect((host, port))
+            .map_err(|e| format!("connect {host}:{port}: {e}"))?,
+    };
     tcp.set_read_timeout(Some(std::time::Duration::from_secs(60)))
         .map_err(|e| e.to_string())?;
     let mut stream = rustls::Stream::new(&mut conn, &mut tcp);
     stream_http(&mut stream, host, port, path, dest, bearer, max_bytes)
+}
+
+
+#[cfg(feature = "tls")]
+fn base64_encode(data: &[u8]) -> String {
+    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in data.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
+        out.push(TABLE[(n >> 18) as usize & 63] as char);
+        out.push(TABLE[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 { TABLE[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
+#[cfg(feature = "tls")]
+fn connect_via_proxy(proxy: &str, host: &str, port: u16)
+    -> Result<std::net::TcpStream, String> {
+    let rest = proxy.strip_prefix("http://")
+        .or_else(|| proxy.strip_prefix("https://")).unwrap_or(proxy);
+    let authority = rest.split('/').next().unwrap_or(rest);
+    let (auth, hostport) = match authority.rsplit_once('@') {
+        Some((auth, hp)) => (Some(auth.to_string()), hp.to_string()),
+        None => (None, authority.to_string()),
+    };
+    let mut stream = std::net::TcpStream::connect(&hostport)
+        .map_err(|e| format!("proxy connect {hostport}: {e}"))?;
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(30)))
+        .map_err(|e| e.to_string())?;
+    let mut req = format!(
+        "CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\nProxy-Connection: close\r\n");
+    if let Some(auth) = auth {
+        req.push_str(&format!("Proxy-Authorization: Basic {}\r\n",
+            base64_encode(auth.as_bytes())));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    let mut byte = [0u8; 1];
+    while !buf.windows(4).any(|w| w == b"\r\n\r\n") && buf.len() < 8192 {
+        let n = stream.read(&mut byte).map_err(|e| e.to_string())?;
+        if n == 0 { break; }
+        buf.push(byte[0]);
+    }
+    let status: u16 = String::from_utf8_lossy(&buf).split_whitespace()
+        .nth(1).and_then(|x| x.parse().ok()).unwrap_or(0);
+    if status != 200 {
+        return Err(format!("proxy CONNECT refused (HTTP {status})"));
+    }
+    Ok(stream)
 }
 
 #[cfg(feature = "tls")]
@@ -928,6 +1038,129 @@ fn base64_decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+
+// ---- HuggingFace metadata + license gate ----
+
+#[derive(Debug, Clone, Default)]
+pub struct HfInfo {
+    pub id: String,
+    pub license: Option<String>,
+    /// "false" | "auto" | "manual" as HF reports it.
+    pub gated: String,
+    pub private: bool,
+    pub siblings: Vec<String>,
+}
+
+fn json_str_field(json: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let mut search = json;
+    loop {
+        let pos = search.find(&needle)?;
+        let rest = search[pos + needle.len()..].trim_start();
+        if let Some(rest) = rest.strip_prefix(':') {
+            let rest = rest.trim_start();
+            if let Some(rest) = rest.strip_prefix('"') {
+                let mut out = String::new();
+                let mut chars = rest.chars();
+                while let Some(c) = chars.next() {
+                    match c {
+                        '"' => return Some(out),
+                        '\\' => {
+                            if let Some(n) = chars.next() {
+                                out.push(match n { 'n' => '\n', 't' => '\t', other => other });
+                            }
+                        }
+                        _ => out.push(c),
+                    }
+                }
+                return None;
+            }
+            // Non-string value for this occurrence; keep looking
+            // (e.g. "license" inside cardData vs tags).
+            search = &search[pos + needle.len()..];
+        } else {
+            search = &search[pos + needle.len()..];
+        }
+    }
+}
+
+/// Parse HF API JSON (model or dataset): license from cardData or
+/// a `license:<id>` tag, gated/private flags, sibling filenames.
+pub fn parse_hf_info(json: &str) -> HfInfo {
+    let license = json_str_field(json, "license")
+        .filter(|l| !l.is_empty() && l != "unknown")
+        .or_else(|| {
+            // tags: ["license:apache-2.0", ...]
+            let pos = json.find("\"license:")?;
+            let rest = &json[pos + 9..];
+            let end = rest.find('"')?;
+            let lic = rest[..end].to_string();
+            if lic.is_empty() || lic == "unknown" { None } else { Some(lic) }
+        });
+    let gated = if json.contains("\"gated\":false") || json.contains("\"gated\": false") {
+        "false".to_string()
+    } else {
+        json_str_field(json, "gated").unwrap_or_else(|| "false".into())
+    };
+    let mut siblings = Vec::new();
+    let mut search = json;
+    while let Some(pos) = search.find("\"rfilename\"") {
+        if let Some(name) = json_str_field(&search[pos..], "rfilename") {
+            siblings.push(name);
+        }
+        search = &search[pos + 11..];
+    }
+    HfInfo {
+        id: json_str_field(json, "id").unwrap_or_default(),
+        license,
+        gated,
+        private: json.contains("\"private\":true") || json.contains("\"private\": true"),
+        siblings,
+    }
+}
+
+/// License/consent gate, checked BEFORE any file download:
+/// gated/private needs the user's own token (env only); unknown
+/// license refuses unless the user explicitly allows it via
+/// QQ_HF_ALLOW_UNKNOWN_LICENSE=1 (their call, recorded in output).
+pub fn hf_license_gate(info: &HfInfo, has_token: bool) -> Result<String, String> {
+    if (info.gated != "false" || info.private) && !has_token {
+        return Err(format!(
+            "{} is gated/private on HuggingFace (gated={}) — accept its terms on HF and supply your own token via HF_TOKEN env; qq never bypasses gating",
+            if info.id.is_empty() { "repo" } else { &info.id }, info.gated));
+    }
+    match &info.license {
+        Some(license) => Ok(license.clone()),
+        None => {
+            if std::env::var("QQ_HF_ALLOW_UNKNOWN_LICENSE").as_deref() == Ok("1") {
+                Ok("unknown (user allowed via QQ_HF_ALLOW_UNKNOWN_LICENSE=1)".into())
+            } else {
+                Err(format!(
+                    "{} declares no license on HuggingFace — refusing to pull/train on unlicensed work; if you have rights to it, set QQ_HF_ALLOW_UNKNOWN_LICENSE=1",
+                    if info.id.is_empty() { "repo" } else { &info.id }))
+            }
+        }
+    }
+}
+
+/// Fetch + parse HF API metadata (2 MiB cap, token from env only).
+pub fn fetch_hf_info(api_url: &str) -> Result<HfInfo, String> {
+    let tmp = std::env::temp_dir()
+        .join(format!("qumi-hf-info-{}.json", std::process::id()));
+    let token = hf_token_from_env();
+    download_to_file_capped(api_url, &tmp, token.as_deref(), Some(2 * 1024 * 1024))?;
+    let json = std::fs::read_to_string(&tmp).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&tmp);
+    Ok(parse_hf_info(&json))
+}
+
+pub fn hf_model_info(repo: &str) -> Result<HfInfo, String> {
+    fetch_hf_info(&hf_api_url(&validate_hf_repo(repo)?))
+}
+pub fn hf_dataset_info(repo: &str) -> Result<HfInfo, String> {
+    fetch_hf_info(&hf_dataset_api_url(&validate_hf_repo(repo)?))
+}
+
 /// Pull a .gguf from HuggingFace into the registry. No token unless
 /// the user supplied one via env. Optional chunk-compression after.
 pub fn pull_hf_model(
@@ -937,16 +1170,37 @@ pub fn pull_hf_model(
     compress: bool,
 ) -> Result<ModelEntry, String> {
     let repo = validate_hf_repo(repo)?;
+    pull_hf_model_from(store, &repo, file, compress,
+        &hf_api_url(&repo), &hf_resolve_url(&repo, file))
+}
+
+/// Pull with explicit API/resolve URLs (HF in production; a local
+/// mock server in tests). License gate runs before the download.
+pub fn pull_hf_model_from(
+    store: &Store,
+    repo: &str,
+    file: &str,
+    compress: bool,
+    api_url: &str,
+    resolve_url: &str,
+) -> Result<ModelEntry, String> {
+    let repo = validate_hf_repo(repo)?;
     if file.is_empty() || file.contains("..") || file.starts_with('/') {
         return Err("expected a .gguf filename inside the repo".into());
+    }
+    let info = fetch_hf_info(api_url)?;
+    let license = hf_license_gate(&info, hf_token_from_env().is_some())?;
+    if !info.siblings.is_empty() && !info.siblings.iter().any(|f| f == file) {
+        return Err(format!(
+            "{file} not in {repo} (files: {})",
+            info.siblings.iter().take(12).cloned().collect::<Vec<_>>().join(", ")));
     }
     let name = sanitize_name(&format!("{}-{}", repo.replace('/', "-"), file.trim_end_matches(".gguf")));
     let dir = models_dir(store).join(&name);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let dest = dir.join(file.rsplit('/').next().unwrap_or(file));
-    let url = hf_resolve_url(&repo, file);
     let token = hf_token_from_env();
-    let bytes = download_to_file(&url, &dest, token.as_deref())?;
+    let bytes = download_to_file(resolve_url, &dest, token.as_deref())?;
     // Verify it really is GGUF before registering it.
     inspect_gguf_file(&dest)?;
     let (file_name, stored_bytes, compressed) = if compress {
@@ -967,6 +1221,7 @@ pub fn pull_hf_model(
         file: file_name,
         bytes: stored_bytes,
         compressed,
+        license,
     };
     write_manifest(&dir, &entry)?;
     Ok(entry)
@@ -983,6 +1238,14 @@ pub fn datasets_dir(store: &Store) -> PathBuf {
 /// needs the opt-in tls build (honest error otherwise).
 pub fn pull_hf_dataset(store: &Store, repo: &str, file: &str) -> Result<PathBuf, String> {
     let repo = validate_hf_repo(repo)?;
+    pull_hf_dataset_from(store, &repo, file,
+        &hf_dataset_api_url(&repo), &hf_dataset_resolve_url(&repo, file))
+}
+
+pub fn pull_hf_dataset_from(
+    store: &Store, repo: &str, file: &str, api_url: &str, resolve_url: &str,
+) -> Result<PathBuf, String> {
+    let repo = validate_hf_repo(repo)?;
     if file.is_empty() || file.contains("..") || file.starts_with('/') {
         return Err("expected a dataset filename inside the repo".into());
     }
@@ -995,12 +1258,18 @@ pub fn pull_hf_dataset(store: &Store, repo: &str, file: &str) -> Result<PathBuf,
             "dataset file {file:?} is not text-ish (.txt/.md/.json/.jsonl/.csv/.tsv) — binary datasets are not trained on blindly"
         ));
     }
+    // License gate before downloading training data.
+    let info = fetch_hf_info(api_url)?;
+    let license = hf_license_gate(&info, hf_token_from_env().is_some())?;
     let dir = datasets_dir(store).join(sanitize_name(&repo.replace('/', "-")));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let dest = dir.join(file.rsplit('/').next().unwrap_or(file));
-    let url = hf_dataset_resolve_url(&repo, file);
     let token = hf_token_from_env();
-    download_to_file_capped(&url, &dest, token.as_deref(), Some(32 * 1024 * 1024))?;
+    download_to_file_capped(resolve_url, &dest, token.as_deref(), Some(32 * 1024 * 1024))?;
+    // Provenance sidecar: where it came from + its license.
+    let _ = std::fs::write(dir.join("license.txt"), format!(
+        "source=huggingface-dataset:{repo}/{file}\nlicense={license}\ngated={}\n",
+        info.gated));
     Ok(dest)
 }
 
@@ -1025,9 +1294,12 @@ pub fn model_file_path(store: &Store, name: &str) -> Option<PathBuf> {
 // is refused with the reason named. This is a small-model engine,
 // not a claim that qq runs 7B models.
 
-pub const TINY_MAX_DIM: usize = 512;
-pub const TINY_MAX_LAYERS: usize = 8;
-pub const TINY_MAX_VOCAB: usize = 32768;
+pub const TINY_MAX_DIM: usize = 1024;
+pub const TINY_MAX_LAYERS: usize = 32;
+pub const TINY_MAX_VOCAB: usize = 65536;
+/// Dequantized weights are f32 in RAM: this is the real RAM guard
+/// (48M params = 192 MB of weights before activations).
+pub const TINY_MAX_PARAMS: u64 = 48_000_000;
 pub const TINY_MAX_CONTEXT: usize = 512;
 
 #[derive(Debug, Clone)]
@@ -1051,19 +1323,6 @@ pub struct TinyLlama {
     weights: std::collections::HashMap<String, Vec<f32>>,
 }
 
-fn f16_to_f32(bits: u16) -> f32 {
-    let sign = ((bits >> 15) & 1) as u32;
-    let exp = ((bits >> 10) & 0x1f) as i32;
-    let frac = (bits & 0x3ff) as u32;
-    let value = if exp == 0 {
-        (frac as f32 / 1024.0) * 2f32.powi(-14)
-    } else if exp == 31 {
-        if frac == 0 { f32::INFINITY } else { f32::NAN }
-    } else {
-        (1.0 + frac as f32 / 1024.0) * 2f32.powi(exp - 15)
-    };
-    if sign == 1 { -value } else { value }
-}
 
 impl TinyLlama {
     /// Load a GGUF file if it fits the tiny caps. Every refusal
@@ -1094,9 +1353,11 @@ impl TinyLlama {
         if dim == 0 || layers == 0 || heads == 0 || ffn_dim == 0 {
             return Err("GGUF metadata missing llama dims (embedding_length/block_count/head_count/feed_forward_length)".into());
         }
-        if dim > TINY_MAX_DIM || layers > TINY_MAX_LAYERS || vocab_size > TINY_MAX_VOCAB {
+        let total_params = header.total_params();
+        if dim > TINY_MAX_DIM || layers > TINY_MAX_LAYERS || vocab_size > TINY_MAX_VOCAB
+            || total_params > TINY_MAX_PARAMS {
             return Err(format!(
-                "model too big for tiny inference (dim {dim}/{TINY_MAX_DIM}, layers {layers}/{TINY_MAX_LAYERS}, vocab {vocab_size}/{TINY_MAX_VOCAB}) — generation honestly refused, native brain unaffected"
+                "model too big for tiny inference (dim {dim}/{TINY_MAX_DIM}, layers {layers}/{TINY_MAX_LAYERS}, vocab {vocab_size}/{TINY_MAX_VOCAB}, params {total_params}/{TINY_MAX_PARAMS}) — generation honestly refused, native brain unaffected"
             ));
         }
         if vocab_size == 0 {
@@ -1106,9 +1367,9 @@ impl TinyLlama {
             return Err(format!("head geometry dim {dim} heads {heads} kv_heads {kv_heads} does not divide evenly"));
         }
         for tensor in &header.tensors {
-            if tensor.ggml_type > 1 {
+            if !crate::quant::supported(tensor.ggml_type) {
                 return Err(format!(
-                    "tensor {} is {}-quantized; tiny inference reads F32/F16 only — generation honestly refused (dequantization not implemented)",
+                    "tensor {} is {}; tiny inference dequantizes F32/F16/BF16/Q4_0/Q4_1/Q5_0/Q5_1/Q8_0/Q4_K/Q5_K/Q6_K — generation honestly refused for this type",
                     tensor.name,
                     tensor.type_name()
                 ));
@@ -1133,39 +1394,20 @@ impl TinyLlama {
             bos_token: header.metadata_u64("tokenizer.ggml.bos_token_id").map(|v| v as u32),
             eos_token: header.metadata_u64("tokenizer.ggml.eos_token_id").map(|v| v as u32),
         };
-        // Load tensors as f32 (bounded by the caps above).
+        // Load tensors dequantized to f32 (bounded by caps above).
         let base = header.data_offset();
         let mut weights = std::collections::HashMap::new();
         for tensor in &header.tensors {
             let count = tensor.param_count() as usize;
-            if count > 64 * 1024 * 1024 {
-                return Err(format!("tensor {} has {count} params — over tiny cap", tensor.name));
-            }
+            let byte_len = crate::quant::tensor_byte_len(tensor.ggml_type, count)
+                .map_err(|e| format!("tensor {}: {e}", tensor.name))?;
             let start = base + tensor.offset as usize;
-            let mut values = Vec::with_capacity(count);
-            match tensor.ggml_type {
-                0 => {
-                    let end = start + count * 4;
-                    if end > data.len() {
-                        return Err(format!("tensor {} truncated in file", tensor.name));
-                    }
-                    for i in 0..count {
-                        let b: [u8; 4] = data[start + i * 4..start + i * 4 + 4].try_into().unwrap();
-                        values.push(f32::from_le_bytes(b));
-                    }
-                }
-                1 => {
-                    let end = start + count * 2;
-                    if end > data.len() {
-                        return Err(format!("tensor {} truncated in file", tensor.name));
-                    }
-                    for i in 0..count {
-                        let b: [u8; 2] = data[start + i * 2..start + i * 2 + 2].try_into().unwrap();
-                        values.push(f16_to_f32(u16::from_le_bytes(b)));
-                    }
-                }
-                _ => unreachable!("type checked above"),
+            let end = start.checked_add(byte_len).ok_or("tensor offset overflow")?;
+            if end > data.len() {
+                return Err(format!("tensor {} truncated in file", tensor.name));
             }
+            let values = crate::quant::dequantize(tensor.ggml_type, &data[start..end], count)
+                .map_err(|e| format!("tensor {}: {e}", tensor.name))?;
             weights.insert(tensor.name.clone(), values);
         }
         let llama = TinyLlama { header, config, weights };
@@ -1423,6 +1665,150 @@ fn silu(x: f32) -> f32 {
     x / (1.0 + (-x).exp())
 }
 
+
+impl TinyLlama {
+    /// Logits at each position for a token sequence (teacher forcing).
+    pub fn logits_for(&self, tokens: &[u32]) -> Result<Vec<Vec<f32>>, String> {
+        let head_dim = self.config.dim / self.config.heads;
+        let mut kv: Vec<Vec<(Vec<f32>, Vec<f32>)>> = vec![Vec::new(); self.config.layers];
+        let mut out = Vec::new();
+        for (pos, &token) in tokens.iter().enumerate() {
+            out.push(self.forward(token, pos, &mut kv, head_dim)?);
+        }
+        Ok(out)
+    }
+
+    /// Train a vocab logit-bias adapter (base weights frozen) on
+    /// prompt->target pairs by real cross-entropy gradient descent.
+    /// Honest scope: this adapts the alongside model's output
+    /// preferences; it does not rewrite the GGUF weights.
+    /// Returns (loss_before, loss_after, bias).
+    pub fn train_bias_adapter(
+        &self,
+        pairs: &[(String, String)],
+        epochs: usize,
+        lr: f32,
+        mut bias: Vec<f32>,
+    ) -> Result<(f32, f32, Vec<f32>), String> {
+        if bias.len() != self.config.vocab_size {
+            bias = vec![0f32; self.config.vocab_size];
+        }
+        // Encode once: (context tokens, target token ids).
+        let mut examples: Vec<(Vec<u32>, Vec<u32>)> = Vec::new();
+        for (prompt, target) in pairs {
+            let prompt_ids = self.encode(prompt);
+            let mut full = prompt_ids.clone();
+            // Target tokens without BOS: encode adds BOS, strip it.
+            let target_ids: Vec<u32> = self.encode(target).into_iter()
+                .skip(if self.config.bos_token.is_some() { 1 } else { 0 })
+                .collect();
+            if target_ids.is_empty() || prompt_ids.is_empty() {
+                continue;
+            }
+            full.extend_from_slice(&target_ids);
+            examples.push((full, target_ids));
+        }
+        if examples.is_empty() {
+            return Err("no trainable prompt/target pairs for this vocab".into());
+        }
+        let loss = |bias: &[f32]| -> Result<f32, String> {
+            let mut total = 0f32;
+            let mut n = 0usize;
+            for (full, targets) in &examples {
+                let logits = self.logits_for(&full[..full.len() - 1])?;
+                let start = full.len() - targets.len();
+                for (i, &target) in targets.iter().enumerate() {
+                    let row = &logits[start - 1 + i];
+                    let max = row.iter().zip(bias).map(|(a, b)| a + b)
+                        .fold(f32::NEG_INFINITY, f32::max);
+                    let sum: f32 = row.iter().zip(bias)
+                        .map(|(a, b)| (a + b - max).exp()).sum();
+                    let log_prob = row[target as usize] + bias[target as usize]
+                        - max - sum.ln();
+                    total -= log_prob;
+                    n += 1;
+                }
+            }
+            Ok(total / n.max(1) as f32)
+        };
+        let before = loss(&bias)?;
+        for _ in 0..epochs.clamp(1, 200) {
+            for (full, targets) in &examples {
+                let logits = self.logits_for(&full[..full.len() - 1])?;
+                let start = full.len() - targets.len();
+                for (i, &target) in targets.iter().enumerate() {
+                    let row = &logits[start - 1 + i];
+                    let mut probs: Vec<f32> = row.iter().zip(&bias)
+                        .map(|(a, b)| a + b).collect();
+                    softmax(&mut probs);
+                    for (j, prob) in probs.iter().enumerate() {
+                        let grad = prob - if j == target as usize { 1.0 } else { 0.0 };
+                        bias[j] -= lr * grad;
+                    }
+                }
+            }
+        }
+        let after = loss(&bias)?;
+        Ok((before, after, bias))
+    }
+
+    /// Greedy generate with a trained bias adapter applied.
+    pub fn generate_with_bias(&self, prompt: &str, max_tokens: usize, bias: &[f32])
+        -> Result<String, String> {
+        if bias.iter().all(|b| *b == 0.0) {
+            return self.generate(prompt, max_tokens, |_| {});
+        }
+        let cfg = &self.config;
+        let mut tokens = self.encode(prompt);
+        if tokens.is_empty() {
+            return Err("prompt tokenized to nothing".into());
+        }
+        let head_dim = cfg.dim / cfg.heads;
+        let mut kv: Vec<Vec<(Vec<f32>, Vec<f32>)>> = vec![Vec::new(); cfg.layers];
+        let mut out = String::new();
+        let mut next_id: Option<u32> = None;
+        for pos in 0..tokens.len() + max_tokens.min(256) {
+            let token_id = if pos < tokens.len() { tokens[pos] }
+                else { next_id.ok_or("generation stalled")? };
+            let logits = self.forward(token_id, pos, &mut kv, head_dim)?;
+            if pos + 1 >= tokens.len() {
+                let best = logits.iter().enumerate()
+                    .max_by(|a, b| {
+                        let va = a.1 + bias.get(a.0).copied().unwrap_or(0.0);
+                        let vb = b.1 + bias.get(b.0).copied().unwrap_or(0.0);
+                        va.partial_cmp(&vb).unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .map(|(i, _)| i).unwrap_or(0);
+                if Some(best as u32) == cfg.eos_token { break; }
+                next_id = Some(best as u32);
+                out.push_str(&self.decode_token(best as u32));
+                if pos + 1 >= cfg.context { break; }
+            }
+        }
+        let _ = &mut tokens;
+        Ok(out.trim_start().to_string())
+    }
+}
+
+/// Adapter bias file for a registered model (one float per line).
+pub fn adapter_path(store: &Store, name: &str) -> PathBuf {
+    models_dir(store).join(sanitize_name(name)).join("adapter-bias.txt")
+}
+pub fn load_adapter_bias(store: &Store, name: &str) -> Vec<f32> {
+    std::fs::read_to_string(adapter_path(store, name))
+        .map(|text| text.lines().filter_map(|l| l.trim().parse().ok()).collect())
+        .unwrap_or_default()
+}
+pub fn save_adapter_bias(store: &Store, name: &str, bias: &[f32]) -> Result<PathBuf, String> {
+    let path = adapter_path(store, name);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let text: String = bias.iter().map(|b| format!("{b:.6}\n")).collect();
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
 /// Option C alongside generation: selected registry model, labeled.
 /// Err carries the honest reason (no model, quantized, too big...).
 pub fn alongside_generate(
@@ -1434,13 +1820,26 @@ pub fn alongside_generate(
         .ok_or("no model selected (qq model select <name>)")?;
     let path = model_file_path(store, &name)
         .ok_or_else(|| format!("selected model {name:?} file missing from registry"))?;
-    if path.to_string_lossy().ends_with(".quChunk") {
-        return Err(format!(
-            "selected model {name} is chunk-compressed; decompress it before generation (qq model decompress)"
-        ));
-    }
+    let path = if path.to_string_lossy().ends_with(".quChunk") {
+        // Quick chunk out: decompress into the dedicated temp dir
+        // (cached by name+size), then generate from the plain GGUF.
+        let tmp = crate::agent::ensure_temp_dir(store).map_err(|e| e.to_string())?;
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let dest = tmp.join(format!("model-{name}-{size}.gguf"));
+        if !dest.exists() {
+            decompress_file(&path, &dest)?;
+        }
+        dest
+    } else {
+        path
+    };
     let llama = TinyLlama::load(&path)?;
-    let text = llama.generate(prompt, max_tokens, |_| {})?;
+    let bias = load_adapter_bias(store, &name);
+    let text = if bias.is_empty() {
+        llama.generate(prompt, max_tokens, |_| {})?
+    } else {
+        llama.generate_with_bias(prompt, max_tokens, &bias)?
+    };
     Ok((name, text))
 }
 
@@ -1670,4 +2069,199 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+
+    #[test]
+    fn hf_info_parse_and_license_gate() {
+        let info = parse_hf_info(
+            r#"{"id":"owner/model","private":false,"gated":"manual","cardData":{"license":"apache-2.0"},"siblings":[{"rfilename":"model.gguf"},{"rfilename":"README.md"}]}"#);
+        assert_eq!(info.license.as_deref(), Some("apache-2.0"));
+        assert_eq!(info.gated, "manual");
+        assert_eq!(info.siblings, vec!["model.gguf", "README.md"]);
+        // Gated without token: refused, never bypassed.
+        assert!(hf_license_gate(&info, false).unwrap_err().contains("never bypasses"));
+        assert_eq!(hf_license_gate(&info, true).unwrap(), "apache-2.0");
+        let tag = parse_hf_info(r#"{"id":"o/d","gated":false,"tags":["license:cc0-1.0"]}"#);
+        assert_eq!(tag.license.as_deref(), Some("cc0-1.0"));
+        assert_eq!(tag.gated, "false");
+        let unknown = parse_hf_info(r#"{"id":"o/x","gated":false}"#);
+        if std::env::var("QQ_HF_ALLOW_UNKNOWN_LICENSE").as_deref() != Ok("1") {
+            assert!(hf_license_gate(&unknown, false).unwrap_err().contains("no license"));
+        }
+    }
+
+    #[test]
+    fn hf_pull_against_local_mock_with_chunked_dataset() {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let gguf = synthetic_gguf();
+        let server = std::thread::spawn(move || {
+            for _ in 0..4 {
+                let Ok((mut stream, _)) = listener.accept() else { break };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                if req.contains("/api/models/") {
+                    let body = r#"{"id":"owner/tiny","gated":false,"cardData":{"license":"mit"},"siblings":[{"rfilename":"tiny.gguf"}]}"#;
+                    let _ = stream.write_all(format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()).as_bytes());
+                } else if req.contains("/api/datasets/") {
+                    let body = r#"{"id":"owner/data","gated":false,"tags":["license:cc0-1.0"],"siblings":[{"rfilename":"train.txt"}]}"#;
+                    let _ = stream.write_all(format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()).as_bytes());
+                } else if req.contains("tiny.gguf") {
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        gguf.len());
+                    let _ = stream.write_all(head.as_bytes());
+                    let _ = stream.write_all(&gguf);
+                } else {
+                    // Chunked dataset body.
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n\
+                          a\r\nhello qumi\r\n5\r\nworld\r\n0\r\n\r\n");
+                }
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("qumi-hf-mock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.join("home"));
+        store.setup().unwrap();
+        crate::agent::ensure_agent_layout(&store).unwrap();
+        let base = format!("http://127.0.0.1:{port}");
+        let entry = pull_hf_model_from(&store, "owner/tiny", "tiny.gguf", false,
+            &format!("{base}/api/models/owner/tiny"),
+            &format!("{base}/owner/tiny/resolve/main/tiny.gguf")).unwrap();
+        assert_eq!(entry.license, "mit");
+        assert_eq!(list_models(&store)[0].license, "mit");
+        let dest = pull_hf_dataset_from(&store, "owner/data", "train.txt",
+            &format!("{base}/api/datasets/owner/data"),
+            &format!("{base}/datasets/owner/data/resolve/main/train.txt")).unwrap();
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "hello qumiworld");
+        let sidecar = std::fs::read_to_string(dest.parent().unwrap().join("license.txt")).unwrap();
+        assert!(sidecar.contains("license=cc0-1.0"), "{sidecar}");
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Q8_0-quantized tiny llama (dim 32): same hi->hello->friend
+    /// walk, proving dequantized inference end to end.
+    #[test]
+    fn quantized_q8_0_llama_generates() {
+        fn s(out: &mut Vec<u8>, text: &str) {
+            out.extend_from_slice(&(text.len() as u64).to_le_bytes());
+            out.extend_from_slice(text.as_bytes());
+        }
+        fn kv_u32(out: &mut Vec<u8>, key: &str, value: u32) {
+            s(out, key);
+            out.extend_from_slice(&4u32.to_le_bytes());
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        fn f32_to_f16(v: f32) -> u16 {
+            // Only needs the small scales used here.
+            if v == 0.0 { return 0; }
+            let bits = v.to_bits();
+            let sign = ((bits >> 16) & 0x8000) as u16;
+            let exp = ((bits >> 23) & 0xff) as i32 - 112;
+            let frac = ((bits >> 13) & 0x3ff) as u16;
+            sign | ((exp as u16) << 10) | frac
+        }
+        fn q8_0(values: &[f32]) -> Vec<u8> {
+            let mut out = Vec::new();
+            for block in values.chunks(32) {
+                let max = block.iter().map(|v| v.abs()).fold(0f32, f32::max);
+                let d = if max == 0.0 { 0.0 } else { max / 127.0 };
+                out.extend_from_slice(&f32_to_f16(d).to_le_bytes());
+                for v in block {
+                    let q = if d == 0.0 { 0 } else { (v / d).round() as i8 };
+                    out.push(q as u8);
+                }
+            }
+            out
+        }
+        let vocab = ["<unk>", "<s>", "</s>", "▁hi", "▁hello", "▁friend", "▁there"];
+        let dim = 32usize;
+        let ffn = 64usize;
+        // (name, dims, ggml_type, encoded bytes)
+        let mut tensors: Vec<(String, Vec<u64>, u32, Vec<u8>)> = Vec::new();
+        let mut embd = vec![0f32; vocab.len() * dim];
+        embd[3 * dim] = 1.0;
+        embd[4 * dim + 1] = 1.0;
+        embd[5 * dim + 2] = 1.0;
+        tensors.push(("token_embd.weight".into(),
+            vec![dim as u64, vocab.len() as u64], 8, q8_0(&embd)));
+        let norm: Vec<u8> = vec![1.0f32; dim].iter()
+            .flat_map(|v| v.to_le_bytes()).collect();
+        tensors.push(("output_norm.weight".into(), vec![dim as u64], 0, norm.clone()));
+        let mut output = vec![0f32; vocab.len() * dim];
+        output[4 * dim] = 10.0;
+        output[5 * dim + 1] = 10.0;
+        output[2 * dim + 2] = 10.0;
+        tensors.push(("output.weight".into(),
+            vec![dim as u64, vocab.len() as u64], 8, q8_0(&output)));
+        for name in ["attn_norm", "ffn_norm"] {
+            tensors.push((format!("blk.0.{name}.weight"),
+                vec![dim as u64], 0, norm.clone()));
+        }
+        for (name, in_d, out_d) in [
+            ("attn_q", dim, dim), ("attn_k", dim, 16), ("attn_v", dim, 16),
+            ("attn_output", dim, dim), ("ffn_gate", dim, ffn),
+            ("ffn_up", dim, ffn), ("ffn_down", ffn, dim),
+        ] {
+            tensors.push((format!("blk.0.{name}.weight"),
+                vec![in_d as u64, out_d as u64], 8, q8_0(&vec![0.0; in_d * out_d])));
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(b"GGUF");
+        out.extend_from_slice(&3u32.to_le_bytes());
+        out.extend_from_slice(&(tensors.len() as u64).to_le_bytes());
+        out.extend_from_slice(&11u64.to_le_bytes());
+        s(&mut out, "general.architecture");
+        out.extend_from_slice(&8u32.to_le_bytes());
+        s(&mut out, "llama");
+        kv_u32(&mut out, "general.alignment", 32);
+        kv_u32(&mut out, "llama.embedding_length", dim as u32);
+        kv_u32(&mut out, "llama.block_count", 1);
+        kv_u32(&mut out, "llama.attention.head_count", 2);
+        kv_u32(&mut out, "llama.attention.head_count_kv", 1);
+        kv_u32(&mut out, "llama.feed_forward_length", ffn as u32);
+        kv_u32(&mut out, "llama.context_length", 128);
+        kv_u32(&mut out, "tokenizer.ggml.bos_token_id", 1);
+        kv_u32(&mut out, "tokenizer.ggml.eos_token_id", 2);
+        s(&mut out, "tokenizer.ggml.tokens");
+        out.extend_from_slice(&9u32.to_le_bytes());
+        out.extend_from_slice(&8u32.to_le_bytes());
+        out.extend_from_slice(&(vocab.len() as u64).to_le_bytes());
+        for token in vocab { s(&mut out, token); }
+        let mut offset = 0u64;
+        let mut offsets = Vec::new();
+        for (_, _, _, bytes) in &tensors {
+            offsets.push(offset);
+            offset += bytes.len() as u64;
+        }
+        for ((name, dims, ty, _), off) in tensors.iter().zip(&offsets) {
+            s(&mut out, name);
+            out.extend_from_slice(&(dims.len() as u32).to_le_bytes());
+            for d in dims { out.extend_from_slice(&d.to_le_bytes()); }
+            out.extend_from_slice(&ty.to_le_bytes());
+            out.extend_from_slice(&off.to_le_bytes());
+        }
+        while out.len() % 32 != 0 { out.push(0); }
+        for (_, _, _, bytes) in &tensors { out.extend_from_slice(bytes); }
+        let llama = TinyLlama::load_bytes(&out).unwrap();
+        assert_eq!(llama.generate("hi", 8, |_| {}).unwrap(), "hello friend");
+    }
+
+    #[test]
+    fn bias_adapter_training_reduces_loss() {
+        let llama = TinyLlama::load_bytes(&tiny_llama_gguf()).unwrap();
+        let pairs = vec![("hi".to_string(), "there".to_string())];
+        let (before, after, bias) =
+            llama.train_bias_adapter(&pairs, 60, 0.5, Vec::new()).unwrap();
+        assert!(after < before, "loss {before} -> {after}");
+        let text = llama.generate_with_bias("hi", 4, &bias).unwrap();
+        assert!(text.contains("there"), "adapted generation: {text}");
+    }
 }

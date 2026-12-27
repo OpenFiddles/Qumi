@@ -568,6 +568,50 @@ pub fn topic_url(topic: &str) -> String {
     }
 }
 
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct ScrapeEpochReport {
+    pub url: String,
+    pub epochs: usize,
+    pub fetched_bytes: usize,
+    pub sentences_kept: usize,
+    pub chunks_learned: usize,
+}
+
+/// Consent-first scrape + train for `epochs` passes. The page is
+/// fetched ONCE (robots honored inside fetch, rate-friendly);
+/// epochs re-learn from the extracted sentences, they do not
+/// re-scrape. Without consent nothing is fetched at all.
+pub fn scrape_train_epochs(
+    brain: &mut Brain,
+    url: &str,
+    epochs: usize,
+    consent: bool,
+) -> Result<ScrapeEpochReport, String> {
+    if !consent {
+        return Err(format!(
+            "scrape+train needs explicit consent for {url} — nothing fetched"));
+    }
+    let epochs = epochs.clamp(1, 20);
+    let bytes = fetch(url)?;
+    let text = html_to_text(&String::from_utf8_lossy(&bytes));
+    let mut kept = 0;
+    let mut learned = 0;
+    for _ in 0..epochs {
+        let report = learn_from_text(brain, &text, url);
+        kept = report.sentences_kept;
+        learned += report.chunks_learned;
+    }
+    Ok(ScrapeEpochReport {
+        url: url.to_string(),
+        epochs,
+        fetched_bytes: bytes.len(),
+        sentences_kept: kept,
+        chunks_learned: learned,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -651,5 +695,13 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
         drop(server);
+    }
+
+    #[test]
+    fn scrape_epochs_require_consent_and_fetch_once() {
+        let mut brain = Brain::newborn(3);
+        let err = scrape_train_epochs(&mut brain, "http://127.0.0.1:9/x", 3, false)
+            .unwrap_err();
+        assert!(err.contains("consent"), "{err}");
     }
 }

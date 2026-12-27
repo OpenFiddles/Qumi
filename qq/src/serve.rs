@@ -61,8 +61,8 @@ pub struct Shared {
     pub train_running: AtomicBool,
     pub train_progress: Mutex<crate::train::TrainProgress>,
     pub train_session: Mutex<TrainSession>,
-    /// Connected devices: peer addr -> last-seen unix (presence only;
-    /// workload sharing is NOT implemented and the UI says so).
+    /// Connected devices: peer addr -> last-seen unix (presence;
+    /// registered devices + job queue live in crate::work).
     pub devices: Mutex<std::collections::HashMap<String, u64>>,
     /// Current chat session id (recent-chats sidebar). Mutable:
     /// restoring a saved chat makes it the current session again,
@@ -215,8 +215,10 @@ fn handle_connection(mut stream: TcpStream, state: &SharedState) -> std::io::Res
             }
         }
     }
-    let cap = if path.starts_with("/api/train") {
+    let cap = if path.starts_with("/api/train") || path.starts_with("/api/work") {
         MAX_TRAIN_BYTES
+    } else if path.starts_with("/api/sync") {
+        64 * 1024 * 1024 // .neurons proposal payload
     } else {
         MAX_REQUEST_BYTES
     };
@@ -484,7 +486,7 @@ pub fn handle_request(
                 200,
                 "application/json",
                 format!(
-                    "{{\"session\":\"{}\",\"devices\":[{}],\"workload_sharing\":\"not-implemented\"}}",
+                    "{{\"session\":\"{}\",\"devices\":[{}],\"workload_sharing\":\"implemented\"}}",
                     state.session_id.lock().unwrap().clone(),
                     items.join(",")
                 ),
@@ -1144,6 +1146,291 @@ pub fn handle_request(
                 format!("{{\"enabled\":true,\"qbits\":[{}]}}", items.join(",")),
             )
         }
+
+        // ---- dashboard service endpoints (qq side) ----
+        ("GET", "/api/dashboard") => {
+            let guard = state.inner.lock().unwrap();
+            let devices = crate::work::list_devices(&guard.store);
+            let jobs = crate::work::list_jobs(&guard.store);
+            let proposals = crate::work::list_proposals(&guard.store);
+            let growth = crate::train::growth_plan();
+            (
+                200,
+                "application/json",
+                format!(
+                    "{{\"stats\":{},\"registered_devices\":{},\"jobs_queued\":{},\"jobs_claimed\":{},\"jobs_done\":{},\"sync_pending\":{},\"tools\":{},\"growth_stage_params\":{},\"growth_note\":\"{}\",\"model_mode\":\"{}\",\"selected_model\":\"{}\"}}",
+                    stats_json(&guard.store, &guard.brain),
+                    devices.len(),
+                    jobs.iter().filter(|j| j.status == "queued").count(),
+                    jobs.iter().filter(|j| j.status == "claimed").count(),
+                    jobs.iter().filter(|j| j.status == "done").count(),
+                    proposals.iter().filter(|p| p.status == "pending").count(),
+                    crate::tools::catalog().len(),
+                    growth.chosen_stage_params,
+                    json_escape(&growth.note),
+                    match crate::config::model_mode(&guard.store) {
+                        crate::config::ModelMode::Native => "native",
+                        crate::config::ModelMode::Alongside => "alongside",
+                    },
+                    json_escape(&crate::config::selected_model(&guard.store).unwrap_or_default()),
+                ),
+            )
+        }
+        ("POST", "/api/dashboard/chat") => {
+            // Dashboard (separate service) talks to her here:
+            // {"message":"..."} or {"text":"..."} -> say object.
+            let text = parse_json_field(body, "message")
+                .or_else(|| parse_json_text(body));
+            match text {
+                Some(text) if !text.trim().is_empty() => {
+                    match say_stream(state, &text, |_| {}) {
+                        Ok(done) => (200, "application/json", done),
+                        Err((status, body)) => (status, "application/json", body),
+                    }
+                }
+                _ => (400, "application/json",
+                    "{\"error\":\"expected JSON {\\\"message\\\": \\\"...\\\"}\"}".to_string()),
+            }
+        }
+        ("POST", "/api/dashboard/control") => {
+            // Actions: tick (SHE decides sleep/dream/nudge),
+            // train_cancel, model_select {value}. No force-sleep:
+            // her autonomy decides, dashboard only asks.
+            let action = parse_json_field(body, "action").unwrap_or_default();
+            match action.as_str() {
+                "tick" => {
+                    let mut guard = state.inner.lock().unwrap();
+                    let now = crate::life::now_unix();
+                    let outcome = {
+                        let ServerState { store, brain, .. } = &mut *guard;
+                        crate::autonomy::tick(brain, Some(store), now)
+                    };
+                    let _ = guard.store.save(&guard.brain);
+                    (200, "application/json", format!(
+                        "{{\"decision\":\"{}\",\"detail\":\"{}\",\"sleep_score\":{:.3},\"dream_score\":{:.3},\"nudge_score\":{:.3}}}",
+                        outcome.decision.action.name(),
+                        json_escape(&outcome.detail),
+                        outcome.decision.sleep_score,
+                        outcome.decision.dream_score,
+                        outcome.decision.nudge_score))
+                }
+                "train_cancel" => {
+                    state.train_cancel.store(true, Ordering::SeqCst);
+                    let guard = state.inner.lock().unwrap();
+                    let _ = crate::train::request_cancel(&guard.store);
+                    (200, "application/json",
+                        "{\"ok\":true,\"detail\":\"training cancel requested\"}".to_string())
+                }
+                "model_select" => {
+                    let value = parse_json_field(body, "value").unwrap_or_default();
+                    let guard = state.inner.lock().unwrap();
+                    match crate::config::select_model(&guard.store, &value) {
+                        Ok(msg) => (200, "application/json", format!(
+                            "{{\"ok\":true,\"detail\":\"{}\"}}", json_escape(&msg))),
+                        Err(e) => (400, "application/json", format!(
+                            "{{\"error\":\"{}\"}}", json_escape(&e))),
+                    }
+                }
+                _ => (400, "application/json",
+                    "{\"error\":\"action must be tick|train_cancel|model_select\"}".to_string()),
+            }
+        }
+        // ---- workload sharing ----
+        ("POST", "/api/devices/register") => {
+            let name = parse_json_field(body, "name").unwrap_or_default();
+            let kind = parse_json_field(body, "kind").unwrap_or_default();
+            let guard = state.inner.lock().unwrap();
+            match crate::work::register_device(&guard.store, &name, &kind) {
+                Ok(dev) => (200, "application/json", format!(
+                    "{{\"id\":\"{}\",\"name\":\"{}\",\"kind\":\"{}\",\"last_seen\":{}}}",
+                    json_escape(&dev.id), json_escape(&dev.name),
+                    json_escape(&dev.kind), dev.last_seen)),
+                Err(e) => (400, "application/json",
+                    format!("{{\"error\":\"{}\"}}", json_escape(&e))),
+            }
+        }
+        ("GET", "/api/work/devices") => {
+            let guard = state.inner.lock().unwrap();
+            let items: Vec<String> = crate::work::list_devices(&guard.store).iter()
+                .map(|d| format!(
+                    "{{\"id\":\"{}\",\"name\":\"{}\",\"kind\":\"{}\",\"last_seen\":{}}}",
+                    json_escape(&d.id), json_escape(&d.name),
+                    json_escape(&d.kind), d.last_seen)).collect();
+            (200, "application/json", format!("{{\"devices\":[{}]}}", items.join(",")))
+        }
+        ("POST", "/api/work/jobs") => {
+            let kind = parse_json_field(body, "kind").unwrap_or_default();
+            let payload = parse_json_field(body, "payload").unwrap_or_default();
+            let consent = query.contains("consent=1")
+                || String::from_utf8_lossy(body).contains("\"consent\":true");
+            let guard = state.inner.lock().unwrap();
+            match crate::work::enqueue_job(&guard.store, &kind, &payload, consent) {
+                Ok(job) => (200, "application/json", job_json(&job)),
+                Err(e) => (400, "application/json",
+                    format!("{{\"error\":\"{}\"}}", json_escape(&e))),
+            }
+        }
+        ("GET", "/api/work/jobs") => {
+            let guard = state.inner.lock().unwrap();
+            let items: Vec<String> = crate::work::list_jobs(&guard.store).iter()
+                .map(job_json).collect();
+            (200, "application/json", format!("{{\"jobs\":[{}]}}", items.join(",")))
+        }
+        ("POST", "/api/work/claim") => {
+            let device = parse_json_field(body, "device").unwrap_or_default();
+            let guard = state.inner.lock().unwrap();
+            match crate::work::claim_job(&guard.store, &device) {
+                Ok(Some(job)) => (200, "application/json", job_json(&job)),
+                Ok(None) => (200, "application/json", "{\"job\":null}".to_string()),
+                Err(e) => (400, "application/json",
+                    format!("{{\"error\":\"{}\"}}", json_escape(&e))),
+            }
+        }
+        _ if path.starts_with("/api/work/jobs/") => {
+            // GET /api/work/jobs/<id> ; POST .../<id>/result
+            // {device,result,ok} ; POST .../<id>/run (host executes)
+            let rest = &path["/api/work/jobs/".len()..];
+            let (id, action) = match rest.rsplit_once('/') {
+                Some((i, a)) if a == "result" || a == "run" => (i.to_string(), a.to_string()),
+                _ => (rest.to_string(), String::new()),
+            };
+            let mut guard = state.inner.lock().unwrap();
+            match (method, action.as_str()) {
+                ("GET", "") => match crate::work::get_job(&guard.store, &id) {
+                    Some(job) => (200, "application/json", job_json(&job)),
+                    None => (404, "application/json",
+                        "{\"error\":\"no such job\"}".to_string()),
+                },
+                ("POST", "result") => {
+                    let device = parse_json_field(body, "device").unwrap_or_default();
+                    let result = parse_json_field(body, "result").unwrap_or_default();
+                    let ok = !String::from_utf8_lossy(body).contains("\"ok\":false");
+                    match crate::work::complete_job(&guard.store, &id, &device, &result, ok) {
+                        Ok(job) => (200, "application/json", job_json(&job)),
+                        Err(e) => (400, "application/json",
+                            format!("{{\"error\":\"{}\"}}", json_escape(&e))),
+                    }
+                }
+                ("POST", "run") => {
+                    // Host claims (as "host") if queued, executes,
+                    // completes — the server doing its share.
+                    let _ = crate::work::register_device(&guard.store, "host", "qq-serve");
+                    let job = match crate::work::get_job(&guard.store, &id) {
+                        Some(job) => job,
+                        None => return (404, "application/json",
+                            "{\"error\":\"no such job\"}".to_string()),
+                    };
+                    let job = if job.status == "queued" {
+                        match crate::work::claim_job(&guard.store, "host") {
+                            Ok(Some(claimed)) if claimed.id == job.id => claimed,
+                            _ => job,
+                        }
+                    } else { job };
+                    if job.status != "claimed" {
+                        return (400, "application/json", format!(
+                            "{{\"error\":\"job is {}, not claimed\"}}", job.status));
+                    }
+                    let device = job.claimed_by.clone();
+                    let ServerState { store, brain, .. } = &mut *guard;
+                    let executed = crate::work::execute_job(store, brain, &job);
+                    let _ = store.save(brain);
+                    match executed {
+                        Ok(result) => match crate::work::complete_job(
+                            &guard.store, &id, &device, &result, true) {
+                            Ok(job) => (200, "application/json", job_json(&job)),
+                            Err(e) => (400, "application/json",
+                                format!("{{\"error\":\"{}\"}}", json_escape(&e))),
+                        },
+                        Err(e) => {
+                            let _ = crate::work::complete_job(
+                                &guard.store, &id, &device, &e, false);
+                            (400, "application/json",
+                                format!("{{\"error\":\"{}\"}}", json_escape(&e)))
+                        }
+                    }
+                }
+                _ => (404, "application/json",
+                    "{\"error\":\"not found\"}".to_string()),
+            }
+        }
+        // ---- sync proposals (ask-first merge) ----
+        ("POST", "/api/sync/propose") => {
+            // Raw .neurons bytes; ?device=<name>. Stored pending
+            // with diff preview; nothing merges until approve.
+            let device = query.split('&')
+                .find_map(|kv| kv.strip_prefix("device=")).unwrap_or("unknown");
+            let guard = state.inner.lock().unwrap();
+            match crate::work::propose_sync(&guard.store, device, body) {
+                Ok(p) => (200, "application/json", proposal_json(&p)),
+                Err(e) => (400, "application/json",
+                    format!("{{\"error\":\"{}\"}}", json_escape(&e))),
+            }
+        }
+        ("GET", "/api/sync/proposals") => {
+            let guard = state.inner.lock().unwrap();
+            let items: Vec<String> = crate::work::list_proposals(&guard.store).iter()
+                .map(proposal_json).collect();
+            (200, "application/json",
+                format!("{{\"proposals\":[{}]}}", items.join(",")))
+        }
+        _ if path.starts_with("/api/sync/proposals/") => {
+            let rest = &path["/api/sync/proposals/".len()..];
+            let (id, action) = match rest.rsplit_once('/') {
+                Some((i, a)) => (i.to_string(), a.to_string()),
+                None => (rest.to_string(), String::new()),
+            };
+            let guard = state.inner.lock().unwrap();
+            let result = match (method, action.as_str()) {
+                ("POST", "approve") => crate::work::approve_sync(&guard.store, &id),
+                ("POST", "reject") => crate::work::reject_sync(&guard.store, &id),
+                _ => return (404, "application/json",
+                    "{\"error\":\"not found\"}".to_string()),
+            };
+            // Reload brain after a merge so the server sees it.
+            drop(guard);
+            if result.is_ok() && action == "approve" {
+                let mut guard = state.inner.lock().unwrap();
+                if let Ok(brain) = guard.store.load() {
+                    guard.brain = brain;
+                }
+            }
+            match result {
+                Ok(msg) => (200, "application/json", format!(
+                    "{{\"ok\":true,\"detail\":\"{}\"}}", json_escape(&msg))),
+                Err(e) => (400, "application/json",
+                    format!("{{\"error\":\"{}\"}}", json_escape(&e))),
+            }
+        }
+        // ---- assistant tools ----
+        ("GET", "/api/tools") => {
+            let items: Vec<String> = crate::tools::catalog().iter().map(|t| format!(
+                "{{\"name\":\"{}\",\"description\":\"{}\",\"permission\":\"{}\",\"risk\":\"{}\",\"needs_consent\":{},\"available\":{},\"note\":\"{}\"}}",
+                t.name, json_escape(t.description), t.permission, t.risk,
+                t.needs_consent, t.available, json_escape(t.note))).collect();
+            (200, "application/json", format!("{{\"tools\":[{}]}}", items.join(",")))
+        }
+        _ if path.starts_with("/api/tools/") => {
+            let name = &path["/api/tools/".len()..];
+            if method != "POST" {
+                return (405, "application/json",
+                    "{\"error\":\"method not allowed\"}".to_string());
+            }
+            let arg = parse_json_text(body).unwrap_or_default();
+            let consent = query.contains("consent=1")
+                || String::from_utf8_lossy(body).contains("\"consent\":true");
+            let mut guard = state.inner.lock().unwrap();
+            let ServerState { store, brain, .. } = &mut *guard;
+            match crate::tools::run_tool(store, brain, name, &arg, consent) {
+                Ok(out) => {
+                    let _ = store.save(brain);
+                    (200, "application/json", format!(
+                        "{{\"tool\":\"{}\",\"result\":\"{}\"}}",
+                        json_escape(name), json_escape(&out)))
+                }
+                Err(e) => (400, "application/json",
+                    format!("{{\"error\":\"{}\"}}", json_escape(&e))),
+            }
+        }
         _ if path.starts_with("/api/qbit/") => {
             // /api/qbit/<name>/say | /stats | /share — each QBit has
             // its own little chat and brain; share only on explicit
@@ -1266,6 +1553,22 @@ pub fn handle_request(
     }
 }
 
+
+fn job_json(job: &crate::work::Job) -> String {
+    format!(
+        "{{\"id\":\"{}\",\"kind\":\"{}\",\"status\":\"{}\",\"created\":{},\"claimed_by\":\"{}\",\"lease_until\":{},\"consent\":{},\"payload\":\"{}\",\"result\":\"{}\"}}",
+        json_escape(&job.id), json_escape(&job.kind), job.status, job.created,
+        json_escape(&job.claimed_by), job.lease_until, job.consent,
+        json_escape(&job.payload), json_escape(&job.result))
+}
+
+fn proposal_json(p: &crate::work::SyncProposal) -> String {
+    format!(
+        "{{\"id\":\"{}\",\"device\":\"{}\",\"status\":\"{}\",\"created\":{},\"diff\":\"{}\"}}",
+        json_escape(&p.id), json_escape(&p.device), p.status, p.created,
+        json_escape(&p.diff))
+}
+
 fn stats_json(store: &Store, brain: &Brain) -> String {
     format!(
         "{{\"name\":\"Qumi\",\"kind\":\"self-human-model\",\"chunks\":{},\"associations\":{},\"transitions\":{},\"compounds\":{},\"prediction_errors\":{},\"confidence\":{:.4},\"exchanges\":{},\"mood\":{:.4},\"curiosity\":{:.4},\"sources\":{},\"episodes_since_sleep\":{},\"last_decision\":\"{}\",\"birthday\":\"{}\",\"age\":\"{}\",\"roles\":\"{}\",\"fading\":\"{}\",\"eval_runs\":{},\"stage\":\"{}\",\"heartbeat_bpm\":{:.1},\"energy\":{:.4},\"hunger\":{:.4},\"qu_dopamine\":{:.4},\"qu_serotonin\":{:.4},\"qu_cortisol\":{:.4},\"qu_melatonin\":{:.4},\"signals\":{},\"reflex\":{},\"deliberate\":{},\"sleeping\":{}}}",
@@ -1347,9 +1650,15 @@ pub fn json_escape(s: &str) -> String {
 /// Extract the `"text"` string value from a small JSON object body.
 /// Handles standard escapes including \uXXXX (with surrogate pairs).
 pub fn parse_json_text(body: &[u8]) -> Option<String> {
+    parse_json_field(body, "text")
+}
+
+/// Extract a named string field from a small JSON object body.
+pub fn parse_json_field(body: &[u8], field: &str) -> Option<String> {
     let text = std::str::from_utf8(body).ok()?;
-    let key_pos = text.find("\"text\"")?;
-    let rest = &text[key_pos + 6..];
+    let needle = format!("\"{field}\"");
+    let key_pos = text.find(&needle)?;
+    let rest = &text[key_pos + needle.len()..];
     let colon = rest.find(':')?;
     let rest = rest[colon + 1..].trim_start();
     let mut chars = rest.chars();
@@ -1936,4 +2245,69 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+
+    #[test]
+    fn dashboard_work_tools_sync_endpoints() {
+        let (state, dir) = temp_state("dashwork", None);
+        // Dashboard summary + chat + control (she decides).
+        let (status, _, body) = handle_request("GET", "/api/dashboard", None, b"", &state);
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("growth_stage_params"), "{body}");
+        let (status, _, body) = handle_request("POST", "/api/dashboard/chat", None,
+            br#"{"message":"hello qumi"}"#, &state);
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"reply\""), "{body}");
+        let (status, _, body) = handle_request("POST", "/api/dashboard/control", None,
+            br#"{"action":"tick"}"#, &state);
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"decision\""), "{body}");
+        // Workload: register, enqueue, claim, result, host-run.
+        let (status, _, _) = handle_request("POST", "/api/devices/register", None,
+            br#"{"name":"phone","kind":"android"}"#, &state);
+        assert_eq!(status, 200);
+        let (status, _, body) = handle_request("POST", "/api/work/jobs", None,
+            br#"{"kind":"think_math","payload":"what is 6 * 7?"}"#, &state);
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"status\":\"queued\""), "{body}");
+        let (status, _, body) = handle_request("POST", "/api/work/claim", None,
+            br#"{"device":"phone"}"#, &state);
+        assert_eq!(status, 200, "{body}");
+        let id = parse_json_field(body.as_bytes(), "id").unwrap();
+        let (status, _, body) = handle_request("POST",
+            &format!("/api/work/jobs/{id}/run"), None, b"", &state);
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"status\":\"done\"") && body.contains("42"), "{body}");
+        // Arbitrary shell jobs refused.
+        let (status, _, _) = handle_request("POST", "/api/work/jobs", None,
+            br#"{"kind":"shell","payload":"id"}"#, &state);
+        assert_eq!(status, 400);
+        // Tools registry + consent gate + sensitive refusal.
+        let (status, _, body) = handle_request("GET", "/api/tools", None, b"", &state);
+        assert_eq!(status, 200);
+        assert!(body.contains("sms_send") && body.contains("\"available\":false"), "{body}");
+        let (status, _, body) = handle_request("POST", "/api/tools/math", None,
+            br#"{"text":"what is 2 + 3?"}"#, &state);
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("2 + 3 = 5"), "{body}");
+        let (status, _, _) = handle_request("POST", "/api/tools/sms_send?consent=1", None,
+            br#"{"text":"hi"}"#, &state);
+        assert_eq!(status, 400);
+        // Sync proposal: export, propose (pending), reject.
+        let export = dir.join("incoming.neurons");
+        {
+            let guard = state.inner.lock().unwrap();
+            crate::neurons::export(&guard.store, &export, true).unwrap();
+        }
+        let bytes = std::fs::read(&export).unwrap();
+        let (status, _, body) = handle_request("POST",
+            "/api/sync/propose?device=phone", None, &bytes, &state);
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"status\":\"pending\""), "{body}");
+        let pid = parse_json_field(body.as_bytes(), "id").unwrap();
+        let (status, _, body) = handle_request("POST",
+            &format!("/api/sync/proposals/{pid}/reject"), None, b"", &state);
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("nothing merged"), "{body}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

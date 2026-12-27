@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- App-target Info.plist for when Sources/Qumi is wrapped in a real
+     Xcode app target (App Store step). SwiftPM builds ignore this file.
+     Permission strings match PermissionsView: everything off by
+     default, sensitive = user's decision, OS prompt still decides. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Qumi</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Qumi talks to the qq host server on your local network, where she lives. This app cannot host her itself.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Only if you turn location on in Qumi's permissions. Off by default; sensitive data is your decision.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Only if you turn health on in Qumi's permissions (adults only, off by default).</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>Qumi does not write health data unless you explicitly enable it.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Only if you turn voice input on. Off by default.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Only if you turn camera sensing on. Off by default.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- qq host is plain HTTP on localhost/LAN by design; public
+		     internet stays HTTPS-only. No blanket ATS exception. -->
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

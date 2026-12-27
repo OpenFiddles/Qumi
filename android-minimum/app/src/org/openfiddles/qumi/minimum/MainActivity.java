@@ -116,6 +116,13 @@ public class MainActivity extends Activity {
         });
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1f));
         setContentView(root);
+        // Session restore: WebView history/page state survives
+        // rotation and process death where Android lets it; her
+        // brain/chat sessions themselves live in qq storage.
+        if (saved != null) {
+            android.os.Bundle webState = saved.getBundle("webview");
+            if (webState != null) web.restoreState(webState);
+        }
         startQumi();
     }
 
@@ -284,6 +291,27 @@ public class MainActivity extends Activity {
                 toast("That did not work: " + e.getMessage());
             }
         }).start();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (web != null) {
+            Bundle webState = new Bundle();
+            web.saveState(webState);
+            out.putBundle("webview", webState);
+        }
+    }
+
+    @Override public void onConfigurationChanged(
+            android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // Landscape/portrait: keep the same WebView + page (no
+        // reload, no lost chat scroll). The qq web UI is responsive;
+        // the slim bar stays slim in both orientations.
+        if (status != null) status.setVisibility(
+                newConfig.orientation
+                        == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                        ? View.GONE : View.VISIBLE);
     }
 
     @Override public void onBackPressed() {

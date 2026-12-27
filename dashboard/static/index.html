@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Qumi Dashboard</title>
 <link rel="stylesheet" href="/styles.css">
 </head>
@@ -29,10 +29,29 @@
     <input type="file" id="upload-file">
     <button id="upload-btn">Upload</button>
     <ul id="files"></ul>
+    <h3>Device commands</h3>
+    <p>Queued for a device; it claims + acks when it polls. Nothing is pushed or run by force.</p>
+    <form id="command-form">
+      <input name="device" placeholder="Target device" required>
+      <select name="kind"><option>ping</option><option>notify</option><option>open_url</option><option>sync_files</option><option>stream_request</option></select>
+      <input name="payload" placeholder="Payload (text / URL)">
+      <button>Queue command</button>
+    </form>
+    <ul id="commands"></ul>
+    <h3>Workload sharing</h3>
+    <p>Jobs any registered device can claim (train_text / hash_text / echo), acked with a result.</p>
+    <form id="job-form">
+      <select name="kind"><option>train_text</option><option>hash_text</option><option>echo</option></select>
+      <input name="payload" placeholder="Job payload">
+      <button>Queue job</button>
+    </form>
+    <ul id="jobs"></ul>
   </section>
   <section data-section="Statistics" hidden>
     <h2>Statistics</h2>
     <div id="stats-bars"></div>
+    <canvas id="stats-graph" width="640" height="180" aria-label="Statistics history graph"></canvas>
+    <div id="stats-svg"></div>
     <pre id="stats"></pre>
   </section>
   <section data-section="Web Page" hidden>
@@ -56,7 +75,25 @@
       <p>Not bundled, not on by default. If you enable it, it downloads only from
       official Alpine/TinyCore mirrors and verifies the checksum before unpacking.</p>
       <button id="env-plan">Show Alpine download plan</button>
+      <label><input type="checkbox" id="env-enabled"> Enable installer (off by default)</label>
+      <button id="env-install">Download + verify + install Alpine env</button>
       <pre id="env-plan-out"></pre>
+    </fieldset>
+    <fieldset>
+      <legend>qq host (chat / stats / training proxy)</legend>
+      <input id="qq-endpoint" placeholder="http://127.0.0.1:7777" size="32">
+      <button id="save-qq">Save qq endpoint</button>
+      <span id="qq-health"></span>
+    </fieldset>
+    <fieldset>
+      <legend>Detected tools</legend>
+      <ul id="tools-list"></ul>
+    </fieldset>
+    <fieldset>
+      <legend>WebTek account (last piece; local-first works without)</legend>
+      <input id="webtek-url" placeholder="https://webtek.example" size="32">
+      <button id="save-webtek">Save WebTek URL</button>
+      <pre id="webtek-status"></pre>
     </fieldset>
   </section>
   <section data-section="Train" hidden>
@@ -66,12 +103,27 @@
     Text is queued to <code>train-inbox.txt</code>; <code>qq train</code> does the learning.</p>
     <textarea id="train-text" rows="10" placeholder="Training text or pairs…"></textarea>
     <button id="train-btn">Queue for training</button>
+    <button id="train-forward">Send inbox to qq trainer now</button>
+    <button id="train-cancel">Cancel qq training</button>
+    <pre id="train-status"></pre>
   </section>
   <section data-section="Live" hidden>
     <h2>Live</h2>
-    <p>Screen streaming is a <strong>scaffold</strong>: the dashboard builds the exact
-    ffmpeg command; the host runs it only with the OS screen-capture permission.
-    No permission is bypassed, ever.</p>
+    <h3>Talk to Qumi</h3>
+    <p>Chat proxies to her qq host and streams her think/token lines live. No host = honest error, never a fake reply.</p>
+    <div id="chat-log" aria-live="polite"></div>
+    <form id="chat-form">
+      <input name="text" placeholder="Talk to Qumi…" autocomplete="off" required>
+      <button>Send</button>
+    </form>
+    <h3>Screen stream</h3>
+    <p>Capture runs on the host via ffmpeg, only with the consent switch on,
+    an explicit start, and the OS screen-capture permission. No permission
+    is bypassed, ever. Wayland/Android need their OS consent routes.</p>
+    <label><input type="checkbox" id="stream-consent"> Allow screen streaming from this host</label>
+    <button id="stream-start">Start stream</button>
+    <button id="stream-stop">Stop</button>
+    <div><img id="stream-view" alt="Host screen stream (MJPEG)" style="max-width:100%"></div>
     <select id="stream-platform">
       <option value="linux-x11">Linux (X11)</option>
       <option value="linux-wayland">Linux (Wayland)</option>

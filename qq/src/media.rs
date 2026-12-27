@@ -3,8 +3,10 @@
 //! These are hooks, not diffusion / not a video model / not a voice
 //! model. Each one walks her learned chunks (prompt-related first,
 //! then a dream walk) and renders that walk as a real tiny artifact:
-//!   image -> PPM (P6)      audio -> WAV (16-bit PCM sine notes)
-//!   video -> GIF89a        (animated frames of the chunk walk)
+//!   image -> PNG or PPM    audio -> WAV (or MP3/OGG via ffmpeg)
+//!   video -> GIF89a, or MP4/WebM via ffmpeg when it is present
+//!   (animated frames of the chunk walk; ffmpeg absence is an
+//!   honest error for .mp4, never a renamed GIF)
 //! Chunk hash picks position/pitch/color, interest picks size/volume,
 //! so what she learned visibly/audibly shapes the artifact. When a
 //! real generative model lands (Option C alongside), it plugs into
@@ -78,8 +80,16 @@ pub fn create_image(brain: &mut Brain, prompt: &str, dest: &Path) -> Result<(usi
     const H: usize = 128;
     let walk = walk_chunks(brain, prompt, 32);
     let pixels = render_frame(brain, &walk, W, H, 0, 1);
-    let mut out = format!("P6\n{W} {H}\n255\n").into_bytes();
-    out.extend_from_slice(&pixels);
+    let ext = dest.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let out = match ext.as_str() {
+        "png" => encode_png(W, H, &pixels),
+        "ppm" | "" => {
+            let mut o = format!("P6\n{W} {H}\n255\n").into_bytes();
+            o.extend_from_slice(&pixels);
+            o
+        }
+        other => return Err(format!("image format .{other} not supported (use .png or .ppm) — not faked")),
+    };
     write_file(dest, &out)?;
     Ok((out.len(), walk))
 }
@@ -132,6 +142,21 @@ fn render_frame(brain: &Brain, walk: &[String], w: usize, h: usize, frame: usize
 /// WAV audio hook: one sine note per walked chunk (pentatonic,
 /// hash pitch, interest volume, soft envelope). 22050 Hz 16-bit mono.
 pub fn create_audio(brain: &mut Brain, prompt: &str, dest: &Path) -> Result<(usize, Vec<String>), String> {
+    let ext = dest.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if matches!(ext.as_str(), "mp3" | "ogg" | "m4a") {
+        // Render WAV in a temp file, transcode with ffmpeg (argv,
+        // no shell). No ffmpeg = honest error, never WAV renamed.
+        let tmp = std::env::temp_dir().join(format!("qumi-audio-{}.wav", std::process::id()));
+        let (_, walk) = create_audio(brain, prompt, &tmp)?;
+        let result = run_ffmpeg(&["-y", "-i", &tmp.to_string_lossy(), &dest.to_string_lossy()]);
+        let _ = std::fs::remove_file(&tmp);
+        result?;
+        let bytes = std::fs::metadata(dest).map(|m| m.len() as usize).unwrap_or(0);
+        return Ok((bytes, walk));
+    }
+    if !matches!(ext.as_str(), "wav" | "") {
+        return Err(format!("audio format .{ext} not supported (use .wav, or .mp3/.ogg with ffmpeg) — not faked"));
+    }
     let walk = walk_chunks(brain, prompt, 24);
     let sample_rate: u32 = 22050;
     let note_secs = 0.22f32;
@@ -174,6 +199,13 @@ pub fn create_audio(brain: &mut Brain, prompt: &str, dest: &Path) -> Result<(usi
 /// palette and literal LZW (clear code every 180 pixels keeps the
 /// dictionary trivially valid — bigger file, zero fake claims).
 pub fn create_video(brain: &mut Brain, prompt: &str, dest: &Path) -> Result<(usize, Vec<String>), String> {
+    let ext = dest.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if matches!(ext.as_str(), "mp4" | "webm" | "mov") {
+        return create_video_ffmpeg(brain, prompt, dest, &ext);
+    }
+    if !matches!(ext.as_str(), "gif" | "") {
+        return Err(format!("video format .{ext} not supported (use .gif, or .mp4/.webm with ffmpeg) — not faked"));
+    }
     const W: usize = 64;
     const H: usize = 64;
     const FRAMES: usize = 12;
@@ -264,6 +296,167 @@ fn gif_lzw_literals(indices: &[u8]) -> Vec<u8> {
         out.push((acc & 0xFF) as u8);
     }
     out
+}
+
+
+/// Real PNG (RGB8): IHDR + IDAT (zlib stored blocks — valid PNG,
+/// no compression library needed) + IEND, CRC32 per chunk.
+pub fn encode_png(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for &byte in data {
+            crc ^= byte as u32;
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
+            }
+        }
+        !crc
+    }
+    fn chunk(out: &mut Vec<u8>, name: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        out.extend_from_slice(name);
+        out.extend_from_slice(data);
+        let mut crc_data = name.to_vec();
+        crc_data.extend_from_slice(data);
+        out.extend_from_slice(&crc32(&crc_data).to_be_bytes());
+    }
+    // Scanlines with filter byte 0.
+    let mut raw = Vec::with_capacity(h * (1 + w * 3));
+    for y in 0..h {
+        raw.push(0);
+        raw.extend_from_slice(&rgb[y * w * 3..(y + 1) * w * 3]);
+    }
+    // zlib: header 0x78 0x01, stored blocks <=65535, Adler32.
+    let mut idat = vec![0x78, 0x01];
+    let mut chunks = raw.chunks(65535).peekable();
+    while let Some(block) = chunks.next() {
+        idat.push(if chunks.peek().is_none() { 1 } else { 0 });
+        idat.extend_from_slice(&(block.len() as u16).to_le_bytes());
+        idat.extend_from_slice(&(!(block.len() as u16)).to_le_bytes());
+        idat.extend_from_slice(block);
+    }
+    let (mut a, mut bsum) = (1u32, 0u32);
+    for &byte in &raw {
+        a = (a + byte as u32) % 65521;
+        bsum = (bsum + a) % 65521;
+    }
+    idat.extend_from_slice(&((bsum << 16) | a).to_be_bytes());
+    let mut out = vec![137, 80, 78, 71, 13, 10, 26, 10];
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&(w as u32).to_be_bytes());
+    ihdr.extend_from_slice(&(h as u32).to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]); // 8-bit RGB
+    chunk(&mut out, b"IHDR", &ihdr);
+    chunk(&mut out, b"IDAT", &idat);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+/// Locate ffmpeg: $QQ_FFMPEG, else PATH. None = honest absence.
+pub fn ffmpeg_path() -> Option<std::path::PathBuf> {
+    if let Ok(p) = std::env::var("QQ_FFMPEG") {
+        let path = std::path::PathBuf::from(p);
+        if path.exists() {
+            return Some(path);
+        }
+    }
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join("ffmpeg");
+        if candidate.exists() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Run ffmpeg with an argv (never a shell string), 60s cap.
+pub fn run_ffmpeg(args: &[&str]) -> Result<(), String> {
+    let ffmpeg = ffmpeg_path().ok_or(
+        "ffmpeg not found (set QQ_FFMPEG or install ffmpeg / use Termux ffmpeg) — MP4/MP3 not faked",
+    )?;
+    let mut child = std::process::Command::new(&ffmpeg)
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("ffmpeg spawn: {e}"))?;
+    let started = std::time::Instant::now();
+    loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(status) if status.success() => return Ok(()),
+            Some(status) => {
+                let mut err = String::new();
+                if let Some(mut stderr) = child.stderr.take() {
+                    use std::io::Read as _;
+                    let _ = stderr.read_to_string(&mut err);
+                }
+                let tail: String = err.chars().rev().take(300).collect::<String>()
+                    .chars().rev().collect();
+                return Err(format!("ffmpeg exited {status}: {}", tail.trim()));
+            }
+            None => {
+                if started.elapsed().as_secs() > 60 {
+                    let _ = child.kill();
+                    return Err("ffmpeg timed out after 60s — killed".into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+}
+
+/// MP4/WebM: render chunk-walk frames as PPMs in a temp dir and
+/// encode with ffmpeg (libx264/yuv420p for mp4, vp9 for webm).
+fn create_video_ffmpeg(
+    brain: &mut Brain,
+    prompt: &str,
+    dest: &Path,
+    ext: &str,
+) -> Result<(usize, Vec<String>), String> {
+    if ffmpeg_path().is_none() {
+        return Err(
+            "ffmpeg not found (set QQ_FFMPEG or install ffmpeg / use Termux ffmpeg) — .mp4 not faked; use .gif instead"
+                .into(),
+        );
+    }
+    const W: usize = 128;
+    const H: usize = 128;
+    const FRAMES: usize = 24;
+    let walk = walk_chunks(brain, prompt, 24);
+    let dir = std::env::temp_dir().join(format!("qumi-frames-{}-{}", std::process::id(),
+        crate::life::now_unix()));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let result: Result<(), String> = (|| {
+        for frame in 0..FRAMES {
+            let rgb = render_frame(brain, &walk, W, H, frame, FRAMES);
+            let mut ppm = format!("P6\n{W} {H}\n255\n").into_bytes();
+            ppm.extend_from_slice(&rgb);
+            std::fs::write(dir.join(format!("frame-{frame:03}.ppm")), ppm)
+                .map_err(|e| e.to_string())?;
+        }
+        if let Some(parent) = dest.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+        }
+        let pattern = dir.join("frame-%03d.ppm").to_string_lossy().to_string();
+        let dest_s = dest.to_string_lossy().to_string();
+        if ext == "webm" {
+            run_ffmpeg(&["-y", "-framerate", "12", "-i", &pattern,
+                "-c:v", "libvpx-vp9", "-b:v", "200k", "-pix_fmt", "yuv420p", &dest_s])
+        } else {
+            run_ffmpeg(&["-y", "-framerate", "12", "-i", &pattern,
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", &dest_s])
+        }
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result?;
+    let bytes = std::fs::metadata(dest).map(|m| m.len() as usize).unwrap_or(0);
+    if bytes == 0 {
+        return Err("ffmpeg produced an empty file".into());
+    }
+    Ok((bytes, walk))
 }
 
 fn write_file(dest: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -452,5 +645,44 @@ mod tests {
         std::fs::write(&junk, b"not audio at all").unwrap();
         assert!(learn_audio(&mut brain, &junk).is_err());
         assert!(learn_video(&mut brain, &junk).is_err());
+    }
+
+    #[test]
+    fn png_is_real_and_mp4_via_ffmpeg_when_present() {
+        let mut brain = taught();
+        let png = temp_path("png", "out.png");
+        let (bytes, _) = create_image(&mut brain, "apple", &png).unwrap();
+        let data = std::fs::read(&png).unwrap();
+        assert_eq!(data.len(), bytes);
+        assert_eq!(&data[..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+        assert_eq!(&data[12..16], b"IHDR");
+        assert_eq!(u32::from_be_bytes(data[16..20].try_into().unwrap()), 128);
+        assert!(data.windows(4).any(|w| w == b"IDAT"));
+        assert_eq!(&data[data.len() - 8..data.len() - 4], b"IEND");
+        // Unsupported extension refused, not renamed.
+        assert!(create_image(&mut brain, "apple", &temp_path("jpg", "x.jpg")).is_err());
+        assert!(create_video(&mut brain, "apple", &temp_path("avi", "x.avi")).is_err());
+
+        let mp4 = temp_path("mp4", "out.mp4");
+        match create_video(&mut brain, "apple music", &mp4) {
+            Ok((bytes, _)) => {
+                let data = std::fs::read(&mp4).unwrap();
+                assert_eq!(data.len(), bytes);
+                assert_eq!(&data[4..8], b"ftyp", "real MP4 box");
+                assert!(ffmpeg_path().is_some());
+            }
+            Err(e) => {
+                // Only acceptable when ffmpeg truly absent.
+                assert!(ffmpeg_path().is_none(), "ffmpeg present but failed: {e}");
+                assert!(e.contains("ffmpeg"), "{e}");
+            }
+        }
+        let mp3 = temp_path("mp3", "out.mp3");
+        if ffmpeg_path().is_some() {
+            let (bytes, _) = create_audio(&mut brain, "music", &mp3).unwrap();
+            let data = std::fs::read(&mp3).unwrap();
+            assert_eq!(data.len(), bytes);
+            assert!(data.starts_with(b"ID3") || data[0] == 0xff, "mp3 frame/tag");
+        }
     }
 }
