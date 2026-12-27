@@ -680,6 +680,75 @@ impl Brain {
         out
     }
 
+    /// Read-only labeled facts behind her last reply, for
+    /// `qq why --last`: the prompt chunks, the path she walked,
+    /// her recorded confidence, and the current link weight of
+    /// each step (edge, plus transition when two chunks of
+    /// context exist). Weights are labeled "now" because they
+    /// may have shifted since she spoke — never dressed up as
+    /// the exact numbers at speak-time, and no scripted
+    /// explanation lines. The weakest step is flagged so her
+    /// person can give yes/no to exactly that link.
+    pub fn why_last(&self) -> String {
+        if self.last_path.is_empty() {
+            return "  none yet — she has not replied yet (talk to her: qq say \"...\")\n".to_string();
+        }
+        let mut out = String::new();
+        out.push_str(&format!(
+            "  [facts] heard: {}\n",
+            if self.last_prompt.is_empty() { "(no prompt recorded)".to_string() } else { self.last_prompt.join(" ") }
+        ));
+        out.push_str(&format!("  [facts] she walked: {}\n", self.last_path.join(" -> ")));
+        out.push_str(&format!("  [facts] confidence then: {:.2}\n", self.last_confidence));
+        // Full walked sequence: prompt tail gives the first steps
+        // their context; last_sequence already holds prompt+reply
+        // when recorded, so prefer it and fall back to stitching.
+        let seq: Vec<String> = if self.last_sequence.len() > self.last_path.len() {
+            self.last_sequence.clone()
+        } else {
+            let mut s = self.last_prompt.clone();
+            s.extend(self.last_path.iter().cloned());
+            s
+        };
+        let reply_start = seq.len().saturating_sub(self.last_path.len());
+        let mut weakest: Option<(String, String, f32)> = None;
+        for i in reply_start..seq.len() {
+            if i == 0 {
+                out.push_str(&format!("  [facts] start -> {} (no chunk before it)\n", seq[i]));
+                continue;
+            }
+            let (from, to) = (&seq[i - 1], &seq[i]);
+            let edge = self.edges.get(&(from.clone(), to.clone())).copied();
+            let trans = if i >= 2 {
+                self.transitions.get(&(seq[i - 2].clone(), from.clone(), to.clone())).copied()
+            } else {
+                None
+            };
+            let mut parts = Vec::new();
+            if let Some(w) = edge {
+                parts.push(format!("link now {w:.2}"));
+            }
+            if let Some(w) = trans {
+                parts.push(format!("sequence now {w:.2}"));
+            }
+            if parts.is_empty() {
+                parts.push("no direct link recorded now (she reached it another way, or it faded)".to_string());
+            }
+            out.push_str(&format!("  [facts] {from} -> {to} · {}\n", parts.join(" · ")));
+            if let Some(w) = edge {
+                if weakest.as_ref().map(|(_, _, ww)| w < *ww).unwrap_or(true) {
+                    weakest = Some((from.clone(), to.clone(), w));
+                }
+            }
+        }
+        if let Some((from, to, w)) = weakest {
+            out.push_str(&format!(
+                "  [facts] weakest step: {from} -> {to} ({w:.2}) — a yes/no about that link teaches exactly it\n"
+            ));
+        }
+        out
+    }
+
     /// Her best prediction for the next chunk, with confidence 0..1.
     pub fn predict_next(&self, context: &[String]) -> Option<(String, f32)> {
         let cands = self.candidates(context);
@@ -1658,6 +1727,34 @@ mod tests {
         // Limit honored; reading changed nothing.
         assert_eq!(brain.sleepy_chunks(now, 1).len(), 1);
         assert_eq!(brain.nodes.len(), before);
+    }
+
+    #[test]
+    fn why_last_facts_weakest_and_honest_gaps() {
+        let mut brain = Brain::newborn(11);
+        // No reply yet: honest gap, nothing invented.
+        assert!(brain.why_last().contains("none yet"));
+        brain.last_prompt = vec!["sky".into()];
+        brain.last_path = vec!["blue".into(), "soft".into()];
+        brain.last_sequence = vec!["sky".into(), "blue".into(), "soft".into()];
+        brain.last_confidence = 0.42;
+        brain.edges.insert(("sky".into(), "blue".into()), 1.50);
+        brain.edges.insert(("blue".into(), "soft".into()), 0.20);
+        brain.transitions.insert(("sky".into(), "blue".into(), "soft".into()), 0.90);
+        let edges_before = brain.edges.len();
+        let why = brain.why_last();
+        assert!(why.contains("heard: sky"), "{why}");
+        assert!(why.contains("she walked: blue -> soft"), "{why}");
+        assert!(why.contains("confidence then: 0.42"), "{why}");
+        assert!(why.contains("sky -> blue · link now 1.50"), "{why}");
+        assert!(why.contains("blue -> soft · link now 0.20 · sequence now 0.90"), "{why}");
+        assert!(why.contains("weakest step: blue -> soft (0.20)"), "{why}");
+        // A step with no recorded link says so instead of guessing.
+        brain.last_path = vec!["mystery".into()];
+        brain.last_sequence = vec!["sky".into(), "mystery".into()];
+        assert!(brain.why_last().contains("no direct link recorded now"));
+        // Read-only: nothing learned or changed by explaining.
+        assert_eq!(brain.edges.len(), edges_before);
     }
 
     #[test]

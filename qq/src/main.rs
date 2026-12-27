@@ -285,6 +285,16 @@ fn real_main() {
                 println!("usage: qq chunks --sleepy [--limit N]  coldest chunks, read-only");
             }
         }
+        "why" => {
+            // Read-only: load, report, save nothing.
+            let brain = load_brain(&store);
+            if args.iter().any(|a| a == "--last") {
+                println!("{SKY}why she said that{RESET} {DIM}([facts] only, read-only — link weights are now, confidence is from then){RESET}");
+                print!("{}", brain.why_last());
+            } else {
+                println!("usage: qq why --last  labeled facts behind her last reply, read-only");
+            }
+        }
         "body" => body_qumi(&store, &args),
         "doctor" => {
             ensure_born(&store);
@@ -373,6 +383,7 @@ fn real_main() {
             println!("  qq body [status|heal|immune]  her body systems (functional analogies)");
             println!("  qq diary [--firsts] her diary from her own state (facts vs her fragments; --firsts = read-only milestones)");
             println!("  qq chunks --sleepy [--limit N]  coldest chunks, read-only (reteach favorites; never auto-pruned)");
+            println!("  qq why --last     labeled facts behind her last reply, read-only (weakest link flagged)");
             println!("  qq eval           growth test on a sandbox copy (never pollutes her memory)");
             println!("  qq learn-repo <path>  learn code+docs patterns from a local repo (capped, .git skipped)");
             println!("  qq ask-tool <name> \"...\"  ask a registered tool (Buffy/ChatGPT entry), learn from answer");
