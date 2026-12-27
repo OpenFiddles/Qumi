@@ -415,8 +415,9 @@ fn real_main() {
             println!("  qq scrape-internet <url|topic>");
             println!("                    she reads it, learns distilled chunks,");
             println!("                    page discarded, source recorded.");
-            println!("  qq export [path]  bundle all her data into one .neurons file");
-            println!("                    (default ./qumi.neurons; --force to overwrite)");
+            println!("  qq export [path] [--checklist]  bundle all her data into one .neurons file");
+            println!("                    (default ./qumi.neurons; --force to overwrite;");
+            println!("                    --checklist = read-only: exactly what would leave, nothing exported)");
             println!("  qq import <file.neurons> [--preview]  restore her (--preview = read-only look, touches nothing)");
             println!("                    restore her from a .neurons file");
             println!("                    (--force over an existing Qumi, backs her up first)");
@@ -910,8 +911,20 @@ fn positionals(args: &[String]) -> (Vec<String>, bool) {
 /// `qq export [path]` — her whole self in one `.neurons` file.
 fn export_neurons(store: &store::Store, args: &[String]) {
     ensure_born(store);
-    let (pos, force) = positionals(args);
+    let checklist_only = args.iter().any(|a| a == "--checklist");
+    let filtered: Vec<String> = args.iter().filter(|a| *a != "--checklist").cloned().collect();
+    let (pos, force) = positionals(&filtered);
     let dest = neurons::export_path(pos.first().map(|s| s.as_str()));
+    if checklist_only {
+        match neurons::checklist(store, &dest) {
+            Ok(text) => print!("{SKY}qq export --checklist{RESET}\n{text}"),
+            Err(e) => {
+                eprintln!("checklist failed: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     match neurons::export(store, &dest, force) {
         Ok(report) => {
             println!("{SKY}qq export{RESET}");

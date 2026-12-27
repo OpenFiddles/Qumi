@@ -127,6 +127,120 @@ pub fn export_path(given: Option<&str>) -> PathBuf {
     }
 }
 
+fn file_purpose(name: &str) -> &'static str {
+    match name {
+        ".qumi" => "identity / base params",
+        ".qumi-config" => "settings (budgets, tasks/tools/pc lines)",
+        ".quPhonics" => "learned vocabulary chunks",
+        ".quKnowledge" => "association weights between chunks",
+        ".quMath" => "episodes + last path/sequence scratch",
+        ".quThink" => "mood/curiosity/exchanges/confidence history",
+        _ => "her data",
+    }
+}
+
+/// `qq export --checklist [path]` — read-only privacy facts before a
+/// real export: exactly which of her files would leave, their sizes,
+/// the manifest metadata that rides along, what stays home, and
+/// whether the destination would refuse. Nothing is exported,
+/// written, or changed; her live brain is untouched.
+pub fn checklist(store: &Store, dest: &Path) -> std::io::Result<String> {
+    if !store.is_born() {
+        return Err(invalid(
+            "Qumi does not live here yet — run `qq setup` first",
+        ));
+    }
+    let mut included: Vec<(&str, u64)> = Vec::new();
+    let mut missing: Vec<&str> = Vec::new();
+    let mut episode_count: u64 = 0;
+    for name in HER_FILES {
+        let path = store.dir.join(name);
+        if path.exists() {
+            let data = fs::read(&path)?;
+            if name == ".quMath" {
+                episode_count = String::from_utf8_lossy(&data)
+                    .lines()
+                    .filter(|l| l.starts_with("episode="))
+                    .count() as u64;
+            }
+            included.push((name, data.len() as u64));
+        } else {
+            missing.push(name);
+        }
+    }
+    if included.is_empty() {
+        return Err(invalid("no Qumi data files found to export"));
+    }
+    let payload_bytes: u64 = included.iter().map(|(_, len)| len).sum();
+
+    // Everything else at the top of her home stays home: diary,
+    // qq.agent layout, QBit homes, backups — names only, read-only.
+    let mut stays: Vec<String> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&store.dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if HER_FILES.contains(&name.as_str()) {
+                continue;
+            }
+            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            stays.push(if is_dir { format!("{name}/") } else { name });
+        }
+    }
+    stays.sort();
+
+    let device_id = store
+        .config_get("device_id")
+        .unwrap_or_else(|| "unknown-device".to_string());
+
+    let mut out = String::new();
+    out.push_str("[facts] read-only checklist — nothing exported, nothing changed\n");
+    out.push_str(&format!(
+        "would include: {} file(s), {payload_bytes} payload bytes (plus a small manifest)\n",
+        included.len()
+    ));
+    for (name, len) in &included {
+        out.push_str(&format!("  {name} ({len} bytes) — {}\n", file_purpose(name)));
+    }
+    if missing.is_empty() {
+        out.push_str("missing: none — all her data files are present\n");
+    } else {
+        out.push_str(&format!(
+            "missing (absent, so not included): {}\n",
+            missing.join(", ")
+        ));
+    }
+    out.push_str(&format!(
+        "manifest would also carry: format={FORMAT_VERSION}, qq_version={}, exported time, device_id={device_id}, brain_version={}, episode_count={episode_count}\n",
+        env!("CARGO_PKG_VERSION"),
+        env!("CARGO_PKG_VERSION")
+    ));
+    if stays.is_empty() {
+        out.push_str("stays home (not in .neurons): nothing else in her home\n");
+    } else {
+        let shown = stays.len().min(20);
+        let mut line = stays[..shown].join(", ");
+        if stays.len() > shown {
+            line.push_str(&format!(", +{} more", stays.len() - shown));
+        }
+        out.push_str(&format!("stays home (not in .neurons): {line}\n"));
+    }
+    if dest.exists() {
+        out.push_str(&format!(
+            "destination {} already exists — a real export would refuse without --force\n",
+            dest.display()
+        ));
+    } else {
+        out.push_str(&format!(
+            "destination {} does not exist yet — a real export would create it\n",
+            dest.display()
+        ));
+    }
+    out.push_str(
+        "warning: .neurons is NOT encrypted — checksums catch corruption, not secrecy. Anyone with the file can read her memory; keep it like a diary.\n",
+    );
+    Ok(out)
+}
+
 /// Bundle all her existing data files into one `.neurons` file.
 pub fn export(store: &Store, dest: &Path, force: bool) -> std::io::Result<ExportReport> {
     if !store.is_born() {
@@ -733,6 +847,46 @@ mod tests {
             assert_eq!(&entry.name, name);
             assert_eq!(entry.len, bytes.len() as u64);
             assert_eq!(entry.checksum, fnv1a64(bytes));
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn checklist_is_read_only_and_names_what_stays_home() {
+        let (store, dir) = taught_store("checklist");
+        // Diary + a QBit-ish folder live in her home but never export.
+        fs::write(store.dir.join("diary.txt"), "dear diary\n").unwrap();
+        fs::create_dir_all(store.dir.join("qbits")).unwrap();
+        let before: Vec<Vec<u8>> = HER_FILES
+            .iter()
+            .map(|name| fs::read(store.dir.join(name)).unwrap())
+            .collect();
+
+        let dest = dir.join("qumi.neurons");
+        let text = checklist(&store, &dest).unwrap();
+        assert!(text.contains("nothing exported, nothing changed"), "{text}");
+        assert!(text.contains("would include: 6 file(s)"), "{text}");
+        for name in HER_FILES {
+            assert!(text.contains(name), "{name} missing from:\n{text}");
+        }
+        assert!(text.contains("missing: none"), "{text}");
+        assert!(text.contains("device_id="), "{text}");
+        assert!(text.contains("episode_count="), "{text}");
+        assert!(text.contains("stays home"), "{text}");
+        assert!(text.contains("diary.txt"), "{text}");
+        assert!(text.contains("qbits/"), "{text}");
+        assert!(text.contains("does not exist yet"), "{text}");
+        assert!(text.contains("NOT encrypted"), "{text}");
+        assert!(!dest.exists(), "checklist must not create the export");
+
+        // Existing destination is honestly flagged as refuse-without-force.
+        fs::write(&dest, b"old").unwrap();
+        let text = checklist(&store, &dest).unwrap();
+        assert!(text.contains("refuse without --force"), "{text}");
+
+        // Her live files are byte-identical afterwards.
+        for (name, bytes) in HER_FILES.iter().zip(&before) {
+            assert_eq!(&fs::read(store.dir.join(name)).unwrap(), bytes, "{name}");
         }
         let _ = fs::remove_dir_all(&dir);
     }

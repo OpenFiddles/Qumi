@@ -29,7 +29,7 @@ fn flags_for(cmd: &str) -> &'static [&'static str] {
         "why" => &["--last"],
         "play" => &["echo-or-new", "echo", "new"],
         "import" => &["--preview", "--force"],
-        "export" => &["--force"],
+        "export" => &["--checklist", "--force"],
         "serve" => &["--port", "--local", "--lan", "--token", "--no-token"],
         "dream" => &["--seed"],
         "model" => &["--compress", "--context", "--ram-gb", "--free-gb", "--force", "--max"],
