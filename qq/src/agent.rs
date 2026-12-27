@@ -661,9 +661,42 @@ pub fn doctor(store: &Store, brain: &Brain) -> String {
         "cannot check unix-style permissions on this OS — not proven private here".into());
     let bg = store.config_get("background_file_learning").unwrap_or_else(|| "false".into());
     check(&mut out, bg != "true", "background file learning", format!("{bg} (off by default; sensitive files always skipped)"));
-    check(&mut out, true, "QBits", if crate::qbits::qbits_enabled(store) {
-        format!("enabled ({})", crate::qbits::list_qbits(store).join(", "))
-    } else { "off (opt-in only: qq setup --qbits)".into() });
+    // Each opt-in QBit home gets its own permission fact, shown
+    // separately from Qumi's — own brains/diaries stay separate,
+    // sharing stays permission-only. Read-only like the check above:
+    // doctor reports, Alyshia chooses any fix, qq never chmods.
+    // Existing QBit data is reported even if QBits were later
+    // disabled (disabling never deletes a sibling).
+    let qbit_names = crate::qbits::list_qbits(store);
+    if qbit_names.is_empty() {
+        check(&mut out, true, "QBits", if crate::qbits::qbits_enabled(store) {
+            "enabled (none spawned yet)".into()
+        } else { "off (opt-in only: qq setup --qbits)".into() });
+    } else {
+        for name in &qbit_names {
+            let qdir = crate::qbits::qbit_dir(store, name);
+            #[cfg(unix)]
+            {
+                let loose = loose_permission_paths(&qdir);
+                if loose.is_empty() {
+                    check(&mut out, true, &format!("QBit {name} home permissions"),
+                        "only you can read her files (no group/other access)".into());
+                } else {
+                    check(&mut out, false, &format!("QBit {name} home permissions"),
+                        format!("{} path(s) group/other can access — your choice to tighten, e.g. chmod -R go-rwx {} (qq never chmods silently)",
+                            loose.len(), qdir.display()));
+                }
+            }
+            #[cfg(not(unix))]
+            check(&mut out, false, &format!("QBit {name} home permissions"),
+                "cannot check unix-style permissions on this OS — not proven private here".into());
+        }
+        check(&mut out, true, "QBits", if crate::qbits::qbits_enabled(store) {
+            format!("enabled ({})", qbit_names.join(", "))
+        } else {
+            format!("off (opt-in only: qq setup --qbits); existing sibling data left untouched ({})", qbit_names.join(", "))
+        });
+    }
     match (total_ram_mb(), ram_budget_mb(40), crate::train::rss_mb()) {
         (Some(total), Some(budget), rss) => check(&mut out, true, "RAM",
             format!("total {total} MB · 40% train budget {budget} MB · qq RSS {} MB",
@@ -843,6 +876,32 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&brain_file).unwrap(), "secret-ish");
         assert_eq!(std::fs::metadata(&brain_file).unwrap().permissions().mode() & 0o777, 0o644);
         chmod_all(&store.dir, 0o700);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn doctor_reports_each_qbit_home_permissions_separately() {
+        use std::os::unix::fs::PermissionsExt;
+        let store = temp_store("qbit-perms");
+        // Two existing sibling homes (data stays even though QBits
+        // are off here): pip has one loose file, mochi is tight.
+        for (name, loose) in [("pip", true), ("mochi", false)] {
+            let qdir = crate::qbits::qbit_dir(&store, name);
+            std::fs::create_dir_all(&qdir).unwrap();
+            std::fs::set_permissions(store.dir.join("qbits"), std::fs::Permissions::from_mode(0o700)).unwrap();
+            std::fs::set_permissions(&qdir, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let id = qdir.join(".qumi");
+            std::fs::write(&id, format!("name={name}\nkind=qbit\n")).unwrap();
+            std::fs::set_permissions(&id, std::fs::Permissions::from_mode(if loose { 0o644 } else { 0o600 })).unwrap();
+        }
+        let brain = store.load().unwrap();
+        let report = doctor(&store, &brain);
+        assert!(report.contains("[!!] QBit pip home permissions: 1 path(s)"), "{report}");
+        assert!(report.contains("[ok] QBit mochi home permissions: only you"), "{report}");
+        assert!(report.contains("existing sibling data left untouched (mochi, pip)"), "{report}");
+        // Read-only: pip's loose mode is reported, never fixed silently.
+        let pip_id = crate::qbits::qbit_dir(&store, "pip").join(".qumi");
+        assert_eq!(std::fs::metadata(&pip_id).unwrap().permissions().mode() & 0o777, 0o644);
     }
 
     #[test]
