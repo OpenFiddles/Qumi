@@ -1,0 +1,56 @@
+//! libqq-dashboard binary: `libqq-dashboard [--bind 127.0.0.1] [--port 7878]
+//! [--data-dir qq.data] [--share-dir qq.data/share] [--tools system|termux|bundled]`
+//! Token comes from QUMI_DASH_TOKEN (never a CLI arg — args show in `ps`).
+
+use qq_dashboard::{serve, Config, ToolsChoice};
+use std::path::PathBuf;
+
+fn main() {
+    let mut config = Config::default();
+    if let Ok(token) = std::env::var("QUMI_DASH_TOKEN") {
+        config.token = token;
+    }
+    if let Ok(cfg_path) = std::env::var("QUMI_DASH_CONFIG") {
+        if let Ok(text) = std::fs::read_to_string(&cfg_path) {
+            let file_cfg = Config::from_kv(&text);
+            let token = config.token.clone();
+            config = file_cfg;
+            if !token.is_empty() {
+                config.token = token;
+            }
+        }
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut i = 0;
+    while i < args.len() {
+        let next = args.get(i + 1).cloned().unwrap_or_default();
+        match args[i].as_str() {
+            "--bind" => config.bind = next,
+            "--port" => config.port = next.parse().unwrap_or(config.port),
+            "--data-dir" => config.data_dir = PathBuf::from(next),
+            "--share-dir" => config.share_dir = PathBuf::from(next),
+            "--tools" => {
+                if let Some(t) = ToolsChoice::parse(&next) {
+                    config.tools = t;
+                }
+            }
+            "--help" | "-h" => {
+                println!(
+                    "libqq-dashboard — Qumi dashboard service\n\
+                     usage: libqq-dashboard [--bind IP] [--port N] [--data-dir DIR]\n\
+                     \x20                      [--share-dir DIR] [--tools system|termux|bundled]\n\
+                     token: set QUMI_DASH_TOKEN in the environment.\n\
+                     LAN access: --bind 0.0.0.0 (only with a long token; anyone on\n\
+                     the network can then reach the login page)."
+                );
+                return;
+            }
+            other => eprintln!("ignoring unknown argument: {other}"),
+        }
+        i += 2;
+    }
+    if let Err(e) = serve(config) {
+        eprintln!("libqq-dashboard failed: {e}");
+        std::process::exit(1);
+    }
+}

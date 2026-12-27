@@ -1,0 +1,534 @@
+{"type": "fact-science", "input": "What gas do plants take in from the air — tell me.", "output": "Carbon dioxide.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the capital of Japan?' is 'Translates source code into machine code or another language'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-language", "input": "What do we call words with similar meanings?", "output": "Synonyms.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'How many continents are there on Earth?' is 'Seven'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "What do we call water vapour cooling into clouds — tell me.", "output": "Condensation.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What star is at the centre of our solar system?' is 'Lake Superior'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "How many days are in a leap year — tell me.", "output": "366 days.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'How many degrees are in a right angle?' is 'Ottawa'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is an algorithm?' is 'A step-by-step set of instructions to solve a problem'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-math-facts", "input": "What number is neither positive nor negative — tell me.", "output": "Zero.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'Which Great Lake is the largest?' is 'The tilt of Earth's axis as it orbits the Sun'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What colour do you get mixing red and white paint?' is 'Pink'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-math-facts", "input": "What is the value of pi, roughly?", "output": "About 3.14159.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What is H2O?' is 'Water: two hydrogen atoms and one oxygen atom'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What do we call a map of the whole Earth shaped like a ball?' is 'A liquid'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-geography", "input": "How many continents are there on Earth?", "output": "Seven.", "weight": 2.0}
+{"type": "fact-geography", "input": "What is the capital of Russia?", "output": "Moscow.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'Which river flows through Egypt?' is 'The Nile'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "What is electricity measured in for current — tell me.", "output": "Amperes (amps).", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is a baby dog called?' is 'The cheetah'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What do carnivores eat?", "output": "Meat (other animals).", "weight": 2.0}
+{"type": "fact-science", "input": "How many seconds are in a minute — tell me.", "output": "60 seconds.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What do caterpillars turn into?' is 'Twelve'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'Which empire built the Colosseum in Rome?' is 'Mexico City'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-geography", "input": "Which river flows through Egypt?", "output": "The Nile.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What instrument family does the violin belong to?' is 'Strings'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the capital of Australia?", "output": "Canberra.", "weight": 2.0}
+{"type": "fact-science", "input": "How many bones are in the adult human body, roughly — tell me.", "output": "About 206 bones.", "weight": 1.0}
+{"type": "fact-science", "input": "What instrument measures temperature?", "output": "A thermometer.", "weight": 2.0}
+{"type": "fact-science", "input": "What part of the cell contains DNA in animals and plants — tell me.", "output": "The nucleus.", "weight": 1.0}
+{"type": "fact-science", "input": "What do magnets attract — tell me.", "output": "Iron, nickel, cobalt and some alloys.", "weight": 1.0}
+{"type": "fact-science", "input": "How many months are in a year?", "output": "Twelve.", "weight": 2.0}
+{"type": "fact-science", "input": "What is the largest planet in our solar system — tell me.", "output": "Jupiter.", "weight": 1.0}
+{"type": "fact-history", "input": "Who developed the theory of evolution by natural selection — tell me.", "output": "Charles Darwin.", "weight": 1.0}
+{"type": "fact-computing", "input": "What number system do computers use at the lowest level — tell me.", "output": "Binary (base 2).", "weight": 1.0}
+{"type": "fact-science", "input": "What orbits the Earth and shines at night?", "output": "The Moon.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What causes day and night?' is 'Earth rotating on its axis'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the capital of the United Kingdom?' is 'London'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the capital of Italy?' is 'The cheetah'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "How many minutes are in an hour — tell me.", "output": "60 minutes.", "weight": 1.0}
+{"type": "fact-math-facts", "input": "What is the smallest prime number?", "output": "2.", "weight": 2.0}
+{"type": "fact-science", "input": "What do carnivores eat — tell me.", "output": "Meat (other animals).", "weight": 1.0}
+{"type": "fact-history", "input": "Which ancient civilisation built the pyramids of Giza?", "output": "The ancient Egyptians.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'Which bird cannot fly but swims in cold seas?' is '1945'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the capital of Canada?' is 'Ottawa'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'How many legs does a spider have?' is 'Eight'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What organ do people use to breathe?' is 'The lungs'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the capital of Spain?' is 'Madrid'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What planet do we live on?' is 'Seven'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the longest river in the world?", "output": "The Nile (about 6,650 km).", "weight": 2.0}
+{"type": "fact-math-facts", "input": "How many sides does a triangle have — tell me.", "output": "Three.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'Who developed the theory of evolution by natural selection?' is 'Lake Superior'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'How many sides does a square have?' is 'A thermometer'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-history", "input": "Which empire built the Colosseum in Rome?", "output": "The Roman Empire.", "weight": 2.0}
+{"type": "fact-computing", "input": "What is an algorithm — tell me.", "output": "A step-by-step set of instructions to solve a problem.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'Who was the first person to walk on the Moon?' is 'Beijing'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-geography", "input": "Which US state is the largest by area?", "output": "Alaska.", "weight": 2.0}
+{"type": "fact-math-facts", "input": "How many degrees are in a right angle — tell me.", "output": "90 degrees.", "weight": 1.0}
+{"type": "fact-music", "input": "How many strings does a standard guitar have — tell me.", "output": "Six.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What gas do people need to breathe to live?' is 'Oxygen'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'How many seconds are in a minute?' is '60 seconds'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What instrument family does the violin belong to?' is 'The Atlantic Ocean'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the largest continent?' is 'Moscow'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-history", "input": "Who was the first President of the United States — tell me.", "output": "George Washington.", "weight": 1.0}
+{"type": "fact-language", "input": "How many letters are in the English alphabet — tell me.", "output": "26 letters.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the tallest mountain on Earth?' is 'Mount Everest'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-history", "input": "Who painted the Mona Lisa?", "output": "Leonardo da Vinci.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What ancient writing system used picture symbols in Egypt?' is 'A tadpole'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What state of matter expands to fill its container?", "output": "A gas.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the capital of France?' is 'Degrees Celsius'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "At what temperature does water freeze in Celsius?", "output": "0 degrees Celsius.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What star is at the centre of our solar system?' is 'The Sun'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the capital of Japan — tell me.", "output": "Tokyo.", "weight": 1.0}
+{"type": "fact-history", "input": "Who formulated the laws of motion and universal gravitation — tell me.", "output": "Isaac Newton.", "weight": 1.0}
+{"type": "fact-music", "input": "How many keys does a standard piano have — tell me.", "output": "88 keys.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What does a compiler do?' is 'Translates source code into machine code or another language'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-math-facts", "input": "What is the smallest prime number — tell me.", "output": "2.", "weight": 1.0}
+{"type": "fact-music", "input": "How many keys does a standard piano have?", "output": "88 keys.", "weight": 2.0}
+{"type": "fact-science", "input": "What is a baby dog called — tell me.", "output": "A puppy.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the capital of India?' is 'New Delhi'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What gas do plants take in from the air?' is 'Carbon dioxide'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What does HTML stand for?' is 'The Roman Empire'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'Which river flows through Egypt?' is '360 degrees'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What is the fastest land animal?", "output": "The cheetah.", "weight": 2.0}
+{"type": "fact-language", "input": "What punctuation ends a question?", "output": "A question mark.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'Who developed the theory of relativity?' is 'Albert Einstein'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "How many minutes are in an hour?", "output": "60 minutes.", "weight": 2.0}
+{"type": "fact-geography", "input": "What is the capital of Japan?", "output": "Tokyo.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'Which country built the Great Wall?' is 'China'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-music", "input": "How many strings does a standard guitar have?", "output": "Six.", "weight": 2.0}
+{"type": "fact-math-facts", "input": "What do we call a number that is only divisible by 1 and itself — tell me.", "output": "A prime number.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What force pulls objects toward the Earth?' is 'Gravity'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-music", "input": "How many notes are in a musical octave (white keys)?", "output": "Eight (do to do).", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the tallest mountain on Earth?' is 'A gas'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-geography", "input": "Which country has the largest population — tell me.", "output": "India (passed China in 2023).", "weight": 1.0}
+{"type": "fact-science", "input": "What planet do we live on — tell me.", "output": "Earth.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'On which continent is Egypt?' is 'About 3.14159'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What colour do you get mixing blue and yellow paint?' is 'Green'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'How many degrees are in a full circle?' is '360 degrees'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'Which is the largest country by area?' is 'Tim Berners-Lee'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the smallest continent?' is 'Australia (Oceania region)'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the longest river in the world — tell me.", "output": "The Nile (about 6,650 km).", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the value of pi, roughly?' is 'About 3.14159'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the capital of Egypt?", "output": "Cairo.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the capital of Spain?' is 'Albert Einstein'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-computing", "input": "How many bits are in a byte — tell me.", "output": "Eight bits.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'In what year did World War II end?' is 'The blue whale'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "At what temperature does water freeze in Celsius — tell me.", "output": "0 degrees Celsius.", "weight": 1.0}
+{"type": "fact-geography", "input": "What do we call a map of the whole Earth shaped like a ball — tell me.", "output": "A globe.", "weight": 1.0}
+{"type": "fact-geography", "input": "What is the capital of Mexico — tell me.", "output": "Mexico City.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'How many letters are in the English alphabet?' is '26 letters'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-art", "input": "What colour do you get mixing red and white paint — tell me.", "output": "Pink.", "weight": 1.0}
+{"type": "fact-geography", "input": "Which river flows through Egypt — tell me.", "output": "The Nile.", "weight": 1.0}
+{"type": "fact-history", "input": "Who invented the practical telephone — tell me.", "output": "Alexander Graham Bell (patented 1876).", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'How many sides does a square have?' is 'Four'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the capital of the United States?' is 'The blue whale'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the capital of Brazil?", "output": "Brasilia.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'On which continent is Brazil?' is 'Mandarin Chinese'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the largest organ of the human body?' is 'The skin'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-geography", "input": "Which ocean is between America and Europe?", "output": "The Atlantic Ocean.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the smallest planet in our solar system?' is 'Mercury'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-history", "input": "Which ship sank in 1912 after hitting an iceberg?", "output": "The Titanic.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the capital of Australia?' is 'Canberra'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the brain of a computer called?' is 'The CPU (central processing unit)'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-math-facts", "input": "What do we call a number that is only divisible by 1 and itself?", "output": "A prime number.", "weight": 2.0}
+{"type": "fact-science", "input": "What state of matter has a fixed shape and volume — tell me.", "output": "A solid.", "weight": 1.0}
+{"type": "fact-geography", "input": "What is the capital of Australia — tell me.", "output": "Canberra.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the capital of Canada?' is 'Water: two hydrogen atoms and one oxygen atom'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the capital of Mexico?' is 'Hieroglyphs'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-geography", "input": "On which continent is Egypt — tell me.", "output": "Africa.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What punctuation ends a question?' is 'A question mark'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the tallest mountain on Earth — tell me.", "output": "Mount Everest.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What planet do we live on?' is 'Earth'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "What do herbivores eat?", "output": "Plants.", "weight": 2.0}
+{"type": "fact-science", "input": "How many hours are in a day — tell me.", "output": "24 hours.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the largest ocean?' is 'The Pacific Ocean'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-language", "input": "What part of speech describes a noun — tell me.", "output": "An adjective.", "weight": 1.0}
+{"type": "fact-history", "input": "Who developed the theory of relativity?", "output": "Albert Einstein.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the capital of South Korea?' is 'A tadpole'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What year was the first programmable computer concept described by Ada Lovelace's notes?' is '1843 (notes on the Analytical Engine)'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-computing", "input": "What device stores files long-term in a computer?", "output": "A hard drive or solid-state drive (SSD).", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'Which country built the Great Wall?' is '1843 (notes on the Analytical Engine)'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What do we call words that mean the opposite?' is 'Madrid'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-history", "input": "Who was the first person to walk on the Moon?", "output": "Neil Armstrong.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'How many sides does a hexagon have?' is 'Leonardo da Vinci'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'Who painted the Mona Lisa?' is 'Leonardo da Vinci'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What number is neither positive nor negative?' is 'Zero'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'How many letters are in the English alphabet?' is '60 seconds'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What is the smallest planet in our solar system — tell me.", "output": "Mercury.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'Who was the first person to walk on the Moon?' is 'Neil Armstrong'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "What is the smallest planet in our solar system?", "output": "Mercury.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'How many strings does a standard guitar have?' is 'Six'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-computing", "input": "What does a compiler do?", "output": "Translates source code into machine code or another language.", "weight": 2.0}
+{"type": "fact-computing", "input": "What is open-source software — tell me.", "output": "Software whose source code is public and can be used, studied, and modified under its licence.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What organ pumps blood around the human body?' is 'Translates source code into machine code or another language'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is a baby dog called?' is 'A puppy'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the largest planet in our solar system?' is 'Jupiter'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'Who developed the theory of evolution by natural selection?' is 'Charles Darwin'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'At what temperature does water boil at sea level in Celsius?' is 'Berlin'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What state of matter has a fixed shape and volume?' is 'A solid'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the smallest continent — tell me.", "output": "Australia (Oceania region).", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What do we call a map of the whole Earth shaped like a ball?' is 'A globe'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'Which ancient civilisation built the pyramids of Giza?' is 'The ancient Egyptians'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is electricity measured in for current?' is 'Amperes (amps)'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "How many legs does a spider have?", "output": "Eight.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the capital of Germany?' is 'Berlin'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the capital of the United States?", "output": "Washington, D.C.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What instrument measures temperature?' is 'A thermometer'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "What unit measures temperature in most of the world — tell me.", "output": "Degrees Celsius.", "weight": 1.0}
+{"type": "fact-science", "input": "What is a baby dog called?", "output": "A puppy.", "weight": 2.0}
+{"type": "fact-geography", "input": "What is the capital of France?", "output": "Paris.", "weight": 2.0}
+{"type": "fact-science", "input": "How long does the Moon take to orbit Earth — tell me.", "output": "About 27.3 days.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'How long does Earth take to orbit the Sun?' is 'A sentence'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What number system do computers use at the lowest level?' is 'A prime number'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is a group of words expressing a complete thought called?' is 'A sentence'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What is H2O?' is 'Degrees Celsius'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What force pulls objects toward the Earth?", "output": "Gravity.", "weight": 2.0}
+{"type": "fact-science", "input": "What is a baby cat called?", "output": "A kitten.", "weight": 2.0}
+{"type": "fact-geography", "input": "Which US state is the largest by area — tell me.", "output": "Alaska.", "weight": 1.0}
+{"type": "fact-science", "input": "How many hours are in a day?", "output": "24 hours.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is a baby cat called?' is 'Seoul'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What is the closest star to Earth?", "output": "The Sun.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'Who is credited with inventing the World Wide Web?' is 'The Atlantic Ocean'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the capital of Egypt — tell me.", "output": "Cairo.", "weight": 1.0}
+{"type": "fact-history", "input": "Which country built the Great Wall?", "output": "China.", "weight": 2.0}
+{"type": "fact-history", "input": "Who developed the theory of evolution by natural selection?", "output": "Charles Darwin.", "weight": 2.0}
+{"type": "fact-science", "input": "What is the largest organ of the human body?", "output": "The skin.", "weight": 2.0}
+{"type": "fact-science", "input": "What is a baby frog called?", "output": "A tadpole.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'Which empire built the Colosseum in Rome?' is 'The Roman Empire'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What do caterpillars turn into?' is 'Butterflies or moths'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'How many degrees are in a full circle?' is 'The Nile (about 6,650 km)'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What is the largest land animal — tell me.", "output": "The African elephant.", "weight": 1.0}
+{"type": "fact-geography", "input": "What is the capital of Italy?", "output": "Rome.", "weight": 2.0}
+{"type": "fact-history", "input": "What year was the first programmable computer concept described by Ada Lovelace's notes?", "output": "1843 (notes on the Analytical Engine).", "weight": 2.0}
+{"type": "fact-geography", "input": "What is the capital of Italy — tell me.", "output": "Rome.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What causes day and night?' is '90 degrees'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "How long does Earth take to orbit the Sun?", "output": "About 365.25 days (one year).", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What part of speech shows action?' is 'A gas'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the capital of Russia — tell me.", "output": "Moscow.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the smallest planet in our solar system?' is 'Three'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'Which ship sank in 1912 after hitting an iceberg?' is 'The Titanic'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'How long does the Moon take to orbit Earth?' is 'The tilt of Earth's axis as it orbits the Sun'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-history", "input": "What ancient writing system used picture symbols in Egypt?", "output": "Hieroglyphs.", "weight": 2.0}
+{"type": "fact-science", "input": "What is the main source of energy for Earth?", "output": "The Sun.", "weight": 2.0}
+{"type": "fact-science", "input": "Which bird cannot fly but swims in cold seas?", "output": "The penguin.", "weight": 2.0}
+{"type": "fact-history", "input": "Which empire built the Colosseum in Rome — tell me.", "output": "The Roman Empire.", "weight": 1.0}
+{"type": "fact-history", "input": "Who is credited with inventing the World Wide Web — tell me.", "output": "Tim Berners-Lee.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'Who was the first President of the United States?' is 'George Washington'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "How long does Earth take to orbit the Sun — tell me.", "output": "About 365.25 days (one year).", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the capital of Mexico?' is 'Mexico City'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the capital of Russia?' is 'Tim Berners-Lee'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What do herbivores eat?' is 'A tadpole'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-language", "input": "What part of speech names a person, place, or thing — tell me.", "output": "A noun.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What punctuation ends a question?' is 'Eight'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What do plants use sunlight, water, and air to make — tell me.", "output": "Food (sugar), through photosynthesis.", "weight": 1.0}
+{"type": "fact-science", "input": "What is electricity measured in for current?", "output": "Amperes (amps).", "weight": 2.0}
+{"type": "fact-history", "input": "Who formulated the laws of motion and universal gravitation?", "output": "Isaac Newton.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'In computing, what does RAM stand for?' is 'The lungs'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-computing", "input": "In computing, what does RAM stand for?", "output": "Random Access Memory.", "weight": 2.0}
+{"type": "fact-history", "input": "Which country built the Great Wall — tell me.", "output": "China.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What organ pumps blood around the human body?' is 'The heart'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "What part of the cell contains DNA in animals and plants?", "output": "The nucleus.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the capital of Japan?' is 'Tokyo'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What organ do people use to breathe?' is 'Honey'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What is the main source of energy for Earth — tell me.", "output": "The Sun.", "weight": 1.0}
+{"type": "fact-science", "input": "How long does the Moon take to orbit Earth?", "output": "About 27.3 days.", "weight": 2.0}
+{"type": "fact-science", "input": "At what temperature does water boil at sea level in Celsius — tell me.", "output": "100 degrees Celsius.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What device stores files long-term in a computer?' is 'Six'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What is the closest star to Earth — tell me.", "output": "The Sun.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What part of speech names a person, place, or thing?' is 'Asia'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-history", "input": "Who wrote the plays Romeo and Juliet and Hamlet?", "output": "William Shakespeare.", "weight": 2.0}
+{"type": "fact-computing", "input": "What is open-source software?", "output": "Software whose source code is public and can be used, studied, and modified under its licence.", "weight": 2.0}
+{"type": "fact-science", "input": "What gas do plants take in from the air?", "output": "Carbon dioxide.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the capital of France?' is 'Paris'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-history", "input": "Who wrote the plays Romeo and Juliet and Hamlet — tell me.", "output": "William Shakespeare.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What do we call words that mean the opposite?' is 'Antonyms'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the capital of France — tell me.", "output": "Paris.", "weight": 1.0}
+{"type": "fact-science", "input": "What is the largest land animal?", "output": "The African elephant.", "weight": 2.0}
+{"type": "fact-computing", "input": "What device stores files long-term in a computer — tell me.", "output": "A hard drive or solid-state drive (SSD).", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the capital of Brazil?' is 'Honey'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What state of matter takes the shape of its container but keeps its volume?", "output": "A liquid.", "weight": 2.0}
+{"type": "fact-history", "input": "What year was the first programmable computer concept described by Ada Lovelace's notes — tell me.", "output": "1843 (notes on the Analytical Engine).", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What do we call words with similar meanings?' is 'Australia (Oceania region)'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What does HTML stand for?' is 'HyperText Markup Language'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'In what year did World War I begin?' is '1914'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-geography", "input": "On which continent is Egypt?", "output": "Africa.", "weight": 2.0}
+{"type": "fact-geography", "input": "What is the capital of Brazil — tell me.", "output": "Brasilia.", "weight": 1.0}
+{"type": "fact-geography", "input": "Which Great Lake is the largest?", "output": "Lake Superior.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the brain of a computer called?' is 'Mars'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the smallest prime number?' is '2'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'Who wrote the plays Romeo and Juliet and Hamlet?' is 'Earth'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the main source of energy for Earth?' is 'Mount Everest'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'How many legs does a spider have?' is 'Washington, D.C.'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What organ do people use to breathe — tell me.", "output": "The lungs.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What force pulls objects toward the Earth?' is 'Tim Berners-Lee'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'In what year did World War II end?' is '1945'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-music", "input": "What instrument family does the violin belong to — tell me.", "output": "Strings.", "weight": 1.0}
+{"type": "fact-geography", "input": "What line divides Earth into northern and southern halves?", "output": "The equator.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the capital of China?' is 'The Sun'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'How many sides does a hexagon have?' is 'Six'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the capital of India?", "output": "New Delhi.", "weight": 2.0}
+{"type": "fact-language", "input": "What is a group of words expressing a complete thought called?", "output": "A sentence.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'In what year did humans first land on the Moon?' is 'Strings'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-computing", "input": "How many bits are in a byte?", "output": "Eight bits.", "weight": 2.0}
+{"type": "fact-science", "input": "What organ pumps blood around the human body?", "output": "The heart.", "weight": 2.0}
+{"type": "fact-geography", "input": "How many continents are there on Earth — tell me.", "output": "Seven.", "weight": 1.0}
+{"type": "fact-geography", "input": "What is the capital of Spain?", "output": "Madrid.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the longest river in the world?' is 'The Nile (about 6,650 km)'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What unit measures temperature in most of the world?' is 'Degrees Celsius'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "What do magnets attract?", "output": "Iron, nickel, cobalt and some alloys.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'Which planet is known as the Red Planet?' is 'Mars'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "What star is at the centre of our solar system — tell me.", "output": "The Sun.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What do we call a number that is only divisible by 1 and itself?' is 'A prime number'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "What state of matter expands to fill its container — tell me.", "output": "A gas.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What causes the seasons on Earth?' is 'The tilt of Earth's axis as it orbits the Sun'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-language", "input": "What part of speech shows action — tell me.", "output": "A verb.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the largest planet in our solar system?' is 'Carbon dioxide'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What do caterpillars turn into?", "output": "Butterflies or moths.", "weight": 2.0}
+{"type": "fact-science", "input": "What is the largest planet in our solar system?", "output": "Jupiter.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'Which ship sank in 1912 after hitting an iceberg?' is 'South America'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'How many keys does a standard piano have?' is '88 keys'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-history", "input": "In what year did humans first land on the Moon — tell me.", "output": "1969.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'Which bird cannot fly but swims in cold seas?' is 'The penguin'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'How many strings does a standard guitar have?' is 'Water: two hydrogen atoms and one oxygen atom'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the capital of Germany — tell me.", "output": "Berlin.", "weight": 1.0}
+{"type": "fact-science", "input": "What causes day and night — tell me.", "output": "Earth rotating on its axis.", "weight": 1.0}
+{"type": "fact-geography", "input": "What is the capital of China — tell me.", "output": "Beijing.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'How many keys does a standard piano have?' is 'A solid'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What state of matter takes the shape of its container but keeps its volume?' is 'Iron, nickel, cobalt and some alloys'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the capital of Russia?' is 'Moscow'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What do magnets attract?' is 'Iron, nickel, cobalt and some alloys'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-history", "input": "In what year did humans first land on the Moon?", "output": "1969.", "weight": 2.0}
+{"type": "fact-computing", "input": "What is the brain of a computer called — tell me.", "output": "The CPU (central processing unit).", "weight": 1.0}
+{"type": "fact-computing", "input": "What is an algorithm?", "output": "A step-by-step set of instructions to solve a problem.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What unit measures temperature in most of the world?' is 'Zero'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the largest organ of the human body?' is 'The Moon'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'Which is the largest country by area?' is 'Russia'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-computing", "input": "What does HTML stand for — tell me.", "output": "HyperText Markup Language.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'On which continent is Brazil?' is 'South America'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-language", "input": "Which language has the most native speakers?", "output": "Mandarin Chinese.", "weight": 2.0}
+{"type": "fact-geography", "input": "What line divides Earth into northern and southern halves — tell me.", "output": "The equator.", "weight": 1.0}
+{"type": "fact-geography", "input": "Which desert is the largest hot desert — tell me.", "output": "The Sahara.", "weight": 1.0}
+{"type": "fact-science", "input": "What is H2O — tell me.", "output": "Water: two hydrogen atoms and one oxygen atom.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'In computing, what does CPU stand for?' is 'A kitten'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-geography", "input": "What do we call a map of the whole Earth shaped like a ball?", "output": "A globe.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What orbits the Earth and shines at night?' is 'The Moon'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'How many hours are in a day?' is '24 hours'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'Which ocean is between America and Europe?' is 'Earth rotating on its axis'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-math-facts", "input": "How many sides does a hexagon have — tell me.", "output": "Six.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What instrument measures temperature?' is '60 seconds'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-math-facts", "input": "What number is neither positive nor negative?", "output": "Zero.", "weight": 2.0}
+{"type": "fact-history", "input": "In what year did World War II end?", "output": "1945.", "weight": 2.0}
+{"type": "fact-science", "input": "What do bees make from nectar?", "output": "Honey.", "weight": 2.0}
+{"type": "fact-science", "input": "At what temperature does water boil at sea level in Celsius?", "output": "100 degrees Celsius.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'How many seconds are in a minute?' is 'The Sun'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-language", "input": "How many letters are in the English alphabet?", "output": "26 letters.", "weight": 2.0}
+{"type": "fact-history", "input": "Which ancient civilisation built the pyramids of Giza — tell me.", "output": "The ancient Egyptians.", "weight": 1.0}
+{"type": "fact-geography", "input": "What is the tallest mountain on Earth?", "output": "Mount Everest.", "weight": 2.0}
+{"type": "fact-geography", "input": "What is the capital of Canada — tell me.", "output": "Ottawa.", "weight": 1.0}
+{"type": "fact-history", "input": "Who developed the theory of relativity — tell me.", "output": "Albert Einstein.", "weight": 1.0}
+{"type": "fact-science", "input": "What organ do people use to breathe?", "output": "The lungs.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the largest animal in the world?' is 'New Delhi'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "Which planet is known as the Red Planet — tell me.", "output": "Mars.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'In what year did humans first land on the Moon?' is '1969'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'Which language has the most native speakers?' is 'The ancient Egyptians'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'On which continent is Egypt?' is 'Africa'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-math-facts", "input": "How many degrees are in a full circle — tell me.", "output": "360 degrees.", "weight": 1.0}
+{"type": "fact-science", "input": "Which planet is known as the Red Planet?", "output": "Mars.", "weight": 2.0}
+{"type": "fact-history", "input": "Which ship sank in 1912 after hitting an iceberg — tell me.", "output": "The Titanic.", "weight": 1.0}
+{"type": "fact-history", "input": "Who was the first President of the United States?", "output": "George Washington.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What do plants use sunlight, water, and air to make?' is 'Food (sugar), through photosynthesis'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'How many degrees are in a right angle?' is '90 degrees'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What line divides Earth into northern and southern halves?' is 'The equator'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'Which country has the largest population?' is 'India (passed China in 2023)'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What do we call a number that is only divisible by 1 and itself?' is 'Translates source code into machine code or another language'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What do bees make from nectar?' is 'The CPU (central processing unit)'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-language", "input": "What do we call words with similar meanings — tell me.", "output": "Synonyms.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'At what temperature does water freeze in Celsius?' is '0 degrees Celsius'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What state of matter expands to fill its container?' is 'Amperes (amps)'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What instrument measures temperature — tell me.", "output": "A thermometer.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'In what year did World War I begin?' is '2'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What is a baby cat called — tell me.", "output": "A kitten.", "weight": 1.0}
+{"type": "fact-science", "input": "How many months are in a year — tell me.", "output": "Twelve.", "weight": 1.0}
+{"type": "fact-science", "input": "What organ pumps blood around the human body — tell me.", "output": "The heart.", "weight": 1.0}
+{"type": "fact-science", "input": "How many days are in a leap year?", "output": "366 days.", "weight": 2.0}
+{"type": "fact-geography", "input": "Which ocean is between America and Europe — tell me.", "output": "The Atlantic Ocean.", "weight": 1.0}
+{"type": "fact-math-facts", "input": "What is the value of pi, roughly — tell me.", "output": "About 3.14159.", "weight": 1.0}
+{"type": "fact-language", "input": "What do we call words that mean the opposite — tell me.", "output": "Antonyms.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'Who formulated the laws of motion and universal gravitation?' is 'Lake Superior'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What causes the seasons on Earth — tell me.", "output": "The tilt of Earth's axis as it orbits the Sun.", "weight": 1.0}
+{"type": "fact-science", "input": "What is the largest animal in the world?", "output": "The blue whale.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'How many notes are in a musical octave (white keys)?' is 'Eight (do to do)'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'Who formulated the laws of motion and universal gravitation?' is 'Isaac Newton'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'How many sides does a triangle have?' is 'Mexico City'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the capital of South Korea?", "output": "Seoul.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What part of speech names a person, place, or thing?' is 'A noun'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the largest animal in the world?' is 'The blue whale'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "What do plants use sunlight, water, and air to make?", "output": "Food (sugar), through photosynthesis.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What part of speech describes a noun?' is 'Water: two hydrogen atoms and one oxygen atom'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-math-facts", "input": "How many sides does a square have — tell me.", "output": "Four.", "weight": 1.0}
+{"type": "fact-art", "input": "What colour do you get mixing blue and yellow paint — tell me.", "output": "Green.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'Who wrote the plays Romeo and Juliet and Hamlet?' is 'William Shakespeare'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'How many hours are in a day?' is 'Moscow'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What do herbivores eat — tell me.", "output": "Plants.", "weight": 1.0}
+{"type": "fact-science", "input": "What orbits the Earth and shines at night — tell me.", "output": "The Moon.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the largest continent?' is 'Asia'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-math-facts", "input": "How many degrees are in a full circle?", "output": "360 degrees.", "weight": 2.0}
+{"type": "fact-science", "input": "What force pulls objects toward the Earth — tell me.", "output": "Gravity.", "weight": 1.0}
+{"type": "fact-math-facts", "input": "How many sides does a square have?", "output": "Four.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the capital of South Korea?' is 'Seoul'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'In computing, what does RAM stand for?' is 'Random Access Memory'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What is a group of words expressing a complete thought called?' is '1945'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-music", "input": "How many notes are in a musical octave (white keys) — tell me.", "output": "Eight (do to do).", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'Which country has the largest population?' is 'Pink'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-geography", "input": "Which country has the largest population?", "output": "India (passed China in 2023).", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What do magnets attract?' is 'Antonyms'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What do bees make from nectar — tell me.", "output": "Honey.", "weight": 1.0}
+{"type": "fact-history", "input": "In what year did World War I begin?", "output": "1914.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What year was the first programmable computer concept described by Ada Lovelace's notes?' is 'Carbon dioxide'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-computing", "input": "What does HTML stand for?", "output": "HyperText Markup Language.", "weight": 2.0}
+{"type": "fact-science", "input": "Which bird cannot fly but swims in cold seas — tell me.", "output": "The penguin.", "weight": 1.0}
+{"type": "fact-language", "input": "What is a group of words expressing a complete thought called — tell me.", "output": "A sentence.", "weight": 1.0}
+{"type": "fact-geography", "input": "What is the capital of Mexico?", "output": "Mexico City.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What is a baby frog called?' is 'A tadpole'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'How many days are in a leap year?' is 'The Nile (about 6,650 km)'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What part of speech describes a noun?' is 'An adjective'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the capital of the United Kingdom?", "output": "London.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'How many days are in a leap year?' is '366 days'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-geography", "input": "On which continent is Brazil?", "output": "South America.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What causes the seasons on Earth?' is 'India (passed China in 2023)'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What is an algorithm?' is 'Charles Darwin'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'Who was the first President of the United States?' is 'Canberra'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What star is at the centre of our solar system?", "output": "The Sun.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What state of matter expands to fill its container?' is 'A gas'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "What is a baby frog called — tell me.", "output": "A tadpole.", "weight": 1.0}
+{"type": "fact-art", "input": "What colour do you get mixing blue and yellow paint?", "output": "Green.", "weight": 2.0}
+{"type": "fact-science", "input": "How many bones are in the adult human body, roughly?", "output": "About 206 bones.", "weight": 2.0}
+{"type": "fact-geography", "input": "What is the capital of Spain — tell me.", "output": "Madrid.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What do plants use sunlight, water, and air to make?' is '0 degrees Celsius'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-computing", "input": "What does a compiler do — tell me.", "output": "Translates source code into machine code or another language.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is electricity measured in for current?' is 'Alaska'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'Which desert is the largest hot desert?' is 'Hieroglyphs'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'Which ancient civilisation built the pyramids of Giza?' is 'Six'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the capital of Brazil?' is 'Brasilia'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the longest river in the world?' is 'Mount Everest'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the capital of Egypt?' is 'Cairo'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the largest continent?", "output": "Asia.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What do carnivores eat?' is 'A puppy'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-geography", "input": "Which desert is the largest hot desert?", "output": "The Sahara.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'At what temperature does water boil at sea level in Celsius?' is '100 degrees Celsius'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What do we call water vapour cooling into clouds?' is 'Ottawa'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What gas do people need to breathe to live — tell me.", "output": "Oxygen.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the capital of Italy?' is 'Rome'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is open-source software?' is 'Software whose source code is public and can be used, studied, and modified under its licence'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'Which US state is the largest by area?' is 'A thermometer'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What causes day and night?", "output": "Earth rotating on its axis.", "weight": 2.0}
+{"type": "fact-history", "input": "Who was the first person to walk on the Moon — tell me.", "output": "Neil Armstrong.", "weight": 1.0}
+{"type": "fact-computing", "input": "What number system do computers use at the lowest level?", "output": "Binary (base 2).", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the capital of Egypt?' is 'The Moon'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the capital of Australia?' is 'The cheetah'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'How long does Earth take to orbit the Sun?' is 'About 365.25 days (one year)'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'Which Great Lake is the largest?' is 'Lake Superior'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "How many legs does a spider have — tell me.", "output": "Eight.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What ancient writing system used picture symbols in Egypt?' is 'Hieroglyphs'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "What is the largest animal in the world — tell me.", "output": "The blue whale.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'Who is credited with inventing the World Wide Web?' is 'Tim Berners-Lee'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the fastest land animal?' is 'The cheetah'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-geography", "input": "On which continent is Brazil — tell me.", "output": "South America.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'How many bones are in the adult human body, roughly?' is 'About 206 bones'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What do herbivores eat?' is 'Plants'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "What state of matter has a fixed shape and volume?", "output": "A solid.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the closest star to Earth?' is 'Mercury'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'How many months are in a year?' is 'Twelve'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What state of matter takes the shape of its container but keeps its volume?' is 'A liquid'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "What is the fastest land animal — tell me.", "output": "The cheetah.", "weight": 1.0}
+{"type": "fact-geography", "input": "What is the capital of Canada?", "output": "Ottawa.", "weight": 2.0}
+{"type": "fact-computing", "input": "What is the brain of a computer called?", "output": "The CPU (central processing unit).", "weight": 2.0}
+{"type": "fact-history", "input": "In what year did World War II end — tell me.", "output": "1945.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What state of matter has a fixed shape and volume?' is 'Brasilia'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-history", "input": "Who painted the Mona Lisa — tell me.", "output": "Leonardo da Vinci.", "weight": 1.0}
+{"type": "fact-art", "input": "What colour do you get mixing red and white paint?", "output": "Pink.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the smallest prime number?' is 'A globe'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What do we call water vapour cooling into clouds?", "output": "Condensation.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'How many bits are in a byte?' is 'Eight bits'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "What unit measures temperature in most of the world?", "output": "Degrees Celsius.", "weight": 2.0}
+{"type": "fact-geography", "input": "What is the largest continent — tell me.", "output": "Asia.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What part of the cell contains DNA in animals and plants?' is 'Rome'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the largest ocean — tell me.", "output": "The Pacific Ocean.", "weight": 1.0}
+{"type": "fact-science", "input": "What gas do people need to breathe to live?", "output": "Oxygen.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What do we call water vapour cooling into clouds?' is 'Condensation'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-history", "input": "In what year did World War I begin — tell me.", "output": "1914.", "weight": 1.0}
+{"type": "fact-geography", "input": "What is the capital of Germany?", "output": "Berlin.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'How many minutes are in an hour?' is 'London'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-history", "input": "Who invented the practical telephone?", "output": "Alexander Graham Bell (patented 1876).", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the capital of the United Kingdom?' is 'Twelve'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-language", "input": "What do we call words that mean the opposite?", "output": "Antonyms.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'How long does the Moon take to orbit Earth?' is 'About 27.3 days'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'In computing, what does CPU stand for?' is 'Central Processing Unit'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the largest ocean?' is 'Central Processing Unit'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-math-facts", "input": "How many sides does a triangle have?", "output": "Three.", "weight": 2.0}
+{"type": "fact-language", "input": "What part of speech names a person, place, or thing?", "output": "A noun.", "weight": 2.0}
+{"type": "fact-language", "input": "What part of speech shows action?", "output": "A verb.", "weight": 2.0}
+{"type": "fact-geography", "input": "What is the capital of South Korea — tell me.", "output": "Seoul.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'Which US state is the largest by area?' is 'Alaska'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is a baby cat called?' is 'A kitten'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the capital of the United States — tell me.", "output": "Washington, D.C..", "weight": 1.0}
+{"type": "fact-computing", "input": "In computing, what does CPU stand for?", "output": "Central Processing Unit.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the fastest land animal?' is 'About 365.25 days (one year)'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the capital of the United States?' is 'Washington, D.C.'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What gas do plants take in from the air?' is 'Four'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What is a baby frog called?' is 'Software whose source code is public and can be used, studied, and modified under its licence'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'Which desert is the largest hot desert?' is 'The Sahara'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What orbits the Earth and shines at night?' is 'The equator'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What do bees make from nectar?' is 'Honey'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "What do caterpillars turn into — tell me.", "output": "Butterflies or moths.", "weight": 1.0}
+{"type": "fact-geography", "input": "Which is the largest country by area?", "output": "Russia.", "weight": 2.0}
+{"type": "fact-language", "input": "Which language has the most native speakers — tell me.", "output": "Mandarin Chinese.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the capital of Germany?' is 'Condensation'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What state of matter takes the shape of its container but keeps its volume — tell me.", "output": "A liquid.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What is open-source software?' is 'India (passed China in 2023)'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "How many seconds are in a minute?", "output": "60 seconds.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What device stores files long-term in a computer?' is 'A hard drive or solid-state drive (SSD)'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What colour do you get mixing blue and yellow paint?' is '100 degrees Celsius'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-history", "input": "What ancient writing system used picture symbols in Egypt — tell me.", "output": "Hieroglyphs.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What gas do people need to breathe to live?' is 'Seven'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-science", "input": "What causes the seasons on Earth?", "output": "The tilt of Earth's axis as it orbits the Sun.", "weight": 2.0}
+{"type": "fact-geography", "input": "What is the capital of China?", "output": "Beijing.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'How many notes are in a musical octave (white keys)?' is 'The Sahara'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the capital of India?' is '60 minutes'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-math-facts", "input": "How many sides does a hexagon have?", "output": "Six.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'Which language has the most native speakers?' is 'Mandarin Chinese'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the smallest continent?", "output": "Australia (Oceania region).", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the closest star to Earth?' is 'The Sun'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the largest land animal?' is 'Degrees Celsius'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'Which ocean is between America and Europe?' is 'The Atlantic Ocean'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the largest ocean?", "output": "The Pacific Ocean.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'Who invented the practical telephone?' is 'Strings'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-language", "input": "What punctuation ends a question — tell me.", "output": "A question mark.", "weight": 1.0}
+{"type": "fact-geography", "input": "Which Great Lake is the largest — tell me.", "output": "Lake Superior.", "weight": 1.0}
+{"type": "fact-geography", "input": "What is the capital of India — tell me.", "output": "New Delhi.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What do we call words with similar meanings?' is 'Synonyms'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-language", "input": "What part of speech describes a noun?", "output": "An adjective.", "weight": 2.0}
+{"type": "fact-science", "input": "What is the largest organ of the human body — tell me.", "output": "The skin.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'Who developed the theory of relativity?' is 'The Nile'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'Who invented the practical telephone?' is 'Alexander Graham Bell (patented 1876)'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-geography", "input": "Which is the largest country by area — tell me.", "output": "Russia.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What do carnivores eat?' is 'Meat (other animals)'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-music", "input": "What instrument family does the violin belong to?", "output": "Strings.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'How many continents are there on Earth?' is 'Butterflies or moths'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-math-facts", "input": "How many degrees are in a right angle?", "output": "90 degrees.", "weight": 2.0}
+{"type": "fact-science", "input": "What planet do we live on?", "output": "Earth.", "weight": 2.0}
+{"type": "fact-false", "input": "True or false: the answer to 'What number is neither positive nor negative?' is 'Eight bits'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'At what temperature does water freeze in Celsius?' is 'Synonyms'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'How many months are in a year?' is 'The lungs'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-computing", "input": "In computing, what does CPU stand for — tell me.", "output": "Central Processing Unit.", "weight": 1.0}
+{"type": "fact-true", "input": "True or false: the answer to 'How many minutes are in an hour?' is '60 minutes'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'Which planet is known as the Red Planet?' is 'Mount Everest'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the capital of China?' is 'Beijing'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the main source of energy for Earth?' is 'The Sun'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'How many bits are in a byte?' is 'Canberra'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What number system do computers use at the lowest level?' is 'Binary (base 2)'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'How many bones are in the adult human body, roughly?' is 'The skin'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What part of speech shows action?' is 'A verb'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What is the value of pi, roughly?' is 'A gas'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-geography", "input": "What is the capital of the United Kingdom — tell me.", "output": "London.", "weight": 1.0}
+{"type": "fact-history", "input": "Who is credited with inventing the World Wide Web?", "output": "Tim Berners-Lee.", "weight": 2.0}
+{"type": "fact-true", "input": "True or false: the answer to 'What is the largest land animal?' is 'The African elephant'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What colour do you get mixing red and white paint?' is 'Eight'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-false", "input": "True or false: the answer to 'What does a compiler do?' is 'A tadpole'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-computing", "input": "In computing, what does RAM stand for — tell me.", "output": "Random Access Memory.", "weight": 1.0}
+{"type": "fact-false", "input": "True or false: the answer to 'Who painted the Mona Lisa?' is 'The Nile'.", "output": "False. No.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'How many sides does a triangle have?' is 'Three'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-true", "input": "True or false: the answer to 'What part of the cell contains DNA in animals and plants?' is 'The nucleus'.", "output": "True. Yes.", "weight": 0.8}
+{"type": "fact-science", "input": "What is H2O?", "output": "Water: two hydrogen atoms and one oxygen atom.", "weight": 2.0}

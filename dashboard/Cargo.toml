@@ -1,0 +1,32 @@
+[package]
+name = "libqq-dashboard"
+version = "0.1.0"
+edition = "2021"
+description = "Qumi dashboard as a separate std-only Rust service (libqq-dashboard)"
+license = "GPL-3.0-or-later"
+
+# Naming: the package/service is `libqq-dashboard`. Rust library artifacts
+# cannot contain a hyphen in the crate name, so the lib target is
+# `qq_dashboard`, which produces:
+#   Linux/Android : libqq_dashboard.so
+#   macOS         : libqq_dashboard.dylib
+#   Windows       : qq_dashboard.dll
+# If a release needs the exact file name `libqq-dashboard.so`, rename the
+# built artifact at packaging time (documented in README.md) — do not rename
+# the crate, that breaks `use qq_dashboard::...`.
+[lib]
+name = "qq_dashboard"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "libqq-dashboard"
+path = "src/main.rs"
+
+[profile.release]
+strip = true
+opt-level = "z"
+lto = true
+codegen-units = 1
+
+[dependencies]
+# std only, on purpose: tiny, auditable, builds in Termux with just rust.

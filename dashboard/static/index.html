@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Qumi Dashboard</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header>
+  <h1>Qumi Dashboard</h1>
+  <p class="sub">libqq-dashboard — a separate service. She/her. Local-first; your token guards the API.</p>
+  <label>Token <input id="token" type="password" autocomplete="off" placeholder="X-Qumi-Token"></label>
+  <button id="save-token">Connect</button>
+  <span id="status" role="status"></span>
+</header>
+<nav id="sections" aria-label="Dashboard sections"></nav>
+<main>
+  <section data-section="Connected Devices">
+    <h2>Connected Devices</h2>
+    <ul id="devices"></ul>
+    <form id="register-device">
+      <input name="name" placeholder="Device name" maxlength="80" required>
+      <input name="kind" placeholder="Kind (phone, pc, tv…)">
+      <button>Register this device</button>
+    </form>
+    <h3>Send / receive files</h3>
+    <p>Files live in the host's share folder only. Uploads are token-guarded and path-checked.</p>
+    <input type="file" id="upload-file">
+    <button id="upload-btn">Upload</button>
+    <ul id="files"></ul>
+  </section>
+  <section data-section="Statistics" hidden>
+    <h2>Statistics</h2>
+    <div id="stats-bars"></div>
+    <pre id="stats"></pre>
+  </section>
+  <section data-section="Web Page" hidden>
+    <h2>Web Page</h2>
+    <p>This page is served by the dashboard service itself (HTML/JS/CSS live in
+    <code>dashboard/static/</code>). Edit those files and rebuild to change it.
+    It shows no data until your token connects.</p>
+  </section>
+  <section data-section="Settings" hidden>
+    <h2>Settings</h2>
+    <fieldset>
+      <legend>Bundled tools (ffmpeg / browser / node) — your choice</legend>
+      <label><input type="radio" name="tools" value="bundled"> Bundled with Qumi (bigger install, offline)</label>
+      <label><input type="radio" name="tools" value="termux"> From Termux (<code>pkg install ffmpeg nodejs</code>)</label>
+      <label><input type="radio" name="tools" value="system"> From this system (PATH)</label>
+      <button id="save-tools">Save tools choice</button>
+      <p id="tools-hint"></p>
+    </fieldset>
+    <fieldset>
+      <legend>Tiny Linux env (libqq-env)</legend>
+      <p>Not bundled, not on by default. If you enable it, it downloads only from
+      official Alpine/TinyCore mirrors and verifies the checksum before unpacking.</p>
+      <button id="env-plan">Show Alpine download plan</button>
+      <pre id="env-plan-out"></pre>
+    </fieldset>
+  </section>
+  <section data-section="Train" hidden>
+    <h2>Train</h2>
+    <p><strong>Option A:</strong> paste or upload huge text. <strong>Option B:</strong>
+    expected-reply pairs, one per line as <code>you: …</code> / <code>qumi: …</code>.
+    Text is queued to <code>train-inbox.txt</code>; <code>qq train</code> does the learning.</p>
+    <textarea id="train-text" rows="10" placeholder="Training text or pairs…"></textarea>
+    <button id="train-btn">Queue for training</button>
+  </section>
+  <section data-section="Live" hidden>
+    <h2>Live</h2>
+    <p>Screen streaming is a <strong>scaffold</strong>: the dashboard builds the exact
+    ffmpeg command; the host runs it only with the OS screen-capture permission.
+    No permission is bypassed, ever.</p>
+    <select id="stream-platform">
+      <option value="linux-x11">Linux (X11)</option>
+      <option value="linux-wayland">Linux (Wayland)</option>
+      <option value="windows">Windows</option>
+      <option value="macos">macOS</option>
+      <option value="android-termux">Android / Termux</option>
+    </select>
+    <button id="stream-cmd">Build ffmpeg command</button>
+    <pre id="stream-out"></pre>
+  </section>
+  <section data-section="Dreams" hidden>
+    <h2>Dreams</h2>
+    <pre id="dreams">(connect to load)</pre>
+  </section>
+  <section data-section="Diary" hidden>
+    <h2>Diary</h2>
+    <pre id="diary">(connect to load)</pre>
+  </section>
+  <section data-section="My Host" hidden>
+    <h2>My Host</h2>
+    <pre id="host">(connect to load)</pre>
+  </section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

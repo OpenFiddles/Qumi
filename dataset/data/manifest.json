@@ -1,0 +1,48 @@
+{
+  "seed": 20261226,
+  "license": "CC0-1.0 (generated output)",
+  "provenance": "hand-written tables + deterministic expansion in generate_dataset.py; no scraping",
+  "files": {
+    "english.jsonl": {
+      "lines": 8870,
+      "bytes": 1368029,
+      "sha256": "0e50c3ca25bece713cad71614dd8e83c68afbc963c68424aa159e56c3cc055df"
+    },
+    "math.jsonl": {
+      "lines": 15070,
+      "bytes": 1601667,
+      "sha256": "5d64c561e4b1acd2f85fcad856e1f1d97dde7639f6c7c80081d44f4b80b8a72a"
+    },
+    "yes_no.jsonl": {
+      "lines": 7629,
+      "bytes": 1277398,
+      "sha256": "72ceb64b865a4169ca572af5432def79f684221cbe870221fa9b5178a7561489"
+    },
+    "conversation.jsonl": {
+      "lines": 3165,
+      "bytes": 589380,
+      "sha256": "856151db1a40529466536bc8d3124ab90a77a65b34204181dce181b8d952a8ca"
+    },
+    "facts.jsonl": {
+      "lines": 534,
+      "bytes": 78415,
+      "sha256": "7964615843cccb0484a484a87177cba30d7fb53a709f78b961096ed6144cad97"
+    },
+    "reasoning.jsonl": {
+      "lines": 7075,
+      "bytes": 1086150,
+      "sha256": "c01e9971cd4616b9275ae8292b815bc7c84e2254a9ad67d0c82b15b75a264c3f"
+    },
+    "corpus.txt": {
+      "lines": 42343,
+      "bytes": 3268111,
+      "sha256": "7c72f41734878ab60093bef25383247904bc008b86427c35dfdd18cedb098ec4"
+    },
+    "pairs.txt": {
+      "lines": 25138,
+      "bytes": 1396312,
+      "sha256": "062c1defd50b2ca8f852945de902c0dc664d7817f4b217c79a216eac89d8f2bd"
+    }
+  },
+  "total_jsonl_lines": 42343
+}
