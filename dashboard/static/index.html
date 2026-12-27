@@ -142,6 +142,28 @@
     <h2>Diary</h2>
     <pre id="diary">(connect to load)</pre>
   </section>
+  <section data-section="Models" hidden>
+    <h2>Models</h2>
+    <p>Sideloaded open-weight models from the host's models folder
+    (<code>qq.agent/models/</code> registry entries and loose <code>.gguf</code>
+    files). Header facts and a memory-fit check only — selecting or running a
+    model stays with <code>qq model select/generate</code>, alongside her own
+    brain, never replacing it.</p>
+    <p id="models-dir">(connect to load)</p>
+    <ul id="models"></ul>
+    <h3>Check a .gguf before sideloading it</h3>
+    <p>Path on the dashboard host (relative paths resolve from the data dir).
+    Optional RAM is the device it would run on; empty = this host's RAM.
+    Fit is Ok / Tight / TooMuch for Qumi's qq runner, which dequantizes
+    weights — a big quantized model can be TooMuch here even if another
+    runner could squeeze it in.</p>
+    <form id="model-check-form">
+      <input name="path" placeholder="/path/to/model.gguf" required>
+      <input name="ram_gib" type="number" min="0" step="0.25" placeholder="Device RAM (GiB, optional)">
+      <button>Check model</button>
+    </form>
+    <pre id="model-check-out"></pre>
+  </section>
   <section data-section="My Host" hidden>
     <h2>My Host</h2>
     <pre id="host">(connect to load)</pre>

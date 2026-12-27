@@ -1,5 +1,6 @@
 //! libqq-dashboard binary: `libqq-dashboard [--bind 127.0.0.1] [--port 7878]
-//! [--data-dir qq.data] [--share-dir qq.data/share] [--tools system|termux|bundled]`
+//! [--data-dir qq.data] [--share-dir qq.data/share] [--models-dir DIR]
+//! [--tools system|termux|bundled]`
 //! Token comes from QUMI_DASH_TOKEN (never a CLI arg — args show in `ps`).
 
 use qq_dashboard::{serve, Config, ToolsChoice};
@@ -25,6 +26,12 @@ fn main() {
             }
         }
     }
+    // After the config file, so the environment wins over it here.
+    if let Ok(v) = std::env::var("QUMI_MODELS_DIR") {
+        if !v.is_empty() {
+            config.models_dir = Some(PathBuf::from(v));
+        }
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     while i < args.len() {
@@ -34,6 +41,7 @@ fn main() {
             "--port" => config.port = next.parse().unwrap_or(config.port),
             "--data-dir" => config.data_dir = PathBuf::from(next),
             "--share-dir" => config.share_dir = PathBuf::from(next),
+            "--models-dir" => config.models_dir = Some(PathBuf::from(next)),
             "--tools" => {
                 if let Some(t) = ToolsChoice::parse(&next) {
                     config.tools = t;
@@ -44,7 +52,7 @@ fn main() {
                 println!(
                     "libqq-dashboard — Qumi dashboard service\n\
                      usage: libqq-dashboard [--bind IP] [--port N] [--data-dir DIR] [--qq-endpoint URL]\n\
-                     \x20                      [--share-dir DIR] [--tools system|termux|bundled]\n\
+                     \x20                      [--share-dir DIR] [--models-dir DIR] [--tools system|termux|bundled]\n\
                      token: set QUMI_DASH_TOKEN in the environment.\n\
                      LAN access: --bind 0.0.0.0 (only with a long token; anyone on\n\
                      the network can then reach the login page)."

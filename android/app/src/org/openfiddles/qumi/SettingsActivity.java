@@ -247,7 +247,7 @@ public class SettingsActivity extends Activity {
         new SettingsExtra(this, root, this::build).buildAll();
 
         title("About");
-        note("Qumi 0.8.0 · self-human-model · Rust brain on this phone only\n"
+        note("Qumi 1.0.0 RC · self-human-model · Rust brain on this phone only\n"
             + birthdayText());
         btn("Back to chat", this::finish);
     }

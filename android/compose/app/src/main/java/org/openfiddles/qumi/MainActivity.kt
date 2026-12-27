@@ -66,7 +66,7 @@ import kotlinx.coroutines.launch
 import kotlin.random.Random
 
 /**
- * Qumi v0.9 — maximum native Android: Jetpack Compose Material 3 /
+ * Qumi 1.0.0 RC — maximum native Android: Jetpack Compose Material 3 /
  * Material You (official BOM + material3 + dynamic color), NO
  * WebView in the main UI, slim top bar (the old huge WebView
  * header is gone), bottom navigation in portrait and a
@@ -141,6 +141,7 @@ fun QumiApp(activity: MainActivity) {
     var sleeping by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Waking Qumi up…") }
     var page by remember { mutableStateOf("chat") }
+    var splash by remember { mutableStateOf(true) }
     val store = remember { ChatStore(context) }
     var session by remember { mutableStateOf(store.current()) }
     var target by remember { mutableStateOf(session.target) }
@@ -176,11 +177,27 @@ fun QumiApp(activity: MainActivity) {
         }
     }
 
+    LaunchedEffect(Unit) { delay(1100); splash = false }
     QumiTheme(mode = mode, accent = accent, sleeping = sleeping) {
+        if (splash) {
+            Box(Modifier.fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
+                contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    QumiLogo(size = 140.dp)
+                    Text("Qumi", style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold)
+                    Text("1.0.0 RC", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            return@QumiTheme
+        }
         ModalNavigationDrawer(
             drawerState = drawerState,
             drawerContent = {
                 ModalDrawerSheet {
+                    QumiLogo(size = 64.dp, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 4.dp))
                     Text("Qumi", style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(16.dp))
@@ -220,6 +237,13 @@ fun QumiApp(activity: MainActivity) {
                         selected = page == "qbits",
                         onClick = { scope.launch { drawerState.close() }; page = "qbits" },
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+                    Text("Models", fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 4.dp))
+                    NavigationDrawerItem(
+                        label = { Text("🧠 Models (sideload GGUF)") },
+                        selected = page == "models",
+                        onClick = { scope.launch { drawerState.close() }; page = "models" },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
                     Text("LAN dashboard:\n${QumiServer.lanDashboardUrl(context)}\nTrusted network only.",
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(16.dp))
@@ -233,7 +257,7 @@ fun QumiApp(activity: MainActivity) {
                         NavigationRail {
                             listOf("chat" to "💬", "live" to "💓", "dreams" to "🌙",
                                    "diary" to "📔", "train" to "🌱",
-                                   "qbits" to "🧩", "settings" to "⚙").forEach { (id, icon) ->
+                                   "qbits" to "🧩", "models" to "🧠", "settings" to "⚙").forEach { (id, icon) ->
                                 NavigationRailItem(
                                     selected = page == id,
                                     onClick = { page = id },
@@ -298,6 +322,7 @@ fun QumiApp(activity: MainActivity) {
                                         val found = store.sessions().firstOrNull { it.target == who }
                                         if (found != null) loadSession(found) else newChat(who)
                                     }
+                                    "models" -> ModelsPage(activity)
                                     "settings" -> SettingsPage(activity,
                                         onAppearance = { m, a -> mode = m; accent = a })
                                     else -> ChatPage(

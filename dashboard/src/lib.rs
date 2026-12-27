@@ -29,6 +29,8 @@
 //!   GET  /api/tools                     ffmpeg/node/browser detection
 //!   GET  /api/env/status  POST /api/env/install  libqq-env real install
 //!   GET  /api/webtek/status|me|devices  POST register; GET /api/sync/plan
+//!   GET  /api/models[?ram_bytes=N]      sideloaded models + fit    [auth]
+//!   POST /api/models/check              {"path":"x.gguf"} header+fit [auth]
 //!   GET  /api/stream/ffmpeg-command?platform=linux-x11             [auth]
 //!   POST /api/stream/start|stop  GET /api/stream/screen (MJPEG relay)
 //!        screen capture only behind consent flag + explicit consent
@@ -51,10 +53,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub mod env_install;
 pub mod jobs;
+pub mod models;
 pub mod qq_proxy;
 pub mod webtek;
 
-pub const SECTIONS: [&str; 9] = [
+pub const SECTIONS: [&str; 10] = [
     "Connected Devices",
     "Statistics",
     "Web Page",
@@ -63,6 +66,9 @@ pub const SECTIONS: [&str; 9] = [
     "Live",
     "Dreams",
     "Diary",
+    // Models added for V1 (sideloaded open-weight models + fit check),
+    // after Alyshia's original nine, before My Host.
+    "Models",
     "My Host",
 ];
 
@@ -140,6 +146,10 @@ pub struct Config {
     pub webtek_url: String,
     /// WebTek token, env only (QUMI_WEBTEK_TOKEN). Never persisted.
     pub webtek_token: String,
+    /// Sideloaded-models dir. None = derive from data_dir
+    /// (`<data_dir>/qq.agent/models`, qq's registry layout, else
+    /// `<data_dir>/models`) — see models::resolve_models_dir.
+    pub models_dir: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -157,6 +167,7 @@ impl Default for Config {
             stream_consent_enabled: false,
             webtek_url: String::new(),
             webtek_token: String::new(),
+            models_dir: None,
         }
     }
 }
@@ -197,6 +208,11 @@ impl Config {
                         c.stream_consent_enabled = matches!(v, "true" | "yes" | "1")
                     }
                     "webtek_url" => c.webtek_url = v.into(),
+                    "models_dir" => {
+                        if !v.is_empty() {
+                            c.models_dir = Some(PathBuf::from(v));
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -205,8 +221,13 @@ impl Config {
     }
 
     pub fn to_kv(&self) -> String {
+        let models_dir = self
+            .models_dir
+            .as_ref()
+            .map(|d| format!("models_dir={}\n", d.display()))
+            .unwrap_or_default();
         format!(
-            "bind={}\nport={}\ndata_dir={}\nshare_dir={}\ntools={}\nenv_installer_enabled={}\nqq_endpoint={}\nstream_consent_enabled={}\nwebtek_url={}\n",
+            "bind={}\nport={}\ndata_dir={}\nshare_dir={}\ntools={}\nenv_installer_enabled={}\nqq_endpoint={}\nstream_consent_enabled={}\nwebtek_url={}\n{models_dir}",
             self.bind,
             self.port,
             self.data_dir.display(),
@@ -363,6 +384,19 @@ pub fn json_field(body: &str, key: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Numeric twin of `json_field` for flat objects ({"ram_bytes":123}).
+/// Also accepts a quoted number ({"ram_bytes":"123"}).
+pub fn json_u64_field(body: &str, key: &str) -> Option<u64> {
+    if let Some(s) = json_field(body, key) {
+        return s.trim().parse().ok();
+    }
+    let needle = format!("\"{key}\"");
+    let start = body.find(&needle)? + needle.len();
+    let rest = body[start..].trim_start().strip_prefix(':')?.trim_start();
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
 }
 
 // ---------------------------------------------------------------- sha256
@@ -1317,6 +1351,27 @@ pub fn handle(state: &State, req: &Request) -> Response {
             }
             webtek_call(&config, |c| c.sync_plan(&local))
         }
+        // ---- models (sideloaded GGUF list + path fit check) ------------
+        ("GET", "/api/models") => {
+            let ram = match params.get("ram_bytes").and_then(|v| v.parse::<u64>().ok()) {
+                Some(bytes) if bytes > 0 => models::RamInfo::from_override(bytes),
+                _ => models::host_ram(),
+            };
+            let dir = models::resolve_models_dir(&config.data_dir, config.models_dir.as_deref());
+            Response::json(200, models::models_json(&dir, &ram))
+        }
+        ("POST", "/api/models/check") => {
+            let body = String::from_utf8_lossy(&req.body).into_owned();
+            let path = json_field(&body, "path").unwrap_or_default();
+            let ram = match json_u64_field(&body, "ram_bytes") {
+                Some(bytes) if bytes > 0 => models::RamInfo::from_override(bytes),
+                _ => models::host_ram(),
+            };
+            match models::check_path(&config.data_dir, &path, &ram) {
+                Ok(check) => Response::json(200, models::check_json(&check, &ram)),
+                Err((status, msg)) => Response::err(status, &msg),
+            }
+        }
         // ---- screen stream control -------------------------------------
         ("POST", "/api/settings/stream-consent") => {
             let body = String::from_utf8_lossy(&req.body);
@@ -1856,10 +1911,81 @@ mod tests {
     }
 
     #[test]
-    fn nine_sections_in_order() {
-        assert_eq!(SECTIONS.len(), 9);
+    fn ten_sections_in_order() {
+        assert_eq!(SECTIONS.len(), 10);
         assert_eq!(SECTIONS[0], "Connected Devices");
-        assert_eq!(SECTIONS[8], "My Host");
+        assert_eq!(SECTIONS[8], "Models");
+        assert_eq!(SECTIONS[9], "My Host");
+    }
+
+    #[test]
+    fn models_endpoints_require_token_and_report_fit() {
+        let (state, dir) = test_state();
+        // No token: both model routes refuse, like every API route.
+        assert_eq!(handle(&state, &req("GET", "/api/models", None, b"")).status, 401);
+        assert_eq!(
+            handle(&state, &req("POST", "/api/models/check", None, br#"{"path":"x.gguf"}"#)).status,
+            401
+        );
+        // Seed a registry entry under the derived qq layout.
+        let models_dir = dir.join("data").join("qq.agent").join("models");
+        let entry = models_dir.join("tiny-test");
+        fs::create_dir_all(&entry).unwrap();
+        // Minimal GGUF: magic, v3, 0 tensors, 1 metadata (architecture).
+        let mut gguf = b"GGUF".to_vec();
+        gguf.extend_from_slice(&3u32.to_le_bytes());
+        gguf.extend_from_slice(&0u64.to_le_bytes());
+        gguf.extend_from_slice(&1u64.to_le_bytes());
+        let key = "general.architecture";
+        gguf.extend_from_slice(&(key.len() as u64).to_le_bytes());
+        gguf.extend_from_slice(key.as_bytes());
+        gguf.extend_from_slice(&8u32.to_le_bytes());
+        gguf.extend_from_slice(&5u64.to_le_bytes());
+        gguf.extend_from_slice(b"llama");
+        fs::write(entry.join("tiny.gguf"), &gguf).unwrap();
+        fs::write(
+            entry.join("model.txt"),
+            format!(
+                "name=tiny-test\nsource=local:tiny.gguf\nfile=tiny.gguf\nbytes={}\ncompressed=false\nlicense=\n",
+                gguf.len()
+            ),
+        )
+        .unwrap();
+        let t = Some("test-token-123");
+        let resp = handle(
+            &state,
+            &req("GET", "/api/models?ram_bytes=4294967296", t, b""),
+        );
+        assert_eq!(resp.status, 200);
+        let body = String::from_utf8_lossy(&resp.body).into_owned();
+        assert!(body.contains("\"name\":\"tiny-test\""), "{body}");
+        assert!(body.contains("\"architecture\":\"llama\""), "{body}");
+        assert!(body.contains("\"fit\":\"Ok\""), "{body}");
+        // Path check against a tiny RAM override: TooMuch, honestly.
+        fs::write(dir.join("data").join("candidate.gguf"), &gguf).unwrap();
+        let resp = handle(
+            &state,
+            &req(
+                "POST",
+                "/api/models/check",
+                t,
+                br#"{"path":"candidate.gguf","ram_bytes":1048576}"#,
+            ),
+        );
+        assert_eq!(resp.status, 200);
+        let body = String::from_utf8_lossy(&resp.body).into_owned();
+        assert!(body.contains("\"fit\":\"TooMuch\""), "{body}");
+        // Missing / non-GGUF paths are named errors, not fake facts.
+        let resp = handle(
+            &state,
+            &req("POST", "/api/models/check", t, br#"{"path":"nope.gguf"}"#),
+        );
+        assert_eq!(resp.status, 404);
+        let resp = handle(
+            &state,
+            &req("POST", "/api/models/check", t, br#"{"path":"notes.txt"}"#),
+        );
+        assert_eq!(resp.status, 400);
     }
 
     #[test]

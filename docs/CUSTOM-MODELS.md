@@ -33,6 +33,10 @@ Material You.
 assessment/warnings, sideload + JSON manifest, `ContextWindow`.
 5/5 tests. CLI: `check`, `sideload`, `context-demo`.
 
-Pending wire-in (after in-flight `qq/src/model.rs` work lands, to
-avoid collisions): `qq model check|sideload`, Android picker UI,
-dashboard Models section.
+Wired in 1.0.0-rc1 (2026-12-27): `qq model check|sideload`
+(Ok/Tight/TooMuch, TooMuch refused unless --force, manifest.json +
+registry model.txt), Android Compose Models picker (SAF file -> GGUF
+header facts -> verdict -> context slider 512..32768 -> confirm copy;
+TooMuch needs force checkbox), dashboard Models section
+(GET /api/models, POST /api/models/check, token-gated). Registering
+a model is not inference; qq tiny-llama caps still decide generation.

@@ -310,6 +310,59 @@ document.getElementById("train-cancel").onclick = async () => {
     JSON.stringify(await apiJson("/api/train/cancel", { method: "POST", body: "{}" }));
 };
 
+// ---- models (sideloaded GGUF list + path fit check) ----
+function modelLine(m) {
+  const a = m.assessment || {};
+  const g = m.gguf;
+  const facts = g
+    ? `GGUF v${g.version} · ${esc(g.architecture || "?")} · ${g.tensor_count} tensors · ${g.total_params} params` +
+      (g.context_length ? ` · ctx ${g.context_length}` : "") +
+      (g.vocab_size ? ` · vocab ${g.vocab_size}` : "")
+    : esc(m.gguf_error || "no header facts");
+  const qq = a.qq_runnable === null || a.qq_runnable === undefined
+    ? "qq runnability unknown"
+    : a.qq_runnable ? "qq can run it (tiny llama)" : "qq cannot run it: " + esc((a.qq_reasons || []).join("; "));
+  return `<li><strong>${esc(m.name)}</strong> (${esc(m.file)}, ${m.bytes} B` +
+    `${m.manifest_present ? "" : ", no manifest"}${m.compressed ? ", compressed" : ""}` +
+    `${m.file_present ? "" : ", FILE MISSING"})<br>${facts}<br>` +
+    `Fit: <strong>${esc(a.fit || "Unknown")}</strong> (est. ${a.estimated_bytes} B` +
+    `${a.budget_bytes ? " vs RAM budget " + a.budget_bytes + " B" : ""}) · ${qq}</li>`;
+}
+async function refreshModels() {
+  try {
+    const r = await apiJson("/api/models");
+    document.getElementById("models-dir").textContent =
+      "Models folder: " + r.models_dir + (r.models_dir_exists ? "" : " (does not exist yet)") +
+      " · RAM: " + (r.ram.budget_bytes ? r.ram.budget_bytes + " B budget" : "unknown") +
+      " (" + r.ram.source + ")";
+    document.getElementById("models").innerHTML = r.models.length
+      ? r.models.map(modelLine).join("")
+      : "<li>No sideloaded models yet — qq model add &lt;file.gguf&gt;, or drop a .gguf in the models folder.</li>";
+  } catch (_) { /* not connected yet */ }
+}
+document.getElementById("model-check-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const out = document.getElementById("model-check-out");
+  const body = { path: fd.get("path") };
+  const gib = parseFloat(fd.get("ram_gib"));
+  if (gib > 0) body.ram_bytes = Math.round(gib * 1024 * 1024 * 1024);
+  try {
+    const r = await apiJson("/api/models/check", { method: "POST", body: JSON.stringify(body) });
+    const g = r.gguf, a = r.assessment;
+    out.textContent =
+      `${r.path} (${r.file_bytes} B)\n` +
+      `GGUF v${g.version} · ${g.architecture || "?"}${g.name ? " · " + g.name : ""} · ${g.tensor_count} tensors · ${g.total_params} params\n` +
+      `ctx ${g.context_length ?? "?"} · dim ${g.embedding_length ?? "?"} · layers ${g.block_count ?? "?"} · vocab ${g.vocab_size ?? "?"}\n` +
+      `types: ${g.tensor_types.map((t) => t.type + "×" + t.tensors).join(", ")}\n` +
+      `Fit: ${a.fit} (est. ${a.estimated_bytes} B vs RAM budget ${a.budget_bytes ?? "unknown"} B)\n` +
+      a.reasons.map((x) => "- " + x).join("\n") + "\n" +
+      (a.qq_runnable ? "qq can run it (tiny llama)." : "qq cannot run it: " + (a.qq_reasons || []).join("; "));
+  } catch (err) {
+    out.textContent = "Check failed: " + err.message;
+  }
+};
+
 async function refreshExtras() {
   try {
     const [settings, tools, health, webtek, inbox, tstatus] = await Promise.all([
@@ -331,6 +384,7 @@ async function refreshExtras() {
   } catch (_) { /* not connected yet */ }
   refreshQueues();
   drawStatsGraph();
+  refreshModels();
 }
 const _refresh = refresh;
 refresh = async () => { await _refresh(); await refreshExtras(); };

@@ -540,7 +540,7 @@ public final class SettingsExtra {
         boolean revealed = prefs().getBoolean("adb_section_revealed", false)
                 || versionTaps >= 7;
         title("About this build");
-        btn("Qumi 0.8.0 · native Material 3 · tap 7 times for developer pairing",
+        btn("Qumi 1.0.0 RC · native Material 3 · tap 7 times for developer pairing",
                 () -> {
                     versionTaps++;
                     if (versionTaps >= 7) {

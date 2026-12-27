@@ -454,6 +454,8 @@ fn real_main() {
             println!("  qq doctor         health checks: layout, datasets, RAM, brain size");
             println!("  qq datasets [yn|english|math|conversation|all]  teach tiny-database data files (qq.agent/knowledge/, provenance README)");
             println!("  qq model list|pull <owner/name> [file.gguf] [--compress]|add <file.gguf> [--compress]");
+            println!("  qq model check <file.gguf> [--context N] [--ram-gb N] [--free-gb N]  verdict Ok/Tight/TooMuch, no inference");
+            println!("  qq model sideload <file.gguf> [--force] [--context N]  assessed copy into models dir + manifest.json");
             println!("  qq model inspect <file.gguf>|vocab <file|name>|select <name|none>");
             println!("  qq model generate <name|file.gguf> \"prompt\" [--max N]  tiny pure-Rust llama, streamed");
             println!("  qq model compress <in> <out>|decompress <in> <out>");
@@ -2328,8 +2330,104 @@ fn memory_qumi(store: &store::Store, args: &[String]) {
     }
 }
 
+/// `qq model check <file.gguf> [--context N] [--ram-gb N] [--free-gb N]`
+/// and `qq model sideload <file.gguf> [--force] [--context N]`
+/// (sideload also accepts --ram-gb/--free-gb). Assessment only —
+/// no inference is run or promised. check exits 1 on TooMuch;
+/// sideload refuses TooMuch (copying nothing) unless --force.
+fn model_check_or_sideload(store: &store::Store, args: &[String]) {
+    let usage = "usage: qq model check <file.gguf> [--context N] [--ram-gb N] [--free-gb N]\n       qq model sideload <file.gguf> [--force] [--context N] [--ram-gb N] [--free-gb N]";
+    let (pos, options) = match model::parse_model_check_options(&args[1..]) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            eprintln!("{e}\n{usage}");
+            std::process::exit(2);
+        }
+    };
+    let (Some(command), Some(path)) = (pos.first(), pos.get(1)) else {
+        eprintln!("{usage}");
+        std::process::exit(2);
+    };
+    if pos.len() > 2 {
+        eprintln!("unexpected extra argument: {}\n{usage}", pos[2]);
+        std::process::exit(2);
+    }
+    if command == "check" && options.force {
+        eprintln!("qq model check takes no --force (check never copies)\n{usage}");
+        std::process::exit(2);
+    }
+    let path = std::path::Path::new(path);
+    let device = model::device_specs_for(&options);
+    if command == "check" {
+        match model::inspect_for_sideload(path) {
+            Ok(info) => {
+                let assessment = model::assess_model(&info, device, options.context);
+                print!(
+                    "{SKY}qq model check{RESET}\n{}",
+                    model::assessment_report(path, &info, device, options.context, &assessment)
+                );
+                if assessment.verdict == model::Verdict::TooMuch {
+                    std::process::exit(1);
+                }
+            }
+            Err(e) => {
+                eprintln!("model check failed: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    // sideload registers into the models dir, so she must be born.
+    ensure_born(store);
+    let _ = agent::ensure_agent_layout(store);
+    match model::sideload_model(store, path, device, options.context, options.force) {
+        Ok(report) => {
+            print!(
+                "{SKY}qq model sideload{RESET}\n{}",
+                model::assessment_report(
+                    path,
+                    &report.info,
+                    device,
+                    options.context,
+                    &report.assessment
+                )
+            );
+            println!(
+                "  sideloaded {} · {:.1} MB → {}\n  manifest → {}",
+                report.entry.name,
+                report.entry.bytes as f64 / 1_048_576.0,
+                report.model_path.display(),
+                report.manifest_path.display()
+            );
+            if report.forced && report.assessment.verdict == model::Verdict::TooMuch {
+                println!("  forced past a TooMuch verdict at your word — expect OOM/storage pain");
+            }
+        }
+        Err(e) => {
+            // Show the numbers behind a refusal when we can.
+            if let Ok(info) = model::inspect_for_sideload(path) {
+                let assessment = model::assess_model(&info, device, options.context);
+                print!(
+                    "{SKY}qq model sideload{RESET}\n{}",
+                    model::assessment_report(path, &info, device, options.context, &assessment)
+                );
+            }
+            eprintln!("model sideload failed: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
 /// `qq model ...` — GGUF/HF scaffolding, honest about inference.
 fn model_qumi(store: &store::Store, args: &[String]) {
+    // check/sideload parse their flags strictly (values must not
+    // leak into positionals). check is read-only: no brain is born
+    // or touched just to judge a file.
+    let (dispatch_pos, _) = positionals(args);
+    if matches!(dispatch_pos.first().map(|s| s.as_str()), Some("check") | Some("sideload")) {
+        model_check_or_sideload(store, args);
+        return;
+    }
     ensure_born(store);
     let _ = agent::ensure_agent_layout(store);
     let compress = args.iter().any(|a| a == "--compress");

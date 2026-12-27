@@ -1284,6 +1284,626 @@ pub fn model_file_path(store: &Store, name: &str) -> Option<PathBuf> {
     }
 }
 
+// ---- custom-model check + sideload (model-manager logic, ported) ----
+//
+// Ported/adapted from model-manager/src/lib.rs assessment logic,
+// reusing inspect_gguf_file above instead of a second GGUF parser.
+// HONEST scope: check/sideload inspect, estimate, warn, copy, and
+// register — they run NO inference and never claim the model will
+// generate. Generation stays qq model generate's tiny-llama caps;
+// anything outside them is refused there, by name.
+
+/// What check/sideload know about a GGUF, derived from its header.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SideloadInfo {
+    pub file_bytes: u64,
+    pub architecture: String,
+    pub name: String,
+    pub params: u64,
+    pub tensor_count: u64,
+    /// Dominant tensor type by parameter share, e.g. "Q4_K".
+    pub quantization: String,
+    /// Estimated weight bytes from tensor types (bits/weight).
+    pub weight_bytes_est: u64,
+    pub context_max: u64,
+    pub embedding: u64,
+    pub layers: u64,
+    pub head_count: u64,
+    pub head_count_kv: u64,
+    pub vocab_size: u64,
+}
+
+/// Bits per weight (approx, incl. block scales) for common ggml types.
+fn bits_per_weight(ty: u32) -> f64 {
+    match ty {
+        0 => 32.0,       // F32
+        1 | 30 => 16.0,  // F16 / BF16
+        2 => 4.5,        // Q4_0
+        3 => 5.0,        // Q4_1
+        6 => 5.5,        // Q5_0
+        7 => 6.0,        // Q5_1
+        8 => 8.5,        // Q8_0
+        10 => 2.6,       // Q2_K
+        11 => 3.4,       // Q3_K
+        12 => 4.8,       // Q4_K
+        13 => 5.5,       // Q5_K
+        14 => 6.6,       // Q6_K
+        15 => 8.5,       // Q8_K
+        16..=25 => 4.0,  // IQ family, rough
+        _ => 16.0,
+    }
+}
+
+pub fn sideload_info(header: &GgufHeader, file_bytes: u64) -> SideloadInfo {
+    let arch = header.architecture().unwrap_or("").to_string();
+    let get = |suffix: &str| -> u64 {
+        header
+            .metadata_u64(&format!("{arch}.{suffix}"))
+            .or_else(|| header.metadata_u64(suffix))
+            .unwrap_or(0)
+    };
+    let mut params: u64 = 0;
+    let mut weight_bytes: f64 = 0.0;
+    let mut by_type: Vec<(u32, u64)> = Vec::new();
+    for t in &header.tensors {
+        let count = t.param_count();
+        params = params.saturating_add(count);
+        weight_bytes += count as f64 * bits_per_weight(t.ggml_type) / 8.0;
+        match by_type.iter_mut().find(|(ty, _)| *ty == t.ggml_type) {
+            Some((_, total)) => *total = total.saturating_add(count),
+            None => by_type.push((t.ggml_type, count)),
+        }
+    }
+    // First type wins ties, so the answer is deterministic.
+    let dominant = by_type
+        .iter()
+        .fold(None::<(u32, u64)>, |best, &(ty, count)| match best {
+            Some((_, best_count)) if best_count >= count => best,
+            _ => Some((ty, count)),
+        })
+        .map(|(ty, _)| ty)
+        .unwrap_or(0);
+    let head_count = get("attention.head_count");
+    let head_count_kv = match get("attention.head_count_kv") {
+        0 => head_count,
+        kv => kv,
+    };
+    let vocab_size = match get("vocab_size") {
+        0 => header.vocab.len() as u64,
+        v => v,
+    };
+    let context_max = get("context_length");
+    let embedding = get("embedding_length");
+    let layers = get("block_count");
+    SideloadInfo {
+        file_bytes,
+        name: header.metadata_get("general.name").unwrap_or("").to_string(),
+        architecture: arch,
+        params,
+        tensor_count: header.tensor_count,
+        quantization: ggml_type_name(dominant).to_string(),
+        weight_bytes_est: weight_bytes as u64,
+        context_max,
+        embedding,
+        layers,
+        head_count,
+        head_count_kv,
+        vocab_size,
+    }
+}
+
+/// Inspect a GGUF file for check/sideload (header only, no weights).
+pub fn inspect_for_sideload(path: &Path) -> Result<SideloadInfo, String> {
+    let file_bytes = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    let header = inspect_gguf_file(path)?;
+    Ok(sideload_info(&header, file_bytes))
+}
+
+/// Device numbers the verdict is judged against. None = unknown:
+/// the assessment says so and never guesses a fit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeviceSpecs {
+    pub ram_bytes: Option<u64>,
+    pub free_storage_bytes: Option<u64>,
+}
+
+impl DeviceSpecs {
+    pub fn from_gb(ram_gb: Option<f64>, free_gb: Option<f64>) -> Self {
+        let to_bytes = |gb: f64| (gb * 1e9) as u64;
+        Self {
+            ram_bytes: ram_gb.map(to_bytes),
+            free_storage_bytes: free_gb.map(to_bytes),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemoryEstimate {
+    pub context_tokens: u64,
+    pub weights_bytes: u64,
+    pub kv_cache_bytes: u64,
+    pub runtime_overhead_bytes: u64,
+    pub total_bytes: u64,
+}
+
+/// KV cache: K and V, per layer, per token, f16 (2 bytes).
+/// kv_dim = head_count_kv * (embedding / head_count); falls back to
+/// embedding when head metadata is missing (labelled estimate).
+pub fn estimate_memory(info: &SideloadInfo, context_tokens: u64) -> MemoryEstimate {
+    let head_dim = if info.head_count > 0 && info.embedding > 0 {
+        (info.embedding / info.head_count).max(1)
+    } else {
+        64
+    };
+    let kv_dim = if info.head_count_kv > 0 {
+        info.head_count_kv.saturating_mul(head_dim)
+    } else {
+        info.embedding.max(512)
+    };
+    let layers = info.layers.max(1);
+    let kv = (2u128 * layers as u128 * kv_dim as u128 * context_tokens as u128 * 2)
+        .min(u64::MAX as u128) as u64;
+    let weights = info
+        .weight_bytes_est
+        .max(info.file_bytes.saturating_sub(1024 * 1024));
+    // Runtime buffers / activations / tokenizer / app: honest rough pad.
+    let overhead = (192u128 * 1024 * 1024
+        + context_tokens as u128 * info.embedding.max(512) as u128 * 4)
+        .min(u64::MAX as u128) as u64;
+    MemoryEstimate {
+        context_tokens,
+        weights_bytes: weights,
+        kv_cache_bytes: kv,
+        runtime_overhead_bytes: overhead,
+        total_bytes: weights.saturating_add(kv).saturating_add(overhead),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Ok,
+    Tight,
+    TooMuch,
+}
+
+impl Verdict {
+    pub fn label(self) -> &'static str {
+        match self {
+            Verdict::Ok => "Ok",
+            Verdict::Tight => "Tight",
+            Verdict::TooMuch => "TooMuch",
+        }
+    }
+    fn at_least_tight(&mut self) {
+        if *self == Verdict::Ok {
+            *self = Verdict::Tight;
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Assessment {
+    pub verdict: Verdict,
+    pub warnings: Vec<String>,
+    pub estimate: MemoryEstimate,
+    /// Largest context (power-of-two steps) that fits comfortably.
+    pub recommended_context: u64,
+    /// Estimate as a fraction of device RAM; None when RAM unknown.
+    pub ram_fraction: Option<f64>,
+}
+
+pub fn gb(bytes: u64) -> f64 {
+    bytes as f64 / 1e9
+}
+
+/// Judge a model against a device at a context size. Thresholds
+/// ported from model-manager: RAM >90% TooMuch, >65% Tight; file
+/// bigger than free storage TooMuch, <1 GB left after Tight.
+pub fn assess_model(info: &SideloadInfo, device: DeviceSpecs, context_tokens: u64) -> Assessment {
+    let mut warnings = Vec::new();
+    let mut verdict = Verdict::Ok;
+    let ctx = if info.context_max > 0 && context_tokens > info.context_max {
+        warnings.push(format!(
+            "context {context_tokens} exceeds model max {} — clamped",
+            info.context_max
+        ));
+        info.context_max
+    } else {
+        context_tokens
+    };
+    let est = estimate_memory(info, ctx);
+    // Storage: file must fit, and leave breathing room.
+    match device.free_storage_bytes {
+        Some(free) if info.file_bytes > free => {
+            verdict = Verdict::TooMuch;
+            warnings.push(format!(
+                "model file {:.2} GB does not fit in {:.2} GB free storage",
+                gb(info.file_bytes),
+                gb(free)
+            ));
+        }
+        Some(free) if free - info.file_bytes < 1_000_000_000 => {
+            verdict.at_least_tight();
+            warnings.push("less than 1 GB storage would remain after sideload".into());
+        }
+        Some(_) => {}
+        None => {
+            verdict.at_least_tight();
+            warnings.push(
+                "free storage unknown (pass --free-gb N) — storage fit not proven".into(),
+            );
+        }
+    }
+    // RAM: Android + Qumi herself need room too.
+    let ram_fraction = device
+        .ram_bytes
+        .filter(|ram| *ram > 0)
+        .map(|ram| est.total_bytes as f64 / ram as f64);
+    match ram_fraction {
+        Some(frac) if frac > 0.90 => {
+            verdict = Verdict::TooMuch;
+            warnings.push(format!(
+                "needs ~{:.2} GB RAM ({:.0}% of device) — too much, likely OOM",
+                gb(est.total_bytes),
+                frac * 100.0
+            ));
+        }
+        Some(frac) if frac > 0.65 => {
+            verdict.at_least_tight();
+            warnings.push(format!(
+                "needs ~{:.2} GB RAM ({:.0}% of device) — tight, close other apps",
+                gb(est.total_bytes),
+                frac * 100.0
+            ));
+        }
+        Some(_) => {}
+        None => {
+            verdict.at_least_tight();
+            warnings.push(
+                "device RAM unknown (pass --ram-gb N) — RAM fit not proven".into(),
+            );
+        }
+    }
+    if let Some(ram) = device.ram_bytes {
+        if ram > 0 && est.kv_cache_bytes > ram / 4 {
+            warnings.push(format!(
+                "context KV cache alone is {:.2} GB — lower the context window",
+                gb(est.kv_cache_bytes)
+            ));
+            verdict.at_least_tight();
+        }
+    }
+    if info.params > 0 && info.params < 10_000_000 {
+        warnings.push("very small model (<10M params) — expect weak answers".into());
+    }
+    Assessment {
+        verdict,
+        warnings,
+        recommended_context: recommended_context(info, device),
+        ram_fraction,
+        estimate: est,
+    }
+}
+
+/// Largest context in {512,1024,2048,4096,8192,16384,32768} (capped
+/// by model max) whose estimate stays under 60% of device RAM.
+/// RAM unknown: conservative 512, never a guessed fit.
+pub fn recommended_context(info: &SideloadInfo, device: DeviceSpecs) -> u64 {
+    let cap = if info.context_max > 0 { info.context_max } else { 32768 };
+    let mut best = 512;
+    if let Some(ram) = device.ram_bytes {
+        for ctx in [512u64, 1024, 2048, 4096, 8192, 16384, 32768] {
+            if ctx > cap {
+                break;
+            }
+            if estimate_memory(info, ctx).total_bytes as f64 <= ram as f64 * 0.60 {
+                best = ctx;
+            }
+        }
+    }
+    best.min(cap.max(512))
+}
+
+/// `qq model check|sideload` flags, parsed strictly: an unknown
+/// flag or a bad number is a usage error, never silently ignored.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelCheckOptions {
+    pub context: u64,
+    pub ram_gb: Option<f64>,
+    pub free_gb: Option<f64>,
+    pub force: bool,
+}
+
+impl Default for ModelCheckOptions {
+    fn default() -> Self {
+        Self { context: 4096, ram_gb: None, free_gb: None, force: false }
+    }
+}
+
+/// Parse args after `qq model` for check/sideload. Returns the
+/// positionals (subcommand first) plus options. `--flag N` and
+/// `--flag=N` both work; global --data-dir/--portable are skipped.
+pub fn parse_model_check_options(
+    args: &[String],
+) -> Result<(Vec<String>, ModelCheckOptions), String> {
+    let mut pos: Vec<String> = Vec::new();
+    let mut opts = ModelCheckOptions::default();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        let (flag, inline) = match arg.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => (flag, Some(value.to_string())),
+            _ => (arg.as_str(), None),
+        };
+        let take_value = |i: &mut usize| -> Result<String, String> {
+            if let Some(value) = &inline {
+                return Ok(value.clone());
+            }
+            *i += 1;
+            args.get(*i)
+                .cloned()
+                .ok_or_else(|| format!("{flag} needs a value"))
+        };
+        match flag {
+            "--context" => {
+                let value = take_value(&mut i)?;
+                let context: u64 = value
+                    .parse()
+                    .map_err(|_| format!("--context needs a whole number, got: {value}"))?;
+                if context == 0 || context > 1_048_576 {
+                    return Err(format!("--context must be 1..=1048576, got: {context}"));
+                }
+                opts.context = context;
+            }
+            "--ram-gb" | "--free-gb" => {
+                let value = take_value(&mut i)?;
+                let parsed: f64 = value
+                    .parse()
+                    .map_err(|_| format!("{flag} needs a number, got: {value}"))?;
+                if !parsed.is_finite() || parsed <= 0.0 || parsed > 100_000.0 {
+                    return Err(format!("{flag} must be > 0, got: {value}"));
+                }
+                if flag == "--ram-gb" {
+                    opts.ram_gb = Some(parsed);
+                } else {
+                    opts.free_gb = Some(parsed);
+                }
+            }
+            "--force" => {
+                if inline.is_some() {
+                    return Err("--force takes no value".into());
+                }
+                opts.force = true;
+            }
+            "--data-dir" => {
+                take_value(&mut i)?;
+            }
+            "--portable" => {}
+            other if other.starts_with("--") => {
+                return Err(format!("unknown flag for qq model check/sideload: {other}"));
+            }
+            _ => pos.push(arg.clone()),
+        }
+        i += 1;
+    }
+    Ok((pos, opts))
+}
+
+/// Device specs for the CLI: explicit flags win; RAM falls back to
+/// /proc/meminfo (agent::total_ram_mb), free storage has no std-only
+/// probe, so it stays unknown unless --free-gb says otherwise.
+pub fn device_specs_for(options: &ModelCheckOptions) -> DeviceSpecs {
+    let mut device = DeviceSpecs::from_gb(options.ram_gb, options.free_gb);
+    if device.ram_bytes.is_none() {
+        device.ram_bytes = crate::agent::total_ram_mb().map(|mb| mb * 1024 * 1024);
+    }
+    device
+}
+
+/// Human report for check/sideload: verdict with the numbers behind
+/// it, and the honest no-inference note.
+pub fn assessment_report(
+    path: &Path,
+    info: &SideloadInfo,
+    device: DeviceSpecs,
+    requested_context: u64,
+    assessment: &Assessment,
+) -> String {
+    let est = &assessment.estimate;
+    let mut out = format!(
+        "model: {} ({}) · {}\n",
+        if info.name.is_empty() { "unnamed" } else { &info.name },
+        if info.architecture.is_empty() { "unknown arch" } else { &info.architecture },
+        path.display()
+    );
+    out.push_str(&format!(
+        "  params {:.1}M · {} tensors · quantization {} · file {:.2} GB ({} bytes)\n",
+        info.params as f64 / 1e6,
+        info.tensor_count,
+        info.quantization,
+        gb(info.file_bytes),
+        info.file_bytes
+    ));
+    out.push_str(&format!(
+        "  layers {} · embedding {} · heads {} (kv {}) · vocab {}\n",
+        info.layers, info.embedding, info.head_count, info.head_count_kv, info.vocab_size
+    ));
+    out.push_str(&format!(
+        "  context: max {} · requested {} · assessed {} · recommended {}\n",
+        info.context_max, requested_context, est.context_tokens, assessment.recommended_context
+    ));
+    let ram_part = match (device.ram_bytes, assessment.ram_fraction) {
+        (Some(ram), Some(frac)) => {
+            format!("{:.0}% of {:.2} GB device RAM", frac * 100.0, gb(ram))
+        }
+        _ => "device RAM unknown".to_string(),
+    };
+    out.push_str(&format!(
+        "  estimate @ {} ctx: weights {:.2} GB + KV cache {:.2} GB + overhead {:.2} GB = {:.2} GB RAM ({})\n",
+        est.context_tokens,
+        gb(est.weights_bytes),
+        gb(est.kv_cache_bytes),
+        gb(est.runtime_overhead_bytes),
+        gb(est.total_bytes),
+        ram_part
+    ));
+    match device.free_storage_bytes {
+        Some(free) => out.push_str(&format!(
+            "  storage: file {:.2} GB · free {:.2} GB · would leave {:.2} GB\n",
+            gb(info.file_bytes),
+            gb(free),
+            gb(free.saturating_sub(info.file_bytes))
+        )),
+        None => out.push_str(&format!(
+            "  storage: file {:.2} GB · free unknown (pass --free-gb N)\n",
+            gb(info.file_bytes)
+        )),
+    }
+    out.push_str(&format!("  verdict: {}\n", assessment.verdict.label()));
+    for warning in &assessment.warnings {
+        out.push_str(&format!("  warning: {warning}\n"));
+    }
+    out.push_str(
+        "  note: estimate only — check/sideload run no inference and do not promise \
+         generation; qq model generate runs only the tiny-llama caps, anything else \
+         is honestly refused there\n",
+    );
+    out
+}
+
+fn json_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone)]
+pub struct SideloadReport {
+    pub entry: ModelEntry,
+    pub info: SideloadInfo,
+    pub assessment: Assessment,
+    pub manifest_path: PathBuf,
+    pub model_path: PathBuf,
+    pub forced: bool,
+}
+
+/// Sideload a local GGUF into qq.agent/models/<name>/: assess first,
+/// refuse TooMuch unless `force`, copy (never move) the file, write
+/// manifest.json plus the registry model.txt so `qq model list` and
+/// `select` see it. Refuses to overwrite an existing sideloaded file
+/// unless `force`. Copy is real; inference is not claimed.
+pub fn sideload_model(
+    store: &Store,
+    path: &Path,
+    device: DeviceSpecs,
+    context_tokens: u64,
+    force: bool,
+) -> Result<SideloadReport, String> {
+    let info = inspect_for_sideload(path)?;
+    let assessment = assess_model(&info, device, context_tokens);
+    if assessment.verdict == Verdict::TooMuch && !force {
+        return Err(format!(
+            "refusing sideload (verdict TooMuch for this device): {} — \
+             nothing copied; re-run with --force only if you accept the risk",
+            assessment.warnings.join("; ")
+        ));
+    }
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "model".into());
+    let name = sanitize_name(&stem);
+    let dir = models_dir(store).join(&name);
+    let dest = dir.join(format!("{name}.gguf"));
+    let same_file = match (std::fs::canonicalize(path), std::fs::canonicalize(&dest)) {
+        (Ok(src), Ok(dst)) => src == dst,
+        _ => false,
+    };
+    if dest.exists() && !same_file && !force {
+        return Err(format!(
+            "{} already exists — refusing to overwrite a sideloaded model; \
+             re-run with --force to replace it",
+            dest.display()
+        ));
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let bytes = if same_file {
+        info.file_bytes
+    } else {
+        match std::fs::copy(path, &dest) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                // Never leave a partial copy looking registered.
+                let _ = std::fs::remove_file(&dest);
+                return Err(format!("copy to {} failed: {e}", dest.display()));
+            }
+        }
+    };
+    let entry = ModelEntry {
+        name: name.clone(),
+        source: format!("sideload:{}", path.display()),
+        file: format!("{name}.gguf"),
+        bytes,
+        compressed: false,
+        license: String::new(),
+    };
+    let est = &assessment.estimate;
+    let warnings_json = assessment
+        .warnings
+        .iter()
+        .map(|w| format!("\"{}\"", json_escape(w)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let opt_bytes = |value: Option<u64>| match value {
+        Some(bytes) => bytes.to_string(),
+        None => "null".to_string(),
+    };
+    let manifest = format!(
+        "{{\n  \"file\": \"{}\",\n  \"name\": \"{}\",\n  \"architecture\": \"{}\",\n  \"params\": {},\n  \"quantization\": \"{}\",\n  \"file_bytes\": {},\n  \"context_max\": {},\n  \"context_setting\": {},\n  \"recommended_context\": {},\n  \"est_weights_bytes\": {},\n  \"est_kv_cache_bytes\": {},\n  \"est_overhead_bytes\": {},\n  \"est_total_ram_bytes\": {},\n  \"device_ram_bytes\": {},\n  \"device_free_storage_bytes\": {},\n  \"verdict\": \"{}\",\n  \"forced\": {},\n  \"warnings\": [{}],\n  \"source\": \"sideload\",\n  \"inference\": \"not run by check/sideload; qq model generate decides within its tiny-llama caps\"\n}}\n",
+        json_escape(&entry.file),
+        json_escape(&info.name),
+        json_escape(&info.architecture),
+        info.params,
+        json_escape(&info.quantization),
+        info.file_bytes,
+        info.context_max,
+        est.context_tokens,
+        assessment.recommended_context,
+        est.weights_bytes,
+        est.kv_cache_bytes,
+        est.runtime_overhead_bytes,
+        est.total_bytes,
+        opt_bytes(device.ram_bytes),
+        opt_bytes(device.free_storage_bytes),
+        assessment.verdict.label(),
+        force && assessment.verdict == Verdict::TooMuch,
+        warnings_json,
+    );
+    let manifest_path = dir.join("manifest.json");
+    std::fs::write(&manifest_path, manifest)
+        .map_err(|e| format!("model copied to {} but manifest write failed: {e}", dest.display()))?;
+    write_manifest(&dir, &entry)
+        .map_err(|e| format!("model copied to {} but registry write failed: {e}", dest.display()))?;
+    Ok(SideloadReport {
+        entry,
+        info,
+        assessment,
+        manifest_path,
+        model_path: dest,
+        forced: force,
+    })
+}
+
 // ---- Tiny pure-Rust llama inference (small F32/F16 GGUF only) ----
 //
 // Real forward pass: token embedding, per-layer RMSNorm, Q/K/V with
@@ -2263,5 +2883,184 @@ mod tests {
         assert!(after < before, "loss {before} -> {after}");
         let text = llama.generate_with_bias("hi", 4, &bias).unwrap();
         assert!(text.contains("there"), "adapted generation: {text}");
+    }
+
+    // ---- check / sideload (ported model-manager assessment) ----
+
+    fn checkable_info(file_bytes: u64, weight_bytes_est: u64) -> SideloadInfo {
+        SideloadInfo {
+            file_bytes,
+            architecture: "llama".into(),
+            name: "smol-test".into(),
+            params: 774_144,
+            tensor_count: 2,
+            quantization: "Q4_K".into(),
+            weight_bytes_est,
+            context_max: 4096,
+            embedding: 512,
+            layers: 2,
+            head_count: 8,
+            head_count_kv: 2,
+            vocab_size: 1000,
+        }
+    }
+
+    #[test]
+    fn sideload_info_derives_from_existing_gguf_inspect() {
+        let header = parse_gguf_header(&synthetic_gguf()).unwrap();
+        let info = sideload_info(&header, 123_456);
+        assert_eq!(info.architecture, "llama");
+        assert_eq!(info.params, 64 * 128 * 2);
+        assert_eq!(info.context_max, 4096);
+        assert_eq!(info.embedding, 64);
+        assert_eq!(info.layers, 2);
+        assert_eq!(info.vocab_size, 6); // from tokenizer array
+        // F32 and F16 tensors tie on params; first type wins.
+        assert_eq!(info.quantization, "F32");
+        assert!(info.weight_bytes_est > 0);
+    }
+
+    #[test]
+    fn assess_verdicts_ok_tight_too_much_with_numbers() {
+        let info = checkable_info(400_000, 400_000);
+        // Roomy device: Ok (small-model warning only).
+        let ok = assess_model(&info, DeviceSpecs::from_gb(Some(4.0), Some(8.0)), 4096);
+        assert_eq!(ok.verdict, Verdict::Ok, "{:?}", ok.warnings);
+        // KV: 2 * 2 layers * (2 kv heads * 64) * 4096 * 2B = 4 MiB.
+        assert_eq!(ok.estimate.kv_cache_bytes, 4 * 1024 * 1024);
+        assert!(ok.ram_fraction.unwrap() < 0.65);
+        assert!(ok.recommended_context <= 4096);
+
+        // Big weights on a 4 GB phone: TooMuch, RAM named.
+        let big = checkable_info(3_500_000_000, 3_400_000_000);
+        let too_much = assess_model(&big, DeviceSpecs::from_gb(Some(4.0), Some(8.0)), 4096);
+        assert_eq!(too_much.verdict, Verdict::TooMuch);
+        assert!(too_much.warnings.iter().any(|w| w.contains("RAM")), "{:?}", too_much.warnings);
+
+        // File bigger than free storage: TooMuch even with RAM to spare.
+        let no_room = assess_model(&big, DeviceSpecs::from_gb(Some(16.0), Some(2.0)), 512);
+        assert_eq!(no_room.verdict, Verdict::TooMuch);
+        assert!(no_room.warnings.iter().any(|w| w.contains("storage")));
+
+        // Fits, but leaves <1 GB: Tight.
+        let tight = assess_model(&info, DeviceSpecs::from_gb(Some(4.0), Some(0.5)), 512);
+        assert_eq!(tight.verdict, Verdict::Tight);
+
+        // Context past the model max clamps, with a warning.
+        let clamped = assess_model(&info, DeviceSpecs::from_gb(Some(16.0), Some(64.0)), 999_999);
+        assert_eq!(clamped.estimate.context_tokens, 4096);
+        assert!(clamped.warnings.iter().any(|w| w.contains("clamped")));
+    }
+
+    #[test]
+    fn assess_unknown_device_is_tight_never_a_guessed_ok() {
+        let info = checkable_info(400_000, 400_000);
+        let unknown = assess_model(
+            &info,
+            DeviceSpecs { ram_bytes: None, free_storage_bytes: None },
+            2048,
+        );
+        assert_eq!(unknown.verdict, Verdict::Tight);
+        assert_eq!(unknown.ram_fraction, None);
+        assert_eq!(unknown.recommended_context, 512);
+        assert!(unknown.warnings.iter().any(|w| w.contains("--ram-gb")));
+        assert!(unknown.warnings.iter().any(|w| w.contains("--free-gb")));
+        let report = assessment_report(
+            Path::new("smol.gguf"),
+            &info,
+            DeviceSpecs { ram_bytes: None, free_storage_bytes: None },
+            2048,
+            &unknown,
+        );
+        assert!(report.contains("verdict: Tight"), "{report}");
+        assert!(report.contains("run no inference"), "{report}");
+    }
+
+    #[test]
+    fn parse_model_check_options_strict() {
+        let args: Vec<String> = ["check", "m.gguf", "--context", "2048", "--ram-gb=4", "--free-gb", "8.5"]
+            .iter().map(|s| s.to_string()).collect();
+        let (pos, opts) = parse_model_check_options(&args).unwrap();
+        assert_eq!(pos, vec!["check", "m.gguf"]);
+        assert_eq!(opts.context, 2048);
+        assert_eq!(opts.ram_gb, Some(4.0));
+        assert_eq!(opts.free_gb, Some(8.5));
+        assert!(!opts.force);
+
+        let sideload: Vec<String> = ["sideload", "m.gguf", "--force", "--data-dir", "/tmp/x", "--portable"]
+            .iter().map(|s| s.to_string()).collect();
+        let (pos, opts) = parse_model_check_options(&sideload).unwrap();
+        assert_eq!(pos, vec!["sideload", "m.gguf"]);
+        assert!(opts.force);
+        assert_eq!(opts.context, 4096); // default
+
+        for bad in [
+            vec!["check", "m.gguf", "--context"],
+            vec!["check", "m.gguf", "--context", "0"],
+            vec!["check", "m.gguf", "--context", "lots"],
+            vec!["check", "m.gguf", "--ram-gb", "-4"],
+            vec!["check", "m.gguf", "--free-gb", "NaN"],
+            vec!["check", "m.gguf", "--turbo"],
+        ] {
+            let args: Vec<String> = bad.iter().map(|s| s.to_string()).collect();
+            assert!(parse_model_check_options(&args).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn sideload_refuses_too_much_copies_ok_and_writes_manifest() {
+        let dir = std::env::temp_dir().join(format!("qumi-sideload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::new(dir.join("home"));
+        store.setup().unwrap();
+        crate::agent::ensure_agent_layout(&store).unwrap();
+        let src = dir.join("smol test.gguf");
+        std::fs::write(&src, synthetic_gguf()).unwrap();
+
+        // No free storage: TooMuch, refused, nothing copied.
+        let refused = sideload_model(
+            &store, &src, DeviceSpecs::from_gb(Some(4.0), Some(0.0)), 2048, false,
+        );
+        let err = refused.unwrap_err();
+        assert!(err.contains("TooMuch") && err.contains("--force"), "{err}");
+        assert!(!models_dir(&store).join("smol-test").exists());
+        assert!(src.exists(), "original never moved/deleted");
+
+        // Roomy device: copied into models dir + manifest.json,
+        // and visible to the existing registry (list/select).
+        let report = sideload_model(
+            &store, &src, DeviceSpecs::from_gb(Some(4.0), Some(8.0)), 2048, false,
+        ).unwrap();
+        assert_eq!(report.assessment.verdict, Verdict::Ok);
+        assert!(report.model_path.exists());
+        assert_eq!(
+            std::fs::read(&report.model_path).unwrap(),
+            std::fs::read(&src).unwrap()
+        );
+        let manifest = std::fs::read_to_string(&report.manifest_path).unwrap();
+        assert!(manifest.contains("\"source\": \"sideload\""), "{manifest}");
+        assert!(manifest.contains("\"verdict\": \"Ok\""), "{manifest}");
+        assert!(manifest.contains("\"context_setting\": 2048"), "{manifest}");
+        assert!(manifest.contains("not run by check/sideload"), "{manifest}");
+        let listed = list_models(&store);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "smol-test");
+        assert!(listed[0].source.starts_with("sideload:"));
+
+        // Re-sideload over the existing copy refuses without --force…
+        let again = sideload_model(
+            &store, &src, DeviceSpecs::from_gb(Some(4.0), Some(8.0)), 1024, false,
+        );
+        assert!(again.unwrap_err().contains("already exists"));
+        // …and --force both replaces and overrides a TooMuch verdict.
+        let forced = sideload_model(
+            &store, &src, DeviceSpecs::from_gb(Some(4.0), Some(0.0)), 1024, true,
+        ).unwrap();
+        assert_eq!(forced.assessment.verdict, Verdict::TooMuch);
+        assert!(forced.forced);
+        let manifest = std::fs::read_to_string(&forced.manifest_path).unwrap();
+        assert!(manifest.contains("\"forced\": true"), "{manifest}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

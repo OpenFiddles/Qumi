@@ -18,15 +18,48 @@ token — anyone on the network can then reach the page (the API still needs
 the token; with no token set the API refuses everything, fail-closed).
 
 Options: `--port`, `--data-dir` (dreams/diary/train inbox), `--share-dir`
-(the only folder files can be sent to/from), `--tools system|termux|bundled`.
+(the only folder files can be sent to/from), `--models-dir` (sideloaded
+models; default `<data-dir>/qq.agent/models`, else `<data-dir>/models`),
+`--tools system|termux|bundled`.
 Config file via `QUMI_DASH_CONFIG=path` (`key=value` lines; token still
 comes from the environment so it never sits in a file we write back).
 
 ## Sections
 
 Connected Devices · Statistics · Web Page · Settings · Train · Live ·
-Dreams · Diary · My Host — exactly Alyshia's list, in that order
+Dreams · Diary · Models · My Host — Alyshia's original nine in order,
+plus Models (added for V1) before My Host
 (`SECTIONS` in `src/lib.rs`, served at `GET /api/sections`).
+
+## Models (sideloaded GGUF)
+
+- `GET /api/models[?ram_bytes=N]` [auth] lists the models dir: qq
+  registry entries (`<models>/<name>/model.txt` manifest + file, the
+  `qq model add/pull` layout) and loose `.gguf` / `.gguf.quChunk`
+  files dropped in directly (labelled "no manifest"). A manifest
+  `file=` that escapes its entry folder is rejected, never followed.
+- `POST /api/models/check` [auth] `{"path":"…/model.gguf","ram_bytes":N}`
+  checks one file before sideloading (absolute path, or relative to
+  the data dir; `.gguf` regular files only).
+- Both show GGUF **header facts** (version, architecture/name, ctx /
+  dim / layers / heads, vocab + merges counts, tensor count/types,
+  total params) parsed seek-based in `src/models.rs`: vocab arrays
+  are counted and skipped, weights are never read, counts/lengths
+  are bounded against corrupt/hostile files. Compressed `.quChunk`
+  entries are listed with header facts honestly absent until qq
+  decompresses them.
+- **Fit assessment** `Ok` / `Tight` / `TooMuch` (or `Unknown` when
+  RAM is unknown — never guessed): estimated runtime bytes vs the
+  RAM budget (host `/proc/meminfo` available-else-total, or the
+  `ram_bytes` override for the target device); Ok ≤ 60% of budget,
+  Tight ≤ 90%. The estimate is for Qumi's qq runner, which
+  dequantizes weights to f32, so a big quantized model can be
+  TooMuch here even if a mmap-style runner elsewhere could fit the
+  stored file — the response `reasons` say which estimate dominated.
+  `qq_runnable` + `qq_reasons` mirror qq's tiny-llama caps (llama,
+  dim ≤ 1024, layers ≤ 32, vocab ≤ 65536, params ≤ 48M, supported
+  tensor types). Listing/checking only: no download, select, or run
+  from the dashboard.
 
 ## File send / receive
 

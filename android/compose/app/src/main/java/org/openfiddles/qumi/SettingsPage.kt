@@ -94,13 +94,16 @@ fun SettingsPage(activity: MainActivity, onAppearance: (String, String) -> Unit)
         PermissionsSection(activity, ::refresh)
         HiddenAdbSection(context, ::refresh)
 
+        Section("Models")
+        ModelsSection(activity)
+
         Section("Everything else")
         Text("File learning, sensitive permissions, QBits toggle, " +
             "export/import .neurons, crash log:")
         Button(onClick = {
             context.startActivity(Intent(context, SettingsActivity::class.java))
         }) { Text("Open full Settings") }
-        Text("Qumi 0.8.0 · native Material 3 · no WebView in the main UI")
+        Text("Qumi 1.0.0 RC · native Material 3 · no WebView in the main UI")
     }
 }
 
@@ -331,7 +334,7 @@ private fun HiddenAdbSection(context: Context, refresh: () -> Unit) {
                 Toast.LENGTH_SHORT).show()
         }
         refresh()
-    }) { Text("Qumi 0.8.0 · native Material 3 · tap 7 times for developer pairing") }
+    }) { Text("Qumi 1.0.0 RC · native Material 3 · tap 7 times for developer pairing") }
     if (!revealed) return
     Section("Developer pairing (ADB / Shizuku) — hidden on purpose")
     Text(DeepMenu.statusText(context))

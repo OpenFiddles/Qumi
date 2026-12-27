@@ -31,6 +31,7 @@ fn flags_for(cmd: &str) -> &'static [&'static str] {
         "export" => &["--force"],
         "serve" => &["--port", "--local", "--lan", "--token", "--no-token"],
         "dream" => &["--seed"],
+        "model" => &["--compress", "--context", "--ram-gb", "--free-gb", "--force", "--max"],
         _ => &[],
     }
 }
