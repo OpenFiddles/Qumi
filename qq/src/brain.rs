@@ -749,6 +749,59 @@ impl Brain {
         out
     }
 
+    /// `qq say --dry-run "..."`: preview one conversational turn on
+    /// a clone of her brain and report labeled-fact differences —
+    /// reply she would give, new chunks, new/changed links — while
+    /// the live brain is never touched or saved. For testing teach
+    /// material before she really learns it. The preview reply is
+    /// her generated fragment, labeled as such; a real turn may
+    /// differ (her mood/rng move on), and the report says so.
+    pub fn dry_run_preview(&self, text: &str) -> String {
+        let mut ghost = self.clone();
+        let reply = ghost.respond_to_text_events(text, "talk", |_| {});
+        let mut new_chunks: Vec<&String> = ghost
+            .nodes
+            .keys()
+            .filter(|k| !self.nodes.contains_key(*k))
+            .collect();
+        new_chunks.sort();
+        let new_links = ghost.edges.keys().filter(|k| !self.edges.contains_key(*k)).count();
+        let changed_links = ghost
+            .edges
+            .iter()
+            .filter(|(k, w)| self.edges.get(*k).map(|old| (old - *w).abs() > f32::EPSILON).unwrap_or(false))
+            .count();
+        let new_transitions = ghost
+            .transitions
+            .keys()
+            .filter(|k| !self.transitions.contains_key(*k))
+            .count();
+        let mut out = String::new();
+        out.push_str(&format!(
+            "  [Qumi fragment] preview reply: {}\n",
+            if reply.is_empty() { "(quiet — no reply cleared her gate)".to_string() } else { reply.join(" ") }
+        ));
+        out.push_str(&format!("  [facts] preview confidence: {:.2}\n", ghost.last_confidence));
+        out.push_str(&format!(
+            "  [facts] would learn: {} new chunk(s){}, {new_links} new link(s), {changed_links} changed link(s), {new_transitions} new sequence(s)\n",
+            new_chunks.len(),
+            if new_chunks.is_empty() {
+                String::new()
+            } else {
+                let shown: Vec<&str> = new_chunks.iter().take(12).map(|s| s.as_str()).collect();
+                format!(" ({}{})", shown.join(" "), if new_chunks.len() > 12 { " …" } else { "" })
+            }
+        ));
+        out.push_str(&format!(
+            "  [facts] chunks {} -> {}, links {} -> {}, episodes {} -> {} (preview only)\n",
+            self.nodes.len(), ghost.nodes.len(),
+            self.edges.len(), ghost.edges.len(),
+            self.episodes.len(), ghost.episodes.len()
+        ));
+        out.push_str("  [facts] nothing kept: live brain untouched, nothing saved. A real turn may reply differently.\n");
+        out
+    }
+
     /// Her best prediction for the next chunk, with confidence 0..1.
     pub fn predict_next(&self, context: &[String]) -> Option<(String, f32)> {
         let cands = self.candidates(context);
@@ -1727,6 +1780,27 @@ mod tests {
         // Limit honored; reading changed nothing.
         assert_eq!(brain.sleepy_chunks(now, 1).len(), 1);
         assert_eq!(brain.nodes.len(), before);
+    }
+
+    #[test]
+    fn dry_run_preview_teaches_clone_only() {
+        let mut brain = Brain::newborn(11);
+        for _ in 0..5 {
+            brain.learn(&crate::chunker::chunk("the cat sleeps"));
+        }
+        let (nodes, edges, episodes, exchanges) =
+            (brain.nodes.len(), brain.edges.len(), brain.episodes.len(), brain.exchanges);
+        let out = brain.dry_run_preview("zebra stripes glow");
+        assert!(out.contains("[Qumi fragment] preview reply:"), "{out}");
+        assert!(out.contains("would learn:"), "{out}");
+        assert!(out.contains("new chunk(s)"), "{out}");
+        assert!(out.contains("nothing kept"), "{out}");
+        // Live brain completely untouched by the preview.
+        assert_eq!(brain.nodes.len(), nodes);
+        assert_eq!(brain.edges.len(), edges);
+        assert_eq!(brain.episodes.len(), episodes);
+        assert_eq!(brain.exchanges, exchanges);
+        assert!(!brain.nodes.contains_key("zebra"), "preview chunk leaked into live brain");
     }
 
     #[test]

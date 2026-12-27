@@ -187,6 +187,7 @@ fn real_main() {
             ensure_born(&store);
             let stream = args.iter().any(|a| a == "--stream");
             let show_think = args.iter().any(|a| a == "--think");
+            let dry_run = args.iter().any(|a| a == "--dry-run");
             let mut words = Vec::new();
             let mut i = 1;
             while i < args.len() {
@@ -194,7 +195,7 @@ fn real_main() {
                     i += 2; // skip flag and its value — not words for Qumi
                     continue;
                 }
-                if args[i] == "--stream" || args[i] == "--think" {
+                if args[i] == "--stream" || args[i] == "--think" || args[i] == "--dry-run" {
                     i += 1;
                     continue;
                 }
@@ -203,12 +204,18 @@ fn real_main() {
             }
             let text = words.join(" ");
             let mut brain = store.load().expect("load Qumi");
-            if stream {
+            if dry_run {
+                // Preview on a clone; save nothing, teach nothing.
+                println!("{SKY}dry-run preview{RESET} {DIM}([facts] + her [Qumi fragment]; nothing kept){RESET}");
+                print!("{}", brain.dry_run_preview(&text));
+            } else if stream {
                 respond_stream_ndjson(&mut brain, &text);
             } else {
                 respond_think(&mut brain, &text, false, show_think);
             }
-            store.save(&brain).expect("save Qumi");
+            if !dry_run {
+                store.save(&brain).expect("save Qumi");
+            }
         }
         "config" => config_qumi(&store, &args),
         "media" => media_qumi(&store, &args),
@@ -328,7 +335,7 @@ fn real_main() {
             println!("  qq setup [--qbits] [--datasets] generate her files + qq.agent layout;");
             println!("                    --qbits enables QBit siblings (off by default)");
             println!("  qq                talk to her (TUI)");
-            println!("  qq say \"...\"      say one thing, she learns + replies (--think = labeled think block, --stream = NDJSON live)");
+            println!("  qq say \"...\"      say one thing, she learns + replies (--think = labeled think block, --stream = NDJSON live, --dry-run = preview only, nothing kept)");
             println!("  qq stats          chunks, associations, mood, curiosity");
             println!("  qq scrape-internet <url|topic>");
             println!("                    she reads it, learns distilled chunks,");
