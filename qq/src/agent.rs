@@ -583,6 +583,37 @@ pub fn brain_size_warning(store: &Store) -> Option<String> {
     }
 }
 
+/// Paths under her home that group/other can read or write (unix mode
+/// bits 0o077). Read-only: doctor reports, Alyshia chooses any fix —
+/// qq never chmods her brain files silently. Symlinks are not
+/// followed. On non-unix this returns empty and doctor says the
+/// check cannot be proven there instead of claiming all-clear.
+#[cfg(unix)]
+pub fn loose_permission_paths(dir: &Path) -> Vec<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut loose = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(p) = stack.pop() {
+        if let Ok(m) = std::fs::symlink_metadata(&p) {
+            if m.permissions().mode() & 0o077 != 0 {
+                loose.push(p.clone());
+            }
+            if m.is_dir() {
+                if let Ok(rd) = std::fs::read_dir(&p) {
+                    stack.extend(rd.flatten().map(|e| e.path()));
+                }
+            }
+        }
+    }
+    loose.sort();
+    loose
+}
+
+#[cfg(not(unix))]
+pub fn loose_permission_paths(_dir: &Path) -> Vec<PathBuf> {
+    Vec::new()
+}
+
 pub fn doctor(store: &Store, brain: &Brain) -> String {
     let mut out = String::new();
     let check = |out: &mut String, ok: bool, label: &str, detail: String| {
@@ -607,6 +638,27 @@ pub fn doctor(store: &Store, brain: &Brain) -> String {
     if let Some(w) = brain_size_warning(store) {
         out.push_str(&format!("  {w}\n"));
     }
+    #[cfg(unix)]
+    {
+        let loose = loose_permission_paths(&store.dir);
+        if loose.is_empty() {
+            check(&mut out, true, "brain file permissions",
+                "only you can read her files (no group/other access)".into());
+        } else {
+            let examples: Vec<String> = loose.iter().take(3)
+                .map(|p| p.strip_prefix(&store.dir).unwrap_or(p).display().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            check(&mut out, false, "brain file permissions",
+                format!("{} path(s) group/other can access{} — your choice to tighten, e.g. chmod -R go-rwx {} (qq never chmods silently)",
+                    loose.len(),
+                    if examples.is_empty() { String::new() } else { format!(" (e.g. {})", examples.join(", ")) },
+                    store.dir.display()));
+        }
+    }
+    #[cfg(not(unix))]
+    check(&mut out, false, "brain file permissions",
+        "cannot check unix-style permissions on this OS — not proven private here".into());
     let bg = store.config_get("background_file_learning").unwrap_or_else(|| "false".into());
     check(&mut out, bg != "true", "background file learning", format!("{bg} (off by default; sensitive files always skipped)"));
     check(&mut out, true, "QBits", if crate::qbits::qbits_enabled(store) {
@@ -760,6 +812,37 @@ mod tests {
         assert!(report.contains("honestly refused"));
         assert!(q_icon(false).contains('●'));
         assert!(q_icon(true).contains("\x1b["));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn doctor_flags_loose_brain_permissions_read_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let store = temp_store("perms");
+        // Tighten everything setup made, then loosen one brain file.
+        fn chmod_all(p: &Path, mode: u32) {
+            let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode));
+            if p.is_dir() {
+                if let Ok(rd) = std::fs::read_dir(p) {
+                    for e in rd.flatten() { chmod_all(&e.path(), if e.path().is_dir() { 0o700 } else { mode }); }
+                }
+            }
+        }
+        chmod_all(&store.dir, 0o600);
+        assert!(loose_permission_paths(&store.dir).is_empty());
+        let brain_file = store.dir.join("loose-note.txt");
+        std::fs::write(&brain_file, "secret-ish").unwrap();
+        std::fs::set_permissions(&brain_file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let loose = loose_permission_paths(&store.dir);
+        assert_eq!(loose, vec![brain_file.clone()]);
+        let brain = store.load().unwrap();
+        let report = doctor(&store, &brain);
+        assert!(report.contains("[!!] brain file permissions"), "{report}");
+        assert!(report.contains("never chmods silently"));
+        // Read-only: contents and mode untouched by the check.
+        assert_eq!(std::fs::read_to_string(&brain_file).unwrap(), "secret-ish");
+        assert_eq!(std::fs::metadata(&brain_file).unwrap().permissions().mode() & 0o777, 0o644);
+        chmod_all(&store.dir, 0o700);
     }
 
     #[test]
