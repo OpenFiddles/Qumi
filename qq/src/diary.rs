@@ -253,6 +253,52 @@ pub fn wobbly(brain: &Brain, limit: usize) -> String {
     out
 }
 
+/// `qq diary --openers`: the first episode fact recorded each day,
+/// from her own episode log. Read-only — writes no diary entry,
+/// saves no brain. Days are UTC (format_date is UTC; her local
+/// morning may differ, and the header says so instead of guessing
+/// a timezone). Only episodes still in her log are shown — the
+/// log keeps the newest 200, so older days may honestly be gone.
+pub fn openers(brain: &Brain, limit: usize) -> String {
+    let mut out = String::from(
+        "[facts] first episode of each day (UTC days, from her episode log, read-only — no streaks, no guilt)\n",
+    );
+    if brain.episodes.is_empty() {
+        out.push_str("openers=(none yet — no episodes recorded)\n");
+        return out;
+    }
+    // day index -> (first episode that day, episodes that day)
+    let mut days: std::collections::BTreeMap<u64, (&crate::brain::Episode, usize)> =
+        std::collections::BTreeMap::new();
+    let mut sorted: Vec<&crate::brain::Episode> = brain.episodes.iter().collect();
+    sorted.sort_by_key(|e| e.unix);
+    for ep in sorted {
+        let entry = days.entry(ep.unix / 86400).or_insert((ep, 0));
+        entry.1 += 1;
+    }
+    let total_days = days.len();
+    let shown: Vec<_> = days
+        .into_iter()
+        .skip(total_days.saturating_sub(limit.max(1)))
+        .collect();
+    out.push_str(&format!(
+        "shown={} of {} days ({} episodes still in her log)\n",
+        shown.len(),
+        total_days,
+        brain.episodes.len()
+    ));
+    for (_day, (first, count)) in shown {
+        out.push_str(&format!(
+            "{} first via {} chunks={} episodes_that_day={}\n",
+            format_date(first.unix),
+            first.source,
+            first.chunks.join(" "),
+            count
+        ));
+    }
+    out
+}
+
 /// Read recent entries without writing (GUI section).
 #[allow(dead_code)] // GUI/tests
 pub fn read_diary(store: &Store, show: usize) -> String {
@@ -324,6 +370,40 @@ mod tests {
         assert!(out.contains("first_self_sleep=(none yet"), "{out}");
         assert!(out.contains("date not recorded"), "{out}");
         // Read-only: no diary file written by firsts().
+        assert!(!diary_path(&store).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn openers_are_read_only_first_episode_per_utc_day() {
+        use crate::brain::Episode;
+        let dir = std::env::temp_dir().join(format!("qumi-openers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.clone());
+        store.setup().unwrap();
+        let mut brain = store.load().unwrap();
+        // Empty brain: honest gap, nothing invented.
+        let empty = openers(&brain, 14);
+        assert!(empty.contains("openers=(none yet"), "{empty}");
+        // Out-of-order episodes across two UTC days: earliest per
+        // day wins, counts are facts, limit keeps the newest days.
+        let day = 86400u64;
+        let base = 1_700_000_000 / day * day; // a UTC midnight
+        brain.episodes = vec![
+            Episode { unix: base + 3600, source: "talk".into(), chunks: vec!["later".into()] },
+            Episode { unix: base + 60, source: "talk".into(), chunks: vec!["morning".into(), "sky".into()] },
+            Episode { unix: base + day + 120, source: "qbit:pip".into(), chunks: vec!["next".into()] },
+        ];
+        let out = openers(&brain, 14);
+        assert!(out.contains("UTC days"), "{out}");
+        assert!(out.contains("shown=2 of 2 days (3 episodes"), "{out}");
+        assert!(out.contains("chunks=morning sky episodes_that_day=2"), "{out}");
+        assert!(out.contains("via qbit:pip chunks=next episodes_that_day=1"), "{out}");
+        assert!(!out.contains("chunks=later"), "{out}");
+        let one = openers(&brain, 1);
+        assert!(one.contains("shown=1 of 2 days"), "{one}");
+        assert!(one.contains("chunks=next") && !one.contains("morning"), "{one}");
+        // Read-only: no diary file written by openers().
         assert!(!diary_path(&store).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }

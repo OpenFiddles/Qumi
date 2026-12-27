@@ -24,7 +24,7 @@ fn flags_for(cmd: &str) -> &'static [&'static str] {
     match cmd {
         "setup" => &["--qbits", "--datasets"],
         "say" => &["--dry-run", "--think", "--stream"],
-        "diary" => &["--firsts", "--confidence", "--wobbly", "--limit"],
+        "diary" => &["--firsts", "--confidence", "--wobbly", "--openers", "--limit"],
         "chunks" => &["--sleepy", "--neighbors", "--limit"],
         "why" => &["--last"],
         "import" => &["--preview", "--force"],
