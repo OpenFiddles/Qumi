@@ -265,6 +265,26 @@ fn real_main() {
                 }
             }
         }
+        "chunks" => {
+            // Read-only: load, report, save nothing.
+            let brain = load_brain(&store);
+            if args.iter().any(|a| a == "--sleepy") {
+                let limit = args.windows(2)
+                    .find(|w| w[0] == "--limit")
+                    .and_then(|w| w[1].parse::<usize>().ok())
+                    .unwrap_or(12).clamp(1, 100);
+                let sleepy = brain.sleepy_chunks(life::now_unix(), limit);
+                println!("{SKY}Qumi's sleepiest chunks{RESET} {DIM}([facts] coldest first, read-only — reteach favorites, nothing auto-pruned){RESET}");
+                if sleepy.is_empty() {
+                    println!("  none yet — no chunk has a recorded last-seen time");
+                }
+                for (name, age_days, importance, seen, retention) in sleepy {
+                    println!("  {name} · last seen {age_days:.1}d ago · importance {importance:.2} · seen {seen}x · retention {retention:.2}");
+                }
+            } else {
+                println!("usage: qq chunks --sleepy [--limit N]  coldest chunks, read-only");
+            }
+        }
         "body" => body_qumi(&store, &args),
         "doctor" => {
             ensure_born(&store);
@@ -352,6 +372,7 @@ fn real_main() {
             println!("  qq voice \"...\"    speak her reply if TTS exists; qq voice listen if STT exists");
             println!("  qq body [status|heal|immune]  her body systems (functional analogies)");
             println!("  qq diary [--firsts] her diary from her own state (facts vs her fragments; --firsts = read-only milestones)");
+            println!("  qq chunks --sleepy [--limit N]  coldest chunks, read-only (reteach favorites; never auto-pruned)");
             println!("  qq eval           growth test on a sandbox copy (never pollutes her memory)");
             println!("  qq learn-repo <path>  learn code+docs patterns from a local repo (capped, .git skipped)");
             println!("  qq ask-tool <name> \"...\"  ask a registered tool (Buffy/ChatGPT entry), learn from answer");

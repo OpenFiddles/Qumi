@@ -654,6 +654,32 @@ impl Brain {
         out.into_iter().take(12).map(|(name, _)| name).collect()
     }
 
+    /// Coldest known chunks, sleepiest first: (name, age_days,
+    /// importance, seen, retention). Read-only facts for
+    /// `qq chunks --sleepy` so favorites can be retaught before
+    /// her own chosen sleep — never auto-prunes anything.
+    /// Chunks with no recorded last-seen time are left out rather
+    /// than guessed about; valence seed words are not memories.
+    pub fn sleepy_chunks(&self, now_unix: u64, limit: usize) -> Vec<(String, f32, f32, u64, f32)> {
+        let mut out: Vec<(String, f32, f32, u64, f32)> = Vec::new();
+        for (name, node) in &self.nodes {
+            if self.is_valence_word(name) || node.last_seen_unix == 0 {
+                continue;
+            }
+            let age_days = now_unix.saturating_sub(node.last_seen_unix) as f32 / 86400.0;
+            let half_life = 3.0 + node.importance * 14.0 + (node.seen as f32).sqrt() * 2.0;
+            let retention = 0.5f32.powf(age_days / half_life);
+            out.push((name.clone(), age_days, node.importance, node.seen, retention));
+        }
+        out.sort_by(|a, b| {
+            a.4.partial_cmp(&b.4)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        out.truncate(limit);
+        out
+    }
+
     /// Her best prediction for the next chunk, with confidence 0..1.
     pub fn predict_next(&self, context: &[String]) -> Option<(String, f32)> {
         let cands = self.candidates(context);
@@ -1609,6 +1635,32 @@ mod tests {
     }
 
         #[test]
+    fn sleepy_chunks_coldest_first_read_only() {
+        let mut brain = Brain::newborn(11);
+        let now = 1_800_000_000u64;
+        let day = 86400u64;
+        let mut cold = Node::new(0.1, 1);
+        cold.last_seen_unix = now - 60 * day;
+        cold.importance = 0.0;
+        brain.nodes.insert("moon".into(), cold);
+        let mut warm = Node::new(0.9, 25);
+        warm.last_seen_unix = now - day;
+        warm.importance = 2.0;
+        brain.nodes.insert("apple".into(), warm);
+        // No recorded last-seen: honestly left out, not guessed.
+        brain.nodes.insert("mystery".into(), Node::new(0.1, 3));
+        let before = brain.nodes.len();
+        let sleepy = brain.sleepy_chunks(now, 10);
+        assert_eq!(sleepy.len(), 2, "{sleepy:?}");
+        assert_eq!(sleepy[0].0, "moon");
+        assert!(sleepy[0].4 < sleepy[1].4, "{sleepy:?}");
+        assert!((sleepy[0].1 - 60.0).abs() < 0.01);
+        // Limit honored; reading changed nothing.
+        assert_eq!(brain.sleepy_chunks(now, 1).len(), 1);
+        assert_eq!(brain.nodes.len(), before);
+    }
+
+    #[test]
     fn compound_cycle_does_not_stack_overflow() {
         let mut brain = Brain::newborn(7);
         brain.compounds.insert("a+b".into(), ("a+b".into(), "x".into()));
