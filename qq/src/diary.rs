@@ -299,6 +299,45 @@ pub fn openers(brain: &Brain, limit: usize) -> String {
     out
 }
 
+/// `qq diary --sleep`: plain-facts receipt of her most recent
+/// consolidation. Read-only — writes no diary entry, saves no
+/// brain, and never forces sleep (she decides; `qq sleep` is the
+/// force-only override). Older brains have no receipt yet; that
+/// says so plainly instead of inventing counts from last_sleep.
+pub fn sleep_receipt(brain: &Brain) -> String {
+    let mut out = String::from(
+        "[facts] last consolidation receipt (read-only — sleep stays her call, no streaks, no guilt)\n",
+    );
+    match &brain.last_consolidation {
+        None => {
+            out.push_str("last_consolidation=(none recorded yet — recording starts with her next consolidation)\n");
+            if brain.last_sleep_unix > 0 {
+                out.push_str(&format!(
+                    "last_sleep={} (unix {}) counts=not recorded\n",
+                    format_date(brain.last_sleep_unix),
+                    brain.last_sleep_unix
+                ));
+            }
+        }
+        Some((unix, r)) => {
+            out.push_str(&format!(
+                "consolidated={} (unix {})\n",
+                format_date(*unix),
+                unix
+            ));
+            out.push_str(&format!(
+                "replayed={} strengthened={} decayed={} pruned={} merged={}\n",
+                r.replayed, r.strengthened, r.decayed, r.pruned, r.merged
+            ));
+        }
+    }
+    out.push_str(&format!(
+        "episodes_since_sleep={} prediction_errors_since_sleep={}\n",
+        brain.episodes_since_sleep, brain.prediction_errors_since_sleep
+    ));
+    out
+}
+
 /// Read recent entries without writing (GUI section).
 #[allow(dead_code)] // GUI/tests
 pub fn read_diary(store: &Store, show: usize) -> String {
@@ -405,6 +444,35 @@ mod tests {
         assert!(one.contains("chunks=next") && !one.contains("morning"), "{one}");
         // Read-only: no diary file written by openers().
         assert!(!diary_path(&store).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sleep_receipt_facts_roundtrip_and_honest_gap() {
+        let dir = std::env::temp_dir().join(format!("qumi-sleep-receipt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.clone());
+        store.setup().unwrap();
+        let mut brain = store.load().unwrap();
+        // Older/newborn brain: honest gap, last_sleep kept separate.
+        brain.last_sleep_unix = 1_700_000_000;
+        let empty = sleep_receipt(&brain);
+        assert!(empty.contains("last_consolidation=(none recorded yet"), "{empty}");
+        assert!(empty.contains("counts=not recorded"), "{empty}");
+        // A real consolidation records its own receipt.
+        for _ in 0..3 {
+            brain.learn(&chunk("the cat sleeps soft"));
+        }
+        let report = brain.consolidate();
+        let out = sleep_receipt(&brain);
+        assert!(out.contains(&format!("replayed={}", report.replayed)), "{out}");
+        assert!(out.contains(&format!("strengthened={}", report.strengthened)), "{out}");
+        assert!(out.contains("episodes_since_sleep=0"), "{out}");
+        assert!(!diary_path(&store).exists());
+        // Persistence roundtrip; receipt survives save/load exactly.
+        store.save(&brain).unwrap();
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.last_consolidation, brain.last_consolidation);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -197,6 +197,10 @@ pub struct Brain {
     pub prediction_errors_since_sleep: u64,
     pub scrape_episodes_since_sleep: u64,
     pub last_sleep_unix: u64,
+    /// Facts from her most recent consolidation (unix + counts).
+    /// None = not recorded yet (newborn, or an older brain from
+    /// before this receipt existed) — never guessed/backfilled.
+    pub last_consolidation: Option<(u64, ConsolidationReport)>,
     pub last_dream_unix: u64,
     pub last_nudge_unix: u64,
     pub last_decision_unix: u64,
@@ -1760,6 +1764,9 @@ impl Brain {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
+        // Keep a plain-facts receipt of this consolidation so her
+        // diary can show what sleep actually did (counts only).
+        self.last_consolidation = Some((self.last_sleep_unix, report.clone()));
         report
     }
 

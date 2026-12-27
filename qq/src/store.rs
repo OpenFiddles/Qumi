@@ -223,9 +223,15 @@ impl Store {
                 .join(" "),
             // Only written once recorded; older brains load as None.
             match brain.last_echo {
-                Some(true) => "last_echo=1\n",
-                Some(false) => "last_echo=0\n",
-                None => "",
+                Some(true) => "last_echo=1\n".to_string(),
+                Some(false) => "last_echo=0\n".to_string(),
+                None => String::new(),
+            } + &match &brain.last_consolidation {
+                Some((unix, r)) => format!(
+                    "last_consolidation={}\t{}\t{}\t{}\t{}\t{}\n",
+                    unix, r.replayed, r.strengthened, r.decayed, r.pruned, r.merged
+                ),
+                None => String::new(),
             }
         );
         for src in &brain.sources {
@@ -655,6 +661,21 @@ impl Store {
                         "0" => Some(false),
                         _ => None,
                     };
+                } else if let Some(v) = line.strip_prefix("last_consolidation=") {
+                    let parts: Vec<&str> = v.split('\t').collect();
+                    if parts.len() == 6 {
+                        let n = |s: &str| s.parse::<usize>().unwrap_or(0);
+                        brain.last_consolidation = Some((
+                            parts[0].parse().unwrap_or(0),
+                            crate::brain::ConsolidationReport {
+                                replayed: n(parts[1]),
+                                strengthened: n(parts[2]),
+                                decayed: n(parts[3]),
+                                pruned: n(parts[4]),
+                                merged: n(parts[5]),
+                            },
+                        ));
+                    }
                 } else if let Some(v) = line.strip_prefix("episode=") {
                     let parts: Vec<&str> = v.split('\t').collect();
                     if parts.len() == 3 {
