@@ -27,9 +27,11 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Alyshia's Q-eye logo, animated — her art, not a redraw: this is
- * the exact adaptive-icon foreground vector from
- * your_files/qumi-logo (copied into res/drawable), shown on its
- * sky-blue background color. Motion only: a springy jelly bounce
+ * her exact Q-eye PNG (res/drawable/ic_launcher.png), shown on its
+ * sky-blue background color. Bitmap on purpose: Compose
+ * painterResource vector parsing of the sampled adaptive-icon
+ * path is a launch-crash suspect on TCL (rc1 not launching).
+ * Motion only: a springy jelly bounce
  * in, a gentle idle bob, and a periodic blink squash.
  */
 @Composable
@@ -76,7 +78,7 @@ fun QumiLogo(size: Dp = 96.dp, modifier: Modifier = Modifier) {
             .padding(size / 10),
     ) {
         Image(
-            painter = painterResource(R.drawable.ic_launcher_foreground),
+            painter = painterResource(R.drawable.ic_launcher),
             contentDescription = "Qumi Q-eye logo",
             modifier = Modifier
                 .size(size)
