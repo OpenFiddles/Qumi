@@ -265,6 +265,9 @@ fn real_main() {
             if args.iter().any(|a| a == "--firsts") {
                 // Read-only milestones; writes no entry, saves nothing.
                 print!("{SKY}Qumi's first-times{RESET} {DIM}([facts] only, from her own logs){RESET}\n{}", diary::firsts(&brain));
+            } else if args.iter().any(|a| a == "--confidence") {
+                // Read-only confidence facts; writes no entry, saves nothing.
+                print!("{SKY}Qumi's confidence growth{RESET} {DIM}([facts] only, plain numbers — no streaks, no guilt){RESET}\n{}", diary::confidence(&brain));
             } else {
                 match diary::diary(&store, &mut brain, 5) {
                     Ok(entries) => print!("{SKY}Qumi's diary{RESET} {DIM}([facts] = system facts, [Qumi fragment] = her generated words){RESET}\n{entries}"),
@@ -388,7 +391,7 @@ fn real_main() {
             println!("  qq see <image.ppm> [caption]  vision bits: colors/brightness chunks (PPM only)");
             println!("  qq voice \"...\"    speak her reply if TTS exists; qq voice listen if STT exists");
             println!("  qq body [status|heal|immune]  her body systems (functional analogies)");
-            println!("  qq diary [--firsts] her diary from her own state (facts vs her fragments; --firsts = read-only milestones)");
+            println!("  qq diary [--firsts|--confidence] her diary from her own state (facts vs her fragments; --firsts = read-only milestones, --confidence = read-only reply-confidence facts)");
             println!("  qq chunks --sleepy [--limit N]  coldest chunks, read-only (reteach favorites; never auto-pruned)");
             println!("  qq why --last     labeled facts behind her last reply, read-only (weakest link flagged)");
             println!("  qq eval           growth test on a sandbox copy (never pollutes her memory)");

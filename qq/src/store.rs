@@ -248,12 +248,18 @@ impl Store {
         write_atomic(
             &self.file(".quThink"),
             &format!(
-                "mood={:.4}\ncuriosity={:.4}\nexchanges={}\nprediction_errors={}\nlast_confidence={:.4}\nthoughts={}\nlast_talk_unix={}\nepisodes_since_sleep={}\nprediction_errors_since_sleep={}\nscrape_episodes_since_sleep={}\nlast_sleep_unix={}\nlast_dream_unix={}\nlast_nudge_unix={}\nlast_decision_unix={}\n{}{}",
+                "mood={:.4}\ncuriosity={:.4}\nexchanges={}\nprediction_errors={}\nlast_confidence={:.4}\nconfidence_history={}\nthoughts={}\nlast_talk_unix={}\nepisodes_since_sleep={}\nprediction_errors_since_sleep={}\nscrape_episodes_since_sleep={}\nlast_sleep_unix={}\nlast_dream_unix={}\nlast_nudge_unix={}\nlast_decision_unix={}\n{}{}",
                 brain.mood,
                 brain.curiosity,
                 brain.exchanges,
                 brain.prediction_errors,
                 brain.last_confidence,
+                brain
+                    .confidence_log
+                    .iter()
+                    .map(|c| format!("{c:.4}"))
+                    .collect::<Vec<_>>()
+                    .join(" "),
                 brain.last_thoughts.len(),
                 brain.last_talk_unix,
                 brain.episodes_since_sleep,
@@ -539,6 +545,21 @@ impl Store {
                         }
                         "last_confidence" => {
                             brain.last_confidence = v.parse().unwrap_or(0.0)
+                        }
+                        "confidence_history" => {
+                            // Older brains have no such line: history
+                            // stays honestly empty, never backfilled.
+                            brain.confidence_log = v
+                                .split_whitespace()
+                                .filter_map(|s| s.parse::<f32>().ok())
+                                .filter(|c| c.is_finite())
+                                .map(|c| c.clamp(0.0, 1.0))
+                                .collect();
+                            if brain.confidence_log.len() > crate::brain::CONFIDENCE_LOG_CAP {
+                                let excess = brain.confidence_log.len()
+                                    - crate::brain::CONFIDENCE_LOG_CAP;
+                                brain.confidence_log.drain(..excess);
+                            }
                         }
                         "last_talk_unix" => {
                             brain.last_talk_unix = v.parse().unwrap_or(0)

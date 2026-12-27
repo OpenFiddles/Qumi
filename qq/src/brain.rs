@@ -28,6 +28,8 @@ pub const SEED: &[(&str, f32)] = &[
 pub const MERGE_THRESHOLD: u64 = 4;
 /// Below this confidence she stops instead of rambling.
 pub const CONFIDENCE_FLOOR: f32 = 0.14;
+/// Reply-confidence history kept (newest last); tiny on purpose.
+pub const CONFIDENCE_LOG_CAP: usize = 100;
 
 #[derive(Clone, Debug)]
 pub struct Node {
@@ -159,6 +161,11 @@ pub struct Brain {
     pub prediction_errors: u64,
     /// Confidence of her most recent generation step (0..1).
     pub last_confidence: f32,
+    /// Reply-confidence history, newest last, capped at
+    /// CONFIDENCE_LOG_CAP. One entry per conversational reply
+    /// (respond_inner); persisted in .quThink. Facts only —
+    /// never backfilled or invented for older brains.
+    pub confidence_log: Vec<f32>,
     /// Why the last reply was generated / echoed / withheld (debug UI).
     pub last_reply_reason: String,
     pub last_echo: bool,
@@ -802,6 +809,19 @@ impl Brain {
         out
     }
 
+    /// Record one reply's confidence as a labeled fact, capped.
+    /// Non-finite values are dropped, never stored as facts.
+    pub fn record_confidence(&mut self, confidence: f32) {
+        if !confidence.is_finite() {
+            return;
+        }
+        self.confidence_log.push(confidence.clamp(0.0, 1.0));
+        if self.confidence_log.len() > CONFIDENCE_LOG_CAP {
+            let excess = self.confidence_log.len() - CONFIDENCE_LOG_CAP;
+            self.confidence_log.drain(..excess);
+        }
+    }
+
     /// Her best prediction for the next chunk, with confidence 0..1.
     pub fn predict_next(&self, context: &[String]) -> Option<(String, f32)> {
         let cands = self.candidates(context);
@@ -1129,6 +1149,10 @@ impl Brain {
             // confidence gate, not the cap, decides when to stop.
             self.generate_events(chunks, 10, on_event)
         };
+        // One confidence fact per conversational reply (quiet
+        // replies honestly record their low/zero confidence).
+        // Dry-run previews run on a clone, so they record nothing live.
+        self.record_confidence(self.last_confidence);
         let prev_prompt = self.last_prompt.clone();
         self.learn_with_source(chunks, source);
         // Dialogue example: what followed the previous prompt.

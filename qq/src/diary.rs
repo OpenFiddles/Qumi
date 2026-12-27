@@ -199,6 +199,42 @@ pub fn firsts(brain: &Brain) -> String {
     out
 }
 
+/// `qq diary --confidence`: her recorded reply-confidence facts
+/// over time. Read-only — writes no diary entry, saves no brain.
+/// Older brains have no history yet; that says so plainly instead
+/// of inventing a growth line from last_confidence alone.
+pub fn confidence(brain: &Brain) -> String {
+    let mut out =
+        String::from("[facts] reply-confidence history (newest last, read-only)\n");
+    let log = &brain.confidence_log;
+    if log.is_empty() {
+        out.push_str("confidence_history=(none yet — recording starts with her next reply)\n");
+        out.push_str(&format!("last_confidence={:.2}\n", brain.last_confidence));
+        return out;
+    }
+    let avg = log.iter().sum::<f32>() / log.len() as f32;
+    let recent_n = log.len().min(10);
+    let recent = &log[log.len() - recent_n..];
+    let recent_avg = recent.iter().sum::<f32>() / recent_n as f32;
+    let min = log.iter().cloned().fold(f32::INFINITY, f32::min);
+    let max = log.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+    out.push_str(&format!("recorded_replies={}\n", log.len()));
+    out.push_str(&format!(
+        "first={:.2} average={:.2} recent_average(last {})={:.2} latest={:.2}\n",
+        log[0],
+        avg,
+        recent_n,
+        recent_avg,
+        log[log.len() - 1]
+    ));
+    out.push_str(&format!("lowest={min:.2} highest={max:.2}\n"));
+    out.push_str(&format!(
+        "recent={}\n",
+        recent.iter().map(|c| format!("{c:.2}")).collect::<Vec<_>>().join(" ")
+    ));
+    out
+}
+
 /// Read recent entries without writing (GUI section).
 #[allow(dead_code)] // GUI/tests
 pub fn read_diary(store: &Store, show: usize) -> String {
@@ -271,6 +307,48 @@ mod tests {
         assert!(out.contains("date not recorded"), "{out}");
         // Read-only: no diary file written by firsts().
         assert!(!diary_path(&store).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn confidence_history_facts_cap_and_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("qumi-confidence-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.clone());
+        store.setup().unwrap();
+        let mut brain = store.load().unwrap();
+        // Older/empty history: honest gap, last_confidence separate.
+        brain.last_confidence = 0.42;
+        let empty = confidence(&brain);
+        assert!(empty.contains("confidence_history=(none yet"), "{empty}");
+        assert!(empty.contains("last_confidence=0.42"), "{empty}");
+        // Recording: clamped, non-finite dropped, capped newest-last.
+        brain.record_confidence(0.20);
+        brain.record_confidence(f32::NAN);
+        brain.record_confidence(1.7);
+        for _ in 0..150 {
+            brain.record_confidence(0.50);
+        }
+        assert_eq!(brain.confidence_log.len(), crate::brain::CONFIDENCE_LOG_CAP);
+        assert_eq!(*brain.confidence_log.last().unwrap(), 0.50);
+        // A real reply records exactly one more fact.
+        let before = brain.confidence_log.len();
+        let _ = brain.respond_to(&chunk("hello moon"), "talk");
+        assert_eq!(brain.confidence_log.len(), before.min(crate::brain::CONFIDENCE_LOG_CAP));
+        assert_eq!(
+            *brain.confidence_log.last().unwrap(),
+            brain.last_confidence.clamp(0.0, 1.0)
+        );
+        // Facts view + persistence roundtrip; read-only view writes nothing.
+        brain.confidence_log = vec![0.20, 0.40, 0.60];
+        let out = confidence(&brain);
+        assert!(out.contains("recorded_replies=3"), "{out}");
+        assert!(out.contains("first=0.20 average=0.40"), "{out}");
+        assert!(out.contains("latest=0.60"), "{out}");
+        assert!(!diary_path(&store).exists());
+        store.save(&brain).unwrap();
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.confidence_log, vec![0.20, 0.40, 0.60]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
