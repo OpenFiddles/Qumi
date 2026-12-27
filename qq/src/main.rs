@@ -15,6 +15,7 @@ mod media;
 mod think;
 mod scrape;
 mod chunker;
+mod completions;
 mod diary;
 mod files;
 mod growth;
@@ -336,6 +337,18 @@ fn real_main() {
                 println!("usage: qq why --last  labeled facts behind her last reply, read-only");
             }
         }
+        "completions" => {
+            // Prints a script only: no brain born/loaded/taught/saved,
+            // and qq never edits her shell files — installing is her choice.
+            match args.get(1).and_then(|shell| completions::script(shell)) {
+                Some(script) => print!("{script}"),
+                None => {
+                    println!("usage: qq completions bash|zsh  print shell completions (installing them is your choice)");
+                    println!("  bash: qq completions bash > ~/.qq-completions.bash  # then source it from ~/.bashrc");
+                    println!("  zsh:  qq completions zsh > \"${{fpath[1]}}/_qq\"");
+                }
+            }
+        }
         "body" => body_qumi(&store, &args),
         "doctor" => {
             ensure_born(&store);
@@ -440,6 +453,7 @@ fn real_main() {
             println!("                    small llama; F32/F16/Q4/Q5/Q8_0/Q4_K/Q5_K/Q6_K dequantized, big/other honestly refused");
             println!("  qq memory list|short <title> <text>|long <name> <text>  qq.agent brain memories");
             println!("  qq sessions       recent chats (session ids) + QBits menu");
+            println!("  qq completions bash|zsh  print shell completions for Termux/desktop (installing is your choice; touches no brain)");
             println!("  qq icon           her Q icon as ANSI art");
             println!("  --data-dir PATH   where she lives (default ~/.qumi, or $QUMI_HOME)");
             println!("  --portable        use qq.data/ beside the exe (also auto if it exists)");
