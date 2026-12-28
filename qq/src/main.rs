@@ -353,6 +353,19 @@ fn real_main() {
                 for (name, seen, importance) in lonely {
                     println!("  {name} · seen {seen}x · importance {importance:.2} · no links yet");
                 }
+            } else if args.iter().any(|a| a == "--hubs") {
+                let limit = args.windows(2)
+                    .find(|w| w[0] == "--limit")
+                    .and_then(|w| w[1].parse::<usize>().ok())
+                    .unwrap_or(12).clamp(1, 100);
+                let hubs = brain.hub_chunks(limit);
+                println!("{SKY}Qumi's hub chunks{RESET} {DIM}([facts] most-connected first, read-only \u{2014} teach around them, nothing auto-linked or pruned){RESET}");
+                if hubs.is_empty() {
+                    println!("  none yet \u{2014} no chunk has a recorded link yet");
+                }
+                for (name, neighbors, strength, seen, importance) in hubs {
+                    println!("  {name} \u{b7} {neighbors} neighbors \u{b7} link strength {strength:.2} \u{b7} seen {seen}x \u{b7} importance {importance:.2}");
+                }
             } else if let Some(word) = args.windows(2)
                 .find(|w| w[0] == "--neighbors")
                 .map(|w| w[1].clone())
@@ -380,6 +393,7 @@ fn real_main() {
                 println!("usage: qq chunks --sleepy [--limit N]  coldest chunks, read-only");
                 println!("       qq chunks --newest [--limit N]  freshest chunks, read-only");
                 println!("       qq chunks --lonely [--limit N]  known chunks with no links yet, read-only");
+                println!("       qq chunks --hubs [--limit N]  most-connected chunks, read-only");
                 println!("       qq chunks --neighbors <word> [--limit N]  strongest links of one chunk, read-only");
             }
         }
@@ -562,6 +576,7 @@ fn real_main() {
             println!("  qq chunks --sleepy [--limit N]  coldest chunks, read-only (reteach favorites; never auto-pruned)");
             println!("  qq chunks --newest [--limit N]  freshest chunks, read-only (most recently seen first; seen 1x = fresh)");
             println!("  qq chunks --lonely [--limit N]  known chunks with no links yet, read-only (teach one beside a friend)");
+            println!("  qq chunks --hubs [--limit N]  most-connected chunks, read-only (teach around them; never auto-linked)");
             println!("  qq chunks --neighbors <word> [--limit N]  strongest links of one chunk, read-only");
             println!("  qq check-links    read-only link-integrity counts (dangling/non-finite/self-loops; nothing repaired or pruned)");
             println!("  qq why --last     labeled facts behind her last reply, read-only (weakest link flagged)");

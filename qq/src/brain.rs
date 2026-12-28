@@ -856,6 +856,46 @@ impl Brain {
         out
     }
 
+    /// Most-connected known chunks, biggest hub first:
+    /// (name, distinct neighbors, total link strength, seen,
+    /// importance). Read-only facts for `qq chunks --hubs` so
+    /// the chunks holding her little world together are visible
+    /// and can be taught around — never auto-linked, ranked as
+    /// "better", or pruned; a hub is a fact, not a favorite.
+    /// Valence seeds, self-loops, non-finite weights, and links
+    /// to chunks she does not know do not count (same honesty
+    /// as lonely_chunks / chunk_neighbors). A neighbor linked
+    /// both ways counts once; both weights add to strength.
+    pub fn hub_chunks(&self, limit: usize) -> Vec<(String, usize, f32, u64, f32)> {
+        use std::collections::{HashMap, HashSet};
+        let mut neighbors: HashMap<&str, HashSet<&str>> = HashMap::new();
+        let mut strength: HashMap<&str, f32> = HashMap::new();
+        for ((from, to), w) in &self.edges {
+            if from == to || !w.is_finite()
+                || self.is_valence_word(from) || self.is_valence_word(to)
+                || !self.nodes.contains_key(from) || !self.nodes.contains_key(to) {
+                continue;
+            }
+            neighbors.entry(from.as_str()).or_default().insert(to.as_str());
+            neighbors.entry(to.as_str()).or_default().insert(from.as_str());
+            *strength.entry(from.as_str()).or_default() += w.abs();
+            *strength.entry(to.as_str()).or_default() += w.abs();
+        }
+        let mut out: Vec<(String, usize, f32, u64, f32)> = neighbors.iter()
+            .map(|(name, set)| {
+                let node = &self.nodes[*name];
+                (name.to_string(), set.len(),
+                 strength.get(name).copied().unwrap_or(0.0),
+                 node.seen, node.importance)
+            })
+            .collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1)
+            .then_with(|| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| a.0.cmp(&b.0)));
+        out.truncate(limit);
+        out
+    }
+
     /// Read-only link-integrity facts for `qq check-links`:
     /// plain counts (plus a few capped examples) for dangling
     /// links, non-finite weights, self-loops, and memory chunks
@@ -2477,6 +2517,34 @@ mod tests {
         assert!(Brain::newborn(11).lonely_chunks(10).is_empty(), "seeds are not lonely memories");
         assert_eq!(brain.nodes.len(), nodes, "reading changed nothing");
         assert_eq!(brain.edges.len(), edges);
+    }
+
+    #[test]
+    fn hub_chunks_most_connected_first_read_only() {
+        let mut brain = Brain::newborn(11);
+        for name in ["sky", "blue", "cloud", "rain", "lonely"] {
+            brain.nodes.insert(name.into(), Node::new(0.5, 3));
+        }
+        brain.edges.insert(("sky".into(), "blue".into()), 0.9);
+        brain.edges.insert(("blue".into(), "sky".into()), 0.4); // same neighbor, counts once
+        brain.edges.insert(("cloud".into(), "sky".into()), 0.2);
+        brain.edges.insert(("rain".into(), "blue".into()), 0.3);
+        // Not real hub links: self-loop, valence, dangling, non-finite.
+        brain.edges.insert(("lonely".into(), "lonely".into()), 5.0);
+        brain.edges.insert(("lonely".into(), "yes".into()), 5.0);
+        brain.edges.insert(("lonely".into(), "ghost".into()), 5.0);
+        brain.edges.insert(("rain".into(), "cloud".into()), f32::NAN);
+        let (nodes, edges) = (brain.nodes.len(), brain.edges.len());
+        let got = brain.hub_chunks(10);
+        assert_eq!(got.len(), 4, "lonely has no real links: {got:?}");
+        assert_eq!(got[0].0, "blue");
+        assert_eq!(got[0].1, 2, "sky+rain, sky counted once despite both-way link");
+        assert!((got[0].2 - 1.6).abs() < 1e-6, "both-way weights add: {got:?}");
+        assert_eq!(got[1].0, "sky", "tie on neighbors (2), blue stronger first");
+        assert!((got[1].2 - 1.5).abs() < 1e-6, "{got:?}");
+        assert_eq!(brain.hub_chunks(1).len(), 1, "limit honored");
+        assert!(Brain::newborn(11).hub_chunks(10).is_empty(), "seeds are not hubs");
+        assert_eq!((brain.nodes.len(), brain.edges.len()), (nodes, edges), "reading changed nothing");
     }
 
     #[test]
