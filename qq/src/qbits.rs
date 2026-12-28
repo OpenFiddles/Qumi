@@ -320,6 +320,18 @@ pub fn stats(store: &Store, name: &str) -> Result<String, String> {
 /// tug-of-war round, from its own links only — never Qumi's, never
 /// ranked against her or other QBits. Read-only: guessing teaches
 /// and changes nothing, and nothing is shared either way.
+/// `qq qbit check-links <name>`: that sibling's own read-only
+/// link-integrity counts, under its own name — never Qumi's,
+/// never ranked against her or other QBits. Nothing repaired,
+/// pruned, taught, saved, or shared.
+pub fn check_links(store: &Store, name: &str) -> Result<String, String> {
+    let (_qstore, qbit) = load_qbit(store, name)?;
+    Ok(format!(
+        "QBit {name} link check (its own links only, no ranking)\n{}",
+        qbit.check_links().render()
+    ))
+}
+
 pub fn play_tug_of_war(store: &Store, name: &str, guess: Option<&str>) -> Result<String, String> {
     let (_qstore, qbit) = load_qbit(store, name)?;
     let hint = format!("qq qbit play {name} tug-of-war <chunk>");
@@ -622,6 +634,32 @@ mod tests {
         assert!(play_tug_of_war(&store, "nope", None).is_err());
         store.config_set("qbits_enabled", "false").unwrap();
         assert!(play_tug_of_war(&store, "pip", None).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn qbit_check_links_own_counts_read_only() {
+        let (store, dir) = temp_store("checklinks", true);
+        let qumi = taught_qumi(&store);
+        spawn(&store, &qumi, "pip", None).unwrap();
+        for _ in 0..3 {
+            say(&store, "pip", "moon glow soft").unwrap();
+        }
+        let before = std::fs::read(qbit_dir(&store, "pip").join(".qumi")).unwrap();
+        let out = check_links(&store, "pip").unwrap();
+        assert!(out.contains("QBit pip link check"), "{out}");
+        assert!(out.contains("no ranking"), "{out}");
+        assert!(out.contains("chunks (memories, seeds left out): 3"), "{out}");
+        assert!(out.contains("links look tidy"), "{out}");
+        assert!(out.contains("nothing repaired or pruned"), "{out}");
+        // Read-only: sibling brain byte-identical, Qumi untouched.
+        let after = std::fs::read(qbit_dir(&store, "pip").join(".qumi")).unwrap();
+        assert_eq!(before, after);
+        assert_eq!(store.load().unwrap().edge_weight("moon", "glow"), 0.0);
+        // Unknown sibling / disabled QBits refuse honestly.
+        assert!(check_links(&store, "nope").is_err());
+        store.config_set("qbits_enabled", "false").unwrap();
+        assert!(check_links(&store, "pip").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

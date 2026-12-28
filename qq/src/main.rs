@@ -515,7 +515,7 @@ fn real_main() {
             println!("  qq dream [--seed N]  FORCE only: idle association walk, logged in .quThink");
             println!("  qq nudge          FORCE only: her fragment, or honest quiet");
             println!("  qq qbit spawn <name> [--from-topic <chunk>|--blank]  sibling brain (opt-in only)");
-            println!("  qq qbit list|say <name> \"...\"|stats <name>|play <name> tug-of-war [chunk]|share <name>|export <name> [path]");
+            println!("  qq qbit list|say <name> \"...\"|stats <name>|check-links <name>|play <name> tug-of-war [chunk]|share <name>|export <name> [path]");
             println!("                    QBits exist only if enabled in setup: qq setup --qbits");
             println!("  qq shards [recall \"...\"]  write topic shards / recall streaming them");
             println!("  qq automate list|add|run-due  tasks in .qumi-config (>=1 min)");
@@ -2051,7 +2051,7 @@ fn train_qumi(store: &store::Store, args: &[String]) {
     }
 }
 
-/// `qq qbit spawn|list|say|teach|stats|play|share|export` — siblings,
+/// `qq qbit spawn|list|say|teach|stats|check-links|play|share|export` — siblings,
 /// opt-in only (enabled during setup). Share is mom's explicit call.
 fn qbit_qumi(store: &store::Store, args: &[String]) {
     ensure_born(store);
@@ -2141,6 +2141,23 @@ fn qbit_qumi(store: &store::Store, args: &[String]) {
                 }
             }
         }
+        Some("check-links") => {
+            // Read-only sibling integrity peek: load, report, save nothing.
+            let Some(name) = pos.get(1) else {
+                eprintln!("usage: qq qbit check-links <name>");
+                std::process::exit(2);
+            };
+            match qbits::check_links(store, name) {
+                Ok(report) => {
+                    println!("{SKY}qq qbit check-links{RESET} {DIM}([facts] read-only \u{2014} nothing repaired or pruned){RESET}");
+                    print!("{report}");
+                }
+                Err(e) => {
+                    eprintln!("qbit check-links failed: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
         Some("play") => {
             // Read-only sibling game: load, report, save nothing.
             let (Some(name), Some("tug-of-war")) =
@@ -2209,7 +2226,7 @@ fn qbit_qumi(store: &store::Store, args: &[String]) {
             }
         }
         _ => {
-            eprintln!("usage: qq qbit spawn|list|say|teach|stats|play|share|export");
+            eprintln!("usage: qq qbit spawn|list|say|teach|stats|check-links|play|share|export");
             std::process::exit(2);
         }
     }

@@ -34,7 +34,7 @@ fn flags_for(cmd: &str) -> &'static [&'static str] {
         "dream" => &["--seed"],
         "model" => &["--compress", "--context", "--ram-gb", "--free-gb", "--force", "--max"],
         "version" => &["--facts"],
-        "qbit" => &["spawn", "list", "say", "teach", "stats", "play", "tug-of-war", "share", "export"],
+        "qbit" => &["spawn", "list", "say", "teach", "stats", "check-links", "play", "tug-of-war", "share", "export"],
         _ => &[],
     }
 }
