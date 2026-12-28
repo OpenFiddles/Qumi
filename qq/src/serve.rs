@@ -1015,6 +1015,18 @@ pub fn handle_request(
             let guard = state.inner.lock().unwrap();
             (200, "application/json", stats_json(&guard.store, &guard.brain))
         }
+        ("GET", "/api/doctor") => {
+            // Read-only, path-free doctor facts for the Android
+            // Settings card. Same token gate as every /api route;
+            // reporting never fixes anything silently.
+            let guard = state.inner.lock().unwrap();
+            let lines = crate::agent::doctor_lines(&guard.store, &guard.brain);
+            (
+                200,
+                "application/json",
+                format!("{{\"doctor\":\"{}\"}}", json_escape(&lines.join("\n"))),
+            )
+        }
         ("POST", "/api/say") => {
             let text = match parse_json_text(body) {
                 Some(t) => t,
@@ -1825,6 +1837,18 @@ mod tests {
         assert!(body.contains("\"name\":\"Qumi\""), "{body}");
         assert!(body.contains("\"chunks\":"));
         assert!(body.contains("\"exchanges\":1"), "{body}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn doctor_endpoint_reports_path_free_facts() {
+        let (state, dir) = temp_state("doctor", None);
+        let (status, ctype, body) = handle_request("GET", "/api/doctor", None, b"", &state);
+        assert_eq!(status, 200);
+        assert_eq!(ctype, "application/json");
+        assert!(body.contains("background file learning"), "{body}");
+        assert!(body.contains("QBits:"), "{body}");
+        assert!(!body.contains(&dir.display().to_string()), "{body}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

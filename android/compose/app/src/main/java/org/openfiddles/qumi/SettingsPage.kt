@@ -10,17 +10,22 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,6 +91,7 @@ fun SettingsPage(activity: MainActivity, onAppearance: (String, String) -> Unit)
         if (!Appearance.dynamicAvailable())
             Text("Material You dynamic color needs Android 12+; Ember palette is used instead.")
 
+        DoctorSection(activity)
         AssistantSection(activity, ::refresh)
         TrainSection(context)
         EnvDashboardSection(context, ::refresh)
@@ -112,6 +118,57 @@ private fun Section(title: String) {
     Text(title, fontWeight = FontWeight.Bold,
         style = androidx.compose.material3.MaterialTheme.typography.titleLarge,
         modifier = Modifier.padding(top = 16.dp))
+}
+
+/**
+ * Doctor card: read-only, path-free facts from qq /api/doctor
+ * (brain size, file permissions, background learning, QBits, RAM).
+ * Reporting only — nothing here fixes, chmods, or changes anything
+ * silently; any fix stays Alyshia's explicit choice.
+ */
+@Composable
+private fun DoctorSection(activity: MainActivity) {
+    val context = LocalContext.current
+    var doctor by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf("") }
+    var tick by remember { mutableStateOf(0) }
+    LaunchedEffect(tick) {
+        Thread {
+            try {
+                val s = QumiApi.getJson(context, "/api/doctor")
+                activity.runOnUiThread { doctor = s.optString("doctor"); error = "" }
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    error = "Doctor unavailable right now (${e.message}). " +
+                        "Her server may still be starting — tap Refresh doctor."
+                }
+            }
+        }.start()
+    }
+    Section("Doctor")
+    Text("Plain facts about her brain and settings. Read-only — " +
+        "nothing is fixed or changed for you.")
+    Button(onClick = { tick++ }) { Text("Refresh doctor") }
+    if (error.isNotEmpty()) Text(error)
+    val d = doctor
+    when {
+        d == null && error.isEmpty() -> Text("Checking on her…")
+        d != null && d.isBlank() -> Text("No doctor facts yet.")
+        d != null -> Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                d.split("\n").filter { it.isNotBlank() }.forEach { line ->
+                    Text("• $line")
+                }
+            }
+        }
+    }
 }
 
 @Composable

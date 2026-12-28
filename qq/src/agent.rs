@@ -711,6 +711,97 @@ pub fn doctor(store: &Store, brain: &Brain) -> String {
     out
 }
 
+/// Path-free doctor facts for the Android Settings card (and any
+/// other UI): same checks as `doctor()`, but no filesystem paths,
+/// no device identifiers, no brain contents — safe to show in the
+/// app and over the token-guarded LAN API. Read-only: reporting a
+/// loose permission never fixes it silently; Alyshia chooses.
+pub fn doctor_lines(store: &Store, brain: &Brain) -> Vec<String> {
+    let mut lines = Vec::new();
+    lines.push(if store.is_born() {
+        "born: yes — her files exist".to_string()
+    } else {
+        "born: no — run qq setup".to_string()
+    });
+    let size = dir_size_bytes(&store.dir);
+    lines.push(format!(
+        "brain size: {:.2} MB · {} chunks · {} associations",
+        size as f64 / 1_048_576.0,
+        brain.nodes.len(),
+        brain.edges.len()
+    ));
+    if let Some(w) = brain_size_warning(store) {
+        lines.push(w.trim().to_string());
+    }
+    #[cfg(unix)]
+    {
+        let loose = loose_permission_paths(&store.dir);
+        lines.push(if loose.is_empty() {
+            "brain file permissions: only you can read her files".to_string()
+        } else {
+            format!(
+                "brain file permissions: {} path(s) group/other can access — your choice to tighten; qq never changes permissions silently",
+                loose.len()
+            )
+        });
+    }
+    #[cfg(not(unix))]
+    lines.push(
+        "brain file permissions: cannot check unix-style permissions on this OS — not proven private here"
+            .to_string(),
+    );
+    let bg = store
+        .config_get("background_file_learning")
+        .unwrap_or_else(|| "false".into());
+    lines.push(format!(
+        "background file learning: {bg} (off by default; sensitive files always skipped)"
+    ));
+    let qbit_names = crate::qbits::list_qbits(store);
+    if qbit_names.is_empty() {
+        lines.push(if crate::qbits::qbits_enabled(store) {
+            "QBits: enabled (none spawned yet)".to_string()
+        } else {
+            "QBits: off (opt-in only at setup)".to_string()
+        });
+    } else {
+        for name in &qbit_names {
+            #[cfg(unix)]
+            {
+                let loose = loose_permission_paths(&crate::qbits::qbit_dir(store, name));
+                lines.push(if loose.is_empty() {
+                    format!("QBit {name} home permissions: only you can read her files")
+                } else {
+                    format!(
+                        "QBit {name} home permissions: {} path(s) group/other can access — your choice to tighten; qq never changes permissions silently",
+                        loose.len()
+                    )
+                });
+            }
+            #[cfg(not(unix))]
+            lines.push(format!(
+                "QBit {name} home permissions: cannot check unix-style permissions on this OS"
+            ));
+        }
+        lines.push(if crate::qbits::qbits_enabled(store) {
+            format!("QBits: enabled ({})", qbit_names.join(", "))
+        } else {
+            format!(
+                "QBits: off (opt-in only at setup); existing sibling data left untouched ({})",
+                qbit_names.join(", ")
+            )
+        });
+    }
+    match (total_ram_mb(), ram_budget_mb(40), crate::train::rss_mb()) {
+        (Some(total), Some(budget), rss) => lines.push(format!(
+            "RAM: total {total} MB · 40% train budget {budget} MB · qq RSS {} MB",
+            rss.map(|r| r.to_string()).unwrap_or_else(|| "unknown".into())
+        )),
+        _ => lines.push("RAM: total unknown on this OS — 40% guard cannot be proven here".into()),
+    }
+    lines.push("autonomy: she decides sleep/dream/nudge; manual commands are force-only".into());
+    lines
+}
+
 // ---- portable qq.data ----
 
 /// Portable resolution (pure, testable): explicit --portable always
@@ -845,6 +936,22 @@ mod tests {
         assert!(report.contains("honestly refused"));
         assert!(q_icon(false).contains('●'));
         assert!(q_icon(true).contains("\x1b["));
+    }
+
+    #[test]
+    fn doctor_lines_are_path_free_facts_for_the_app_card() {
+        let store = temp_store("doctor-lines");
+        let brain = store.load().unwrap();
+        let lines = doctor_lines(&store, &brain);
+        let joined = lines.join("\n");
+        assert!(joined.contains("born: yes"), "{joined}");
+        assert!(joined.contains("brain size:"), "{joined}");
+        assert!(joined.contains("background file learning: false"), "{joined}");
+        assert!(joined.contains("QBits: off (opt-in only at setup)"), "{joined}");
+        assert!(joined.contains("autonomy: she decides"), "{joined}");
+        // Safe for the app / LAN API: no filesystem paths, no ids.
+        assert!(!joined.contains(&store.dir.display().to_string()), "{joined}");
+        assert!(!joined.contains("device_id"), "{joined}");
     }
 
     #[cfg(unix)]
