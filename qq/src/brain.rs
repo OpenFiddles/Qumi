@@ -1118,6 +1118,12 @@ impl Brain {
     /// nothing, and an exact tie is never dressed up as an answer.
     /// Read-only: guessing teaches and changes nothing.
     pub fn tug_of_war_play(&self, guess: Option<&str>) -> String {
+        self.tug_of_war_play_hint(guess, "qq play tug-of-war <chunk>")
+    }
+
+    /// Same game, with the caller's own guess command in the hint —
+    /// a QBit round must point back at `qq qbit play`, not Qumi's.
+    pub fn tug_of_war_play_hint(&self, guess: Option<&str>, guess_hint: &str) -> String {
         let mut by_source: std::collections::BTreeMap<String, Vec<(String, f32)>> =
             std::collections::BTreeMap::new();
         for ((from, to), weight) in &self.edges {
@@ -1183,7 +1189,7 @@ impl Brain {
                     "  [facts] which does she link to more strongly right now? ({})\n",
                     shown.join(" / ")
                 ));
-                out.push_str("  [facts] guess: qq play tug-of-war <chunk>\n");
+                out.push_str(&format!("  [facts] guess: {guess_hint}\n"));
             }
             Some(g) => {
                 for (word, strength) in &options {

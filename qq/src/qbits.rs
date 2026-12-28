@@ -316,6 +316,19 @@ pub fn stats(store: &Store, name: &str) -> Result<String, String> {
     ))
 }
 
+/// `qq qbit play <name> tug-of-war [guess]`: the sibling's own
+/// tug-of-war round, from its own links only — never Qumi's, never
+/// ranked against her or other QBits. Read-only: guessing teaches
+/// and changes nothing, and nothing is shared either way.
+pub fn play_tug_of_war(store: &Store, name: &str, guess: Option<&str>) -> Result<String, String> {
+    let (_qstore, qbit) = load_qbit(store, name)?;
+    let hint = format!("qq qbit play {name} tug-of-war <chunk>");
+    Ok(format!(
+        "QBit {name} (its own links only, no ranking)\n{}",
+        qbit.tug_of_war_play_hint(guess, &hint)
+    ))
+}
+
 #[derive(Debug, Default)]
 pub struct ShareReport {
     pub qbit_to_qumi_edges: usize,
@@ -573,6 +586,42 @@ mod tests {
         // Read-only: stats must not rewrite the sibling brain.
         let after = std::fs::read(qbit_dir(&store, "pip").join(".qumi")).unwrap();
         assert_eq!(before, after);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn qbit_tug_of_war_uses_own_links_read_only() {
+        let (store, dir) = temp_store("tug", true);
+        let qumi = taught_qumi(&store);
+        spawn(&store, &qumi, "pip", None).unwrap();
+        // Blank sibling: honest none-yet, no invented round.
+        let ask = play_tug_of_war(&store, "pip", None).unwrap();
+        assert!(ask.contains("none yet"), "{ask}");
+        assert!(ask.contains("no ranking"), "{ask}");
+        // Teach only the sibling; its round comes from its own links.
+        for _ in 0..6 {
+            say(&store, "pip", "moon glow soft").unwrap();
+            say(&store, "pip", "moon glow bright").unwrap();
+        }
+        let before = std::fs::read(qbit_dir(&store, "pip").join(".qumi")).unwrap();
+        let ask = play_tug_of_war(&store, "pip", None).unwrap();
+        assert!(ask.contains("chunk she knows:"), "{ask}");
+        assert!(
+            ask.contains("guess: qq qbit play pip tug-of-war <chunk>"),
+            "hint must point at the sibling command: {ask}"
+        );
+        assert!(!ask.contains("guess: qq play tug-of-war"), "{ask}");
+        let reveal = play_tug_of_war(&store, "pip", Some("glow")).unwrap();
+        assert!(reveal.contains("answer:"), "{reveal}");
+        assert!(reveal.contains("guessing taught and changed nothing"), "{reveal}");
+        // Read-only: sibling brain byte-identical, Qumi untouched.
+        let after = std::fs::read(qbit_dir(&store, "pip").join(".qumi")).unwrap();
+        assert_eq!(before, after);
+        assert_eq!(store.load().unwrap().edge_weight("moon", "glow"), 0.0);
+        // Unknown sibling / disabled QBits refuse honestly.
+        assert!(play_tug_of_war(&store, "nope", None).is_err());
+        store.config_set("qbits_enabled", "false").unwrap();
+        assert!(play_tug_of_war(&store, "pip", None).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

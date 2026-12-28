@@ -503,7 +503,7 @@ fn real_main() {
             println!("  qq dream [--seed N]  FORCE only: idle association walk, logged in .quThink");
             println!("  qq nudge          FORCE only: her fragment, or honest quiet");
             println!("  qq qbit spawn <name> [--from-topic <chunk>|--blank]  sibling brain (opt-in only)");
-            println!("  qq qbit list|say <name> \"...\"|stats <name>|share <name>|export <name> [path]");
+            println!("  qq qbit list|say <name> \"...\"|stats <name>|play <name> tug-of-war [chunk]|share <name>|export <name> [path]");
             println!("                    QBits exist only if enabled in setup: qq setup --qbits");
             println!("  qq shards [recall \"...\"]  write topic shards / recall streaming them");
             println!("  qq automate list|add|run-due  tasks in .qumi-config (>=1 min)");
@@ -2038,7 +2038,7 @@ fn train_qumi(store: &store::Store, args: &[String]) {
     }
 }
 
-/// `qq qbit spawn|list|say|teach|stats|share|export` — siblings,
+/// `qq qbit spawn|list|say|teach|stats|play|share|export` — siblings,
 /// opt-in only (enabled during setup). Share is mom's explicit call.
 fn qbit_qumi(store: &store::Store, args: &[String]) {
     ensure_born(store);
@@ -2128,6 +2128,25 @@ fn qbit_qumi(store: &store::Store, args: &[String]) {
                 }
             }
         }
+        Some("play") => {
+            // Read-only sibling game: load, report, save nothing.
+            let (Some(name), Some("tug-of-war")) =
+                (pos.get(1), pos.get(2).map(|s| s.as_str()))
+            else {
+                eprintln!("usage: qq qbit play <name> tug-of-war [chunk]");
+                std::process::exit(2);
+            };
+            match qbits::play_tug_of_war(store, name, pos.get(3).map(|s| s.as_str())) {
+                Ok(round) => {
+                    println!("{SKY}tug of war?{RESET} {DIM}([facts] only, read-only — guessing teaches nothing){RESET}");
+                    print!("{round}");
+                }
+                Err(e) => {
+                    eprintln!("qbit play failed: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
         Some("share") => {
             let Some(name) = pos.get(1) else {
                 eprintln!("usage: qq qbit share <name>");
@@ -2177,7 +2196,7 @@ fn qbit_qumi(store: &store::Store, args: &[String]) {
             }
         }
         _ => {
-            eprintln!("usage: qq qbit spawn|list|say|teach|stats|share|export");
+            eprintln!("usage: qq qbit spawn|list|say|teach|stats|play|share|export");
             std::process::exit(2);
         }
     }
