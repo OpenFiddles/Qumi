@@ -1315,6 +1315,72 @@ impl Brain {
         out
     }
 
+    /// `qq play neighbor-or-not [yes|no]`: she shows two chunks she
+    /// knows; her person guesses whether they are linked neighbors
+    /// (a positive link either direction). The pair rotates
+    /// deterministically with her chunk/link counts so rounds mix
+    /// linked and unlinked pairs as she grows, and the ask leaks no
+    /// weights. Read-only: guessing teaches and changes nothing,
+    /// no line is scripted for her, and too few known chunks says
+    /// so honestly instead of inventing a pair.
+    pub fn neighbor_or_not_play(&self, guess: Option<bool>) -> String {
+        const GLUE: [&str; 16] = [
+            "is", "are", "was", "were", "the", "a", "an", "and", "or", "to", "of", "in",
+            "on", "it", "that", "this",
+        ];
+        let mut chunks: Vec<&String> = self
+            .nodes
+            .keys()
+            .filter(|c| !c.contains('+') && !self.is_valence_word(c))
+            .collect();
+        if chunks.iter().any(|c| !GLUE.contains(&c.as_str())) {
+            chunks.retain(|c| !GLUE.contains(&c.as_str()));
+        }
+        chunks.sort();
+        if chunks.len() < 2 {
+            return "  none yet \u{2014} she needs two chunks she knows first (talk with her a little, then play; no pair is invented)\n".to_string();
+        }
+        let mut pairs: Vec<(&String, &String)> = Vec::new();
+        for i in 0..chunks.len() {
+            for j in (i + 1)..chunks.len() {
+                pairs.push((chunks[i], chunks[j]));
+            }
+        }
+        let pick = (chunks.len().wrapping_mul(31).wrapping_add(self.edges.len())) % pairs.len();
+        let (a, b) = pairs[pick];
+        let ab = self.edges.get(&(a.clone(), b.clone())).copied();
+        let ba = self.edges.get(&(b.clone(), a.clone())).copied();
+        let neighbors = [ab, ba].into_iter().flatten().any(|w| w.is_finite() && w > 0.0);
+        let mut out = String::new();
+        out.push_str(&format!("  [facts] two chunks she knows: {a} / {b}\n"));
+        match guess {
+            None => {
+                out.push_str("  [facts] are they linked neighbors in her mind right now? (yes / no)\n");
+                out.push_str("  [facts] guess: qq play neighbor-or-not yes   or   qq play neighbor-or-not no\n");
+            }
+            Some(g) => {
+                for (from, to, w) in [(a, b, ab), (b, a, ba)] {
+                    match w {
+                        Some(w) if w.is_finite() => {
+                            out.push_str(&format!("  [facts] {from} -> {to}: link now {w:.2}\n"))
+                        }
+                        _ => out.push_str(&format!(
+                            "  [facts] {from} -> {to}: no positive link recorded\n"
+                        )),
+                    }
+                }
+                out.push_str(&format!(
+                    "  [facts] answer: {} \u{2014} your guess ({}) {}\n",
+                    if neighbors { "yes, neighbors" } else { "no, not neighbors" },
+                    if g { "yes" } else { "no" },
+                    if g == neighbors { "matched" } else { "did not match" }
+                ));
+                out.push_str("  [facts] guessing taught and changed nothing; yes/no while talking is how she learns.\n");
+            }
+        }
+        out
+    }
+
     /// `qq say --dry-run "..."`: preview one conversational turn on
     /// a clone of her brain and report labeled-fact differences —
     /// reply she would give, new chunks, new/changed links — while
@@ -2629,6 +2695,30 @@ mod tests {
         tied.edges.insert(("sky".into(), "blue".into()), 0.50);
         tied.edges.insert(("sky".into(), "soft".into()), 0.50);
         assert!(tied.tug_of_war_play(None).contains("none yet"));
+    }
+
+    #[test]
+    fn neighbor_or_not_play_reveals_link_facts_read_only() {
+        let mut brain = Brain::newborn(11);
+        // Seed/valence words alone are not a round: honest gap.
+        assert!(brain.neighbor_or_not_play(None).contains("none yet"));
+        for name in ["sky", "blue", "soft", "moon"] {
+            brain.nodes.insert(name.into(), Node::new(0.5, 3));
+        }
+        brain.edges.insert(("sky".into(), "blue".into()), 0.90);
+        brain.edges.insert(("moon".into(), "soft".into()), -0.40);
+        let edges_before = brain.edges.clone();
+        let ask = brain.neighbor_or_not_play(None);
+        assert!(ask.contains("two chunks she knows:"), "{ask}");
+        assert!(ask.contains("linked neighbors"), "{ask}");
+        assert!(!ask.contains("0.90"), "ask must not leak weights: {ask}");
+        // Exactly one of yes/no matches the revealed answer.
+        let yes = brain.neighbor_or_not_play(Some(true));
+        let no = brain.neighbor_or_not_play(Some(false));
+        assert!(yes.contains("answer:"), "{yes}");
+        assert_ne!(yes.contains("did not match"), no.contains("did not match"));
+        assert!(yes.contains("guessing taught and changed nothing"), "{yes}");
+        assert_eq!(brain.edges, edges_before, "guessing changed her links");
     }
 
     #[test]
