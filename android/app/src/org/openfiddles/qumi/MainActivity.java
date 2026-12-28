@@ -26,6 +26,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.File;
 import java.io.FileInputStream;
@@ -433,11 +434,69 @@ public class MainActivity extends Activity {
         t.setText("Loading her live stats…");
         t.setTextColor(fg()); t.setTextSize(15);
         messagesBox.addView(t);
+        // Hubs mini-card: her most-connected chunks as solid-Ember
+        // chips (baby sky blue text, softened orange border — no
+        // liquid glass). Read-only link facts, not favorites;
+        // tapping a chip copies the chunk name to teach around it.
+        TextView hubsHead = new TextView(this);
+        hubsHead.setText("🕸 Hub chunks — most-connected words (facts, not favorites)");
+        hubsHead.setTextSize(16); hubsHead.setTypeface(Typeface.DEFAULT_BOLD);
+        hubsHead.setTextColor(fg());
+        messagesBox.addView(hubsHead);
+        LinearLayout hubsBox = new LinearLayout(this);
+        hubsBox.setOrientation(LinearLayout.VERTICAL);
+        messagesBox.addView(hubsBox);
+        TextView hubsNote = new TextView(this);
+        hubsNote.setText("Loading hub chunks…");
+        hubsNote.setTextColor(Appearance.muted(this)); hubsNote.setTextSize(14);
+        hubsBox.addView(hubsNote);
         new Thread(() -> {
             try {
                 JSONObject s = QumiApi.getJson(this, "/api/stats");
                 StatsHistory.record(this, s);
                 runOnUiThread(() -> chart.setData(s, StatsHistory.points(this)));
+                // Hubs load separately: a hubs failure never breaks stats.
+                try {
+                    JSONArray hubs = QumiApi.getJson(this, "/api/hubs")
+                            .optJSONArray("hubs");
+                    runOnUiThread(() -> {
+                        hubsBox.removeAllViews();
+                        if (hubs == null || hubs.length() == 0) {
+                            TextView n = new TextView(this);
+                            n.setText("No hub chunks yet — teach her a few linked words and they'll show up here.");
+                            n.setTextColor(Appearance.muted(this)); n.setTextSize(14);
+                            hubsBox.addView(n);
+                            return;
+                        }
+                        for (int i = 0; i < hubs.length(); i++) {
+                            JSONObject h = hubs.optJSONObject(i);
+                            if (h == null) continue;
+                            String name = h.optString("name");
+                            TextView chip = new TextView(this);
+                            chip.setText("🕸 " + name + " · " + h.optLong("neighbors")
+                                    + " neighbors · strength " + fmt(h.optDouble("strength"))
+                                    + " · seen " + h.optLong("seen"));
+                            chip.setTextColor(0xFF2E9BE6); // baby sky blue
+                            chip.setTextSize(15);
+                            GradientDrawable chipBg = new GradientDrawable();
+                            chipBg.setColor(surface());
+                            chipBg.setCornerRadius(dp(16));
+                            chipBg.setStroke(dp(1), 0xFFF07840); // softened fiery orange
+                            chip.setBackground(chipBg);
+                            chip.setPadding(dp(12), dp(8), dp(12), dp(8));
+                            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                                    LinearLayout.LayoutParams.MATCH_PARENT,
+                                    LinearLayout.LayoutParams.WRAP_CONTENT);
+                            lp.setMargins(0, dp(4), 0, dp(4));
+                            chip.setLayoutParams(lp);
+                            chip.setOnClickListener(v -> copy(name, "Chunk copied"));
+                            hubsBox.addView(chip);
+                        }
+                    });
+                } catch (Exception hubsErr) {
+                    runOnUiThread(() -> hubsNote.setText(
+                            "Hub chunks unavailable: " + hubsErr.getMessage()));
+                }
                 StringBuilder sb = new StringBuilder();
                 sb.append(sleeping ? "🌙 Sleeping (she decided)\n" : "☀ Awake\n");
                 sb.append("Stage: ").append(s.optString("stage")).append(" · age ")

@@ -1027,6 +1027,21 @@ pub fn handle_request(
                 format!("{{\"doctor\":\"{}\"}}", json_escape(&lines.join("\n"))),
             )
         }
+        ("GET", "/api/hubs") => {
+            // Read-only hub-chunk facts for the Android Live card:
+            // her most-connected chunks (neighbors/strength/seen),
+            // capped at 8. Same token gate as every /api route.
+            // A hub is a link fact, not a favorite; reading teaches,
+            // links, and prunes nothing.
+            let guard = state.inner.lock().unwrap();
+            let items: Vec<String> = guard.brain.hub_chunks(8).iter()
+                .map(|(name, neighbors, strength, seen, _importance)| format!(
+                    "{{\"name\":\"{}\",\"neighbors\":{},\"strength\":{:.4},\"seen\":{}}}",
+                    json_escape(name), neighbors, strength, seen))
+                .collect();
+            (200, "application/json",
+             format!("{{\"hubs\":[{}]}}", items.join(",")))
+        }
         ("POST", "/api/say") => {
             let text = match parse_json_text(body) {
                 Some(t) => t,
@@ -1850,6 +1865,30 @@ mod tests {
         assert!(body.contains("link check:"), "{body}");
         assert!(body.contains("QBits:"), "{body}");
         assert!(!body.contains(&dir.display().to_string()), "{body}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hubs_endpoint_reports_most_connected_read_only() {
+        let (state, dir) = temp_state("hubs", None);
+        // Newborn: seeds are not hubs, honest empty list.
+        let (status, ctype, body) = handle_request("GET", "/api/hubs", None, b"", &state);
+        assert_eq!(status, 200);
+        assert_eq!(ctype, "application/json");
+        assert_eq!(body, "{\"hubs\":[]}", "{body}");
+        say(&state, "blue sky bright");
+        say(&state, "blue cloud soft");
+        let (_, _, before) = handle_request("GET", "/api/stats", None, b"", &state);
+        let (status, _, body) = handle_request("GET", "/api/hubs", None, b"", &state);
+        assert_eq!(status, 200);
+        assert!(body.contains("\"name\":\"blue\""), "{body}");
+        assert!(body.contains("\"neighbors\":"), "{body}");
+        assert!(body.contains("\"strength\":"), "{body}");
+        assert!(body.contains("\"seen\":"), "{body}");
+        assert!(!body.contains(&dir.display().to_string()), "{body}");
+        // Read-only: stats identical after reading hubs.
+        let (_, _, after) = handle_request("GET", "/api/stats", None, b"", &state);
+        assert_eq!(before, after, "reading hubs changed her state");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
