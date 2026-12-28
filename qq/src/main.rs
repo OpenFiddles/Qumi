@@ -192,6 +192,7 @@ fn real_main() {
             if let Some(warning) = agent::brain_size_warning(&store) {
                 println!("  {warning}");
             }
+            println!("  {}", brain.memory_estimate_line());
         }
         "say" => {
             ensure_born(&store);

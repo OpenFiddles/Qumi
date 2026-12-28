@@ -668,6 +668,59 @@ impl Brain {
         out.into_iter().take(12).map(|(name, _)| name).collect()
     }
 
+    /// Rough in-RAM footprint estimate, for `qq stats` on cheap
+    /// phones: (working-memory bytes, whole loaded-brain bytes).
+    /// This is an ESTIMATE from string payloads plus a flat
+    /// per-entry hash overhead — not a measured RSS, and it says
+    /// so wherever it is shown. Read-only; suggests her own
+    /// sleep/consolidate over a soft budget, never auto-prunes.
+    pub fn memory_estimate(&self) -> (usize, usize) {
+        const ENTRY: usize = 48; // approx hash entry + allocation slack
+        let strs = |items: &Vec<String>| -> usize {
+            items.iter().map(|t| t.len() + 24).sum()
+        };
+        let working = strs(&self.body.working_memory);
+        let mut loaded = working;
+        loaded += self.nodes.iter().map(|(k, _)| k.len() + ENTRY + 32).sum::<usize>();
+        loaded += self.edges.iter().map(|((a, b), _)| a.len() + b.len() + ENTRY + 8).sum::<usize>();
+        loaded += self.transitions.iter()
+            .map(|((a, b, c), _)| a.len() + b.len() + c.len() + ENTRY + 8).sum::<usize>();
+        loaded += self.pair_counts.iter()
+            .map(|((a, b), _)| a.len() + b.len() + ENTRY + 8).sum::<usize>();
+        loaded += self.compounds.iter()
+            .map(|(k, (a, b))| k.len() + a.len() + b.len() + ENTRY).sum::<usize>();
+        loaded += self.valence.iter().map(|(k, _)| k.len() + ENTRY + 4).sum::<usize>();
+        loaded += self.episodes.iter()
+            .map(|e| e.source.len() + strs(&e.chunks) + ENTRY).sum::<usize>();
+        loaded += self.dream_log.iter().map(|d| strs(d)).sum::<usize>();
+        loaded += self.reasoning_log.iter().map(|d| strs(d)).sum::<usize>();
+        loaded += strs(&self.eval_log) + strs(&self.sources)
+            + strs(&self.last_prompt) + strs(&self.last_path)
+            + strs(&self.last_sequence) + strs(&self.last_think);
+        (working, loaded)
+    }
+
+    /// One plain-words stats line from memory_estimate().
+    pub fn memory_estimate_line(&self) -> String {
+        self.memory_estimate_line_with_budget(32 * 1024 * 1024)
+    }
+
+    fn memory_estimate_line_with_budget(&self, budget: usize) -> String {
+        let (working, loaded) = self.memory_estimate();
+        let kib = |n: usize| n as f64 / 1024.0;
+        if loaded > budget {
+            format!(
+                "memory est.  : ~{:.1} KiB loaded (~{:.1} KiB working, {} active chunks) — over the {} MiB soft budget for little phones; her own sleep/consolidate may help, nothing auto-pruned (estimate, not measured)",
+                kib(loaded), kib(working), self.body.working_memory.len(),
+                budget / (1024 * 1024))
+        } else {
+            format!(
+                "memory est.  : ~{:.1} KiB loaded (~{:.1} KiB working, {} active chunks), within the {} MiB soft budget for little phones (estimate, not measured)",
+                kib(loaded), kib(working), self.body.working_memory.len(),
+                budget / (1024 * 1024))
+        }
+    }
+
     /// Coldest known chunks, sleepiest first: (name, age_days,
     /// importance, seen, retention). Read-only facts for
     /// `qq chunks --sleepy` so favorites can be retaught before
@@ -1936,6 +1989,29 @@ mod tests {
         // Limit honored; reading changed nothing.
         assert_eq!(brain.sleepy_chunks(now, 1).len(), 1);
         assert_eq!(brain.nodes.len(), before);
+    }
+
+    #[test]
+    fn memory_estimate_grows_honest_and_read_only() {
+        let mut brain = Brain::newborn(11);
+        let (w0, l0) = brain.memory_estimate();
+        assert!(l0 > 0 && w0 <= l0, "{w0} {l0}");
+        assert!(brain.memory_estimate_line().contains("within the 32 MiB soft budget"));
+        assert!(brain.memory_estimate_line().contains("estimate, not measured"));
+        // Over a tiny test budget: suggests her own sleep, never prunes.
+        let over = brain.memory_estimate_line_with_budget(1);
+        assert!(over.contains("over the 0 MiB soft budget"), "{over}");
+        assert!(over.contains("nothing auto-pruned"), "{over}");
+        for i in 0..50 {
+            brain.nodes.insert(format!("chunk-{i}"), Node::new(0.5, 1));
+            brain.edges.insert((format!("chunk-{i}"), "sky".into()), 0.5);
+        }
+        brain.body.working_memory.push("sky".into());
+        let (w1, l1) = brain.memory_estimate();
+        assert!(l1 > l0 && w1 > w0, "{w1} {l1}");
+        // Reading changed nothing.
+        assert_eq!(brain.nodes.len(), SEED.len() + 50);
+        assert_eq!(brain.edges.len(), 50);
     }
 
     #[test]
