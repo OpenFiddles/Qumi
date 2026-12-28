@@ -15,7 +15,7 @@ pub const COMMANDS: &[&str] = &[
     "eval", "export", "flairiumos", "help", "icon", "import", "learn-code",
     "learn-files", "learn-repo", "media", "memory", "model", "nudge", "pc", "play",
     "qbit", "say", "scrape-internet", "see", "serve", "sessions", "setup",
-    "shards", "sleep", "stats", "sync", "talk", "termux-setup",
+    "shards", "sizes", "sleep", "stats", "sync", "talk", "termux-setup",
     "think-train", "tool", "tools", "train", "version", "voice", "why", "work",
 ];
 

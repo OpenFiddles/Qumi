@@ -583,6 +583,78 @@ pub fn brain_size_warning(store: &Store) -> Option<String> {
     }
 }
 
+/// `qq sizes` — read-only storage facts by kind, counts only: brain
+/// files, diary, exports/backups, QBits, sideloaded models, and
+/// everything else. No file paths, no chunk names, no QBit names —
+/// safe to paste or show in the app. Symlinks are counted, never
+/// followed. Nothing is deleted, moved, or pruned; trimming stays
+/// Alyshia's explicit choice (export a .neurons backup first).
+pub fn sizes(store: &Store) -> String {
+    // (label, file count, bytes)
+    let mut kinds: [(&str, u64, u64); 6] = [
+        ("brain files", 0, 0),
+        ("diary", 0, 0),
+        ("exports + backups", 0, 0),
+        ("QBits (own homes)", 0, 0),
+        ("models", 0, 0),
+        ("everything else", 0, 0),
+    ];
+    let mut stack = vec![store.dir.clone()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+            if meta.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let rel = path.strip_prefix(&store.dir).unwrap_or(&path);
+            let parts: Vec<String> = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().to_string())
+                .collect();
+            let first = parts.first().map(|s| s.as_str()).unwrap_or("");
+            let idx = if parts.len() == 1 && crate::neurons::HER_FILES.contains(&first) {
+                0
+            } else if parts.len() == 1 && first == "diary.txt" {
+                1
+            } else if first.starts_with("backup-")
+                || (parts.len() == 1 && first.ends_with(".neurons"))
+            {
+                2
+            } else if first == "qbits" {
+                3
+            } else if first == "qq.agent" && parts.get(1).map(|s| s.as_str()) == Some("models") {
+                4
+            } else {
+                5
+            };
+            kinds[idx].1 += 1;
+            kinds[idx].2 += meta.len();
+        }
+    }
+    let human = |bytes: u64| -> String {
+        if bytes >= 1_048_576 {
+            format!("{:.2} MB", bytes as f64 / 1_048_576.0)
+        } else if bytes >= 1024 {
+            format!("{:.1} KB", bytes as f64 / 1024.0)
+        } else {
+            format!("{bytes} B")
+        }
+    };
+    let (files, bytes) = kinds.iter().fold((0u64, 0u64), |(f, b), k| (f + k.1, b + k.2));
+    let mut out = String::from("[facts] her home by kind (counts only, read-only — nothing deleted)\n");
+    for (label, count, size) in kinds {
+        out.push_str(&format!("  {label}: {count} file(s) · {} ({size} bytes)\n", human(size)));
+    }
+    out.push_str(&format!(
+        "  total: {files} file(s) · {} ({bytes} bytes)\n  trimming is your explicit choice — export a .neurons backup first\n",
+        human(bytes)
+    ));
+    out
+}
+
 /// Paths under her home that group/other can read or write (unix mode
 /// bits 0o077). Read-only: doctor reports, Alyshia chooses any fix —
 /// qq never chmods her brain files silently. Symlinks are not
@@ -960,6 +1032,33 @@ mod tests {
         assert!(report.contains("honestly refused"));
         assert!(q_icon(false).contains('●'));
         assert!(q_icon(true).contains("\x1b["));
+    }
+
+    #[test]
+    fn sizes_counts_only_by_kind_read_only() {
+        let store = temp_store("sizes");
+        std::fs::write(store.dir.join("diary.txt"), "dear diary\n").unwrap();
+        std::fs::write(store.dir.join("keep.neurons"), "export-bytes").unwrap();
+        std::fs::create_dir_all(store.dir.join("backup-123")).unwrap();
+        std::fs::write(store.dir.join("backup-123/.quPhonics"), "old").unwrap();
+        std::fs::create_dir_all(store.dir.join("qbits/pip")).unwrap();
+        std::fs::write(store.dir.join("qbits/pip/.quPhonics"), "pip-chunk").unwrap();
+        std::fs::create_dir_all(store.dir.join("qq.agent/models")).unwrap();
+        std::fs::write(store.dir.join("qq.agent/models/tiny.gguf"), "weights").unwrap();
+        let before = dir_size_bytes(&store.dir);
+        let out = sizes(&store);
+        assert!(out.contains("brain files:"), "{out}");
+        assert!(out.contains("diary: 1 file(s)"), "{out}");
+        assert!(out.contains("exports + backups: 2 file(s)"), "{out}");
+        assert!(out.contains("QBits (own homes): 1 file(s)"), "{out}");
+        assert!(out.contains("models: 1 file(s)"), "{out}");
+        assert!(out.contains("total:"), "{out}");
+        // Counts only: no paths, no file/QBit names leak.
+        assert!(!out.contains(&store.dir.display().to_string()), "{out}");
+        assert!(!out.contains("pip"), "{out}");
+        assert!(!out.contains("keep.neurons"), "{out}");
+        // Read-only: reporting changed nothing on disk.
+        assert_eq!(dir_size_bytes(&store.dir), before);
     }
 
     #[test]

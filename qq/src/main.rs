@@ -468,6 +468,10 @@ fn real_main() {
             }
         }
         "body" => body_qumi(&store, &args),
+        "sizes" => {
+            // Read-only counts by kind; births/loads/saves nothing.
+            print!("{SKY}qq sizes{RESET} {DIM}([facts] only, no paths or names){RESET}\n{}", agent::sizes(&store));
+        }
         "doctor" => {
             ensure_born(&store);
             let _ = agent::ensure_agent_layout(&store);
@@ -571,6 +575,7 @@ fn real_main() {
             println!("  qq sync export [path]  export .neurons with sync metadata (device/version/episodes)");
             println!("  qq sync import <file.neurons> --merge|--replace  conflict-safe sync (backup first)");
             println!("  qq doctor         health checks: layout, datasets, RAM, brain size");
+            println!("  qq sizes          storage by kind (brain/diary/exports/QBits/models), counts only, read-only");
             println!("  qq datasets [yn|english|math|conversation|all]  teach tiny-database data files (qq.agent/knowledge/, provenance README)");
             println!("  qq model list|pull <owner/name> [file.gguf] [--compress]|add <file.gguf> [--compress]");
             println!("  qq model check <file.gguf> [--context N] [--ram-gb N] [--free-gb N]  verdict Ok/Tight/TooMuch, no inference");
