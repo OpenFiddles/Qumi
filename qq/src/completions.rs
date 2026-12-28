@@ -10,7 +10,7 @@
 /// itself. Keep in sync with the match in main.rs; the test below
 /// guards duplicates and the newest commands.
 pub const COMMANDS: &[&str] = &[
-    "ask-tool", "automate", "bake-train", "body", "chunks", "completions",
+    "ask-tool", "automate", "bake-train", "body", "check-links", "chunks", "completions",
     "config", "create", "daemon", "datasets", "diary", "doctor", "dream",
     "eval", "export", "flairiumos", "help", "icon", "import", "learn-code",
     "learn-files", "learn-repo", "media", "memory", "model", "nudge", "pc", "play",

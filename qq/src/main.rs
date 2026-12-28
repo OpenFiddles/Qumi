@@ -376,6 +376,18 @@ fn real_main() {
                 println!("       qq chunks --neighbors <word> [--limit N]  strongest links of one chunk, read-only");
             }
         }
+        "check-links" => {
+            // Read-only integrity peek: never births, repairs,
+            // prunes, teaches, or saves anything.
+            if !store.is_born() {
+                println!("{SKY}Qumi link check{RESET} {DIM}([facts] read-only — nothing repaired or pruned){RESET}");
+                println!("  none yet — she is not born here yet (qq setup)");
+            } else {
+                let brain = store.load().expect("load Qumi");
+                println!("{SKY}Qumi link check{RESET} {DIM}([facts] read-only — nothing repaired or pruned){RESET}");
+                print!("{}", brain.check_links().render());
+            }
+        }
         "why" => {
             // Read-only: load, report, save nothing.
             let brain = load_brain(&store);
@@ -529,6 +541,7 @@ fn real_main() {
             println!("  qq chunks --newest [--limit N]  freshest chunks, read-only (most recently seen first; seen 1x = fresh)");
             println!("  qq chunks --lonely [--limit N]  known chunks with no links yet, read-only (teach one beside a friend)");
             println!("  qq chunks --neighbors <word> [--limit N]  strongest links of one chunk, read-only");
+            println!("  qq check-links    read-only link-integrity counts (dangling/non-finite/self-loops; nothing repaired or pruned)");
             println!("  qq why --last     labeled facts behind her last reply, read-only (weakest link flagged)");
             println!("  qq play echo-or-new [echo|new]  guess echo babble vs generated last reply, read-only");
             println!("  qq play question-word [who|what|where|when]  guess her strongest question-word link to a chunk she knows, read-only");

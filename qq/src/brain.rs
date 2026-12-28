@@ -142,6 +142,50 @@ pub struct DecisionRecord {
     pub episodes_since_sleep: u64,
 }
 
+/// Plain-count result of `Brain::check_links` (read-only).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LinkCheckReport {
+    pub chunks: usize,
+    pub links: usize,
+    pub transitions: usize,
+    pub dangling_links: usize,
+    pub non_finite_links: usize,
+    pub self_loops: usize,
+    pub dangling_transitions: usize,
+    pub non_finite_transitions: usize,
+    pub non_finite_chunks: usize,
+    pub chunks_without_timestamp: usize,
+    /// A few examples, sorted and capped — never the whole list.
+    pub examples: Vec<String>,
+}
+
+impl LinkCheckReport {
+    /// Damage-shaped findings only; a missing timestamp on an
+    /// older brain is information, not damage.
+    pub fn problems(&self) -> usize {
+        self.dangling_links + self.non_finite_links + self.self_loops
+            + self.dangling_transitions + self.non_finite_transitions
+            + self.non_finite_chunks
+    }
+    pub fn render(&self) -> String {
+        let mut out = format!(
+            "  chunks (memories, seeds left out): {}\n  links: {} · transitions: {}\n  dangling links: {} · non-finite links: {} · self-loops: {}\n  dangling transitions: {} · non-finite transitions: {}\n  non-finite chunks: {} · chunks without a last-seen time: {} (older brains: information, not damage)\n",
+            self.chunks, self.links, self.transitions,
+            self.dangling_links, self.non_finite_links, self.self_loops,
+            self.dangling_transitions, self.non_finite_transitions,
+            self.non_finite_chunks, self.chunks_without_timestamp,
+        );
+        if self.problems() == 0 {
+            out.push_str("  links look tidy — nothing repaired or pruned, this only looked\n");
+        } else {
+            out.push_str("  examples (capped):\n");
+            for e in &self.examples { out.push_str(&format!("    - {e}\n")); }
+            out.push_str("  nothing repaired or pruned — fixes stay your explicit choice\n");
+        }
+        out
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Brain {
     pub nodes: HashMap<String, Node>,
@@ -810,6 +854,64 @@ impl Brain {
             .then_with(|| a.0.cmp(&b.0)));
         out.truncate(limit);
         out
+    }
+
+    /// Read-only link-integrity facts for `qq check-links`:
+    /// plain counts (plus a few capped examples) for dangling
+    /// links, non-finite weights, self-loops, and memory chunks
+    /// with no recorded last-seen time. Nothing is repaired,
+    /// pruned, or re-taught here — fixes stay explicit actions
+    /// Alyshia chooses; a missing timestamp is information
+    /// (older brains), not damage. Valence seeds are not
+    /// memories, so they are left out of the chunk counts.
+    pub fn check_links(&self) -> LinkCheckReport {
+        let mut report = LinkCheckReport {
+            chunks: self.nodes.keys().filter(|n| !self.is_valence_word(n)).count(),
+            links: self.edges.len(),
+            transitions: self.transitions.len(),
+            ..Default::default()
+        };
+        for (name, node) in &self.nodes {
+            if self.is_valence_word(name) { continue; }
+            if node.last_seen_unix == 0 {
+                report.chunks_without_timestamp += 1;
+            }
+            if !node.interest.is_finite() || !node.importance.is_finite() {
+                report.non_finite_chunks += 1;
+                report.examples.push(format!("chunk {name}: non-finite interest/importance"));
+            }
+        }
+        for ((from, to), w) in &self.edges {
+            if from == to {
+                report.self_loops += 1;
+                report.examples.push(format!("{from} -> {to}: self-loop"));
+            }
+            if !w.is_finite() {
+                report.non_finite_links += 1;
+                report.examples.push(format!("{from} -> {to}: non-finite weight"));
+            }
+            for end in [from, to] {
+                if !self.nodes.contains_key(end) && !self.is_valence_word(end) {
+                    report.dangling_links += 1;
+                    report.examples.push(format!("{from} -> {to}: missing chunk {end}"));
+                    break;
+                }
+            }
+        }
+        for ((a, b, c), w) in &self.transitions {
+            if !w.is_finite() {
+                report.non_finite_transitions += 1;
+                report.examples.push(format!("{a} {b} -> {c}: non-finite transition weight"));
+            }
+            if [a, b, c].iter().any(|end| !self.nodes.contains_key(*end) && !self.is_valence_word(end)) {
+                report.dangling_transitions += 1;
+                report.examples.push(format!("{a} {b} -> {c}: missing chunk"));
+            }
+        }
+        report.examples.sort();
+        report.examples.dedup();
+        report.examples.truncate(5);
+        report
     }
 
     /// Strongest linked neighbors of one chunk, for
@@ -2309,6 +2411,34 @@ mod tests {
         assert!(Brain::newborn(11).lonely_chunks(10).is_empty(), "seeds are not lonely memories");
         assert_eq!(brain.nodes.len(), nodes, "reading changed nothing");
         assert_eq!(brain.edges.len(), edges);
+    }
+
+    #[test]
+    fn check_links_counts_problems_read_only() {
+        let mut brain = Brain::newborn(11);
+        let mut sky = Node::new(0.5, 3); sky.last_seen_unix = 1_800_000_000;
+        brain.nodes.insert("sky".into(), sky);
+        brain.nodes.insert("old".into(), Node::new(0.5, 1)); // no timestamp: info, not damage
+        let mut bad = Node::new(f32::NAN, 1); bad.last_seen_unix = 1_800_000_000;
+        brain.nodes.insert("wobblynum".into(), bad);
+        brain.edges.insert(("sky".into(), "old".into()), 0.9);
+        brain.edges.insert(("sky".into(), "ghost".into()), 0.5); // dangling
+        brain.edges.insert(("sky".into(), "sky".into()), 1.0); // self-loop
+        brain.edges.insert(("old".into(), "sky".into()), f32::INFINITY);
+        brain.transitions.insert(("sky".into(), "old".into(), "ghost".into()), 0.5);
+        let (nodes, edges) = (brain.nodes.len(), brain.edges.len());
+        let r = brain.check_links();
+        assert_eq!(r.chunks, 3, "valence seeds left out: {r:?}");
+        assert_eq!(r.dangling_links, 1); assert_eq!(r.self_loops, 1);
+        assert_eq!(r.non_finite_links, 1); assert_eq!(r.dangling_transitions, 1);
+        assert_eq!(r.non_finite_chunks, 1); assert_eq!(r.chunks_without_timestamp, 1);
+        assert_eq!(r.problems(), 5);
+        assert!(r.render().contains("nothing repaired or pruned"));
+        assert!(r.examples.len() <= 5);
+        assert_eq!((brain.nodes.len(), brain.edges.len()), (nodes, edges), "reading changed nothing");
+        let tidy = Brain::newborn(11).check_links();
+        assert_eq!(tidy.problems(), 0);
+        assert!(tidy.render().contains("links look tidy"), "{}", tidy.render());
     }
 
     #[test]
