@@ -319,6 +319,20 @@ fn real_main() {
                 for (name, age_days, importance, seen, retention) in sleepy {
                     println!("  {name} · last seen {age_days:.1}d ago · importance {importance:.2} · seen {seen}x · retention {retention:.2}");
                 }
+            } else if args.iter().any(|a| a == "--newest") {
+                let limit = args.windows(2)
+                    .find(|w| w[0] == "--limit")
+                    .and_then(|w| w[1].parse::<usize>().ok())
+                    .unwrap_or(12).clamp(1, 100);
+                let newest = brain.newest_chunks(life::now_unix(), limit);
+                println!("{SKY}Qumi's freshest chunks{RESET} {DIM}([facts] most recently seen first, read-only — reteach fresh ones while they stick, nothing changed){RESET}");
+                if newest.is_empty() {
+                    println!("  none yet — no chunk has a recorded last-seen time");
+                }
+                for (name, age_days, seen, importance) in newest {
+                    let fresh = if seen <= 1 { " · fresh!" } else { "" };
+                    println!("  {name} · last seen {age_days:.2}d ago · seen {seen}x · importance {importance:.2}{fresh}");
+                }
             } else if let Some(word) = args.windows(2)
                 .find(|w| w[0] == "--neighbors")
                 .map(|w| w[1].clone())
@@ -344,6 +358,7 @@ fn real_main() {
                 }
             } else {
                 println!("usage: qq chunks --sleepy [--limit N]  coldest chunks, read-only");
+                println!("       qq chunks --newest [--limit N]  freshest chunks, read-only");
                 println!("       qq chunks --neighbors <word> [--limit N]  strongest links of one chunk, read-only");
             }
         }
@@ -491,6 +506,7 @@ fn real_main() {
             println!("  qq body [status|heal|immune]  her body systems (functional analogies)");
             println!("  qq diary [--firsts|--confidence|--wobbly|--openers|--sleep] her diary from her own state (facts vs her fragments; --firsts = read-only milestones, --confidence = read-only reply-confidence facts, --wobbly [--limit N] = weakest links, --openers [--limit N] = first episode each UTC day, --sleep = last consolidation receipt, all read-only)");
             println!("  qq chunks --sleepy [--limit N]  coldest chunks, read-only (reteach favorites; never auto-pruned)");
+            println!("  qq chunks --newest [--limit N]  freshest chunks, read-only (most recently seen first; seen 1x = fresh)");
             println!("  qq chunks --neighbors <word> [--limit N]  strongest links of one chunk, read-only");
             println!("  qq why --last     labeled facts behind her last reply, read-only (weakest link flagged)");
             println!("  qq play echo-or-new [echo|new]  guess echo babble vs generated last reply, read-only");

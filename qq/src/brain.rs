@@ -758,6 +758,31 @@ impl Brain {
         out
     }
 
+    /// Freshest known chunks, most recently seen first:
+    /// (name, age_days, seen, importance). Read-only facts for
+    /// `qq chunks --newest` so what just landed can be spotted
+    /// and retaught while it is fresh (a low seen count marks a
+    /// truly new chunk). Honest limit: only last-seen time is
+    /// recorded, so this is "most recently seen", not a claimed
+    /// first-learned date. Valence seeds and chunks with no
+    /// recorded last-seen time are left out, never guessed.
+    pub fn newest_chunks(&self, now_unix: u64, limit: usize) -> Vec<(String, f32, u64, f32)> {
+        let mut out: Vec<(String, u64, u64, f32)> = Vec::new();
+        for (name, node) in &self.nodes {
+            if self.is_valence_word(name) || node.last_seen_unix == 0 {
+                continue;
+            }
+            out.push((name.clone(), node.last_seen_unix, node.seen, node.importance));
+        }
+        out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        out.truncate(limit);
+        out.into_iter()
+            .map(|(name, last, seen, importance)| {
+                (name, now_unix.saturating_sub(last) as f32 / 86400.0, seen, importance)
+            })
+            .collect()
+    }
+
     /// Strongest linked neighbors of one chunk, for
     /// `qq chunks --neighbors <word>`: (neighbor, weight
     /// word->neighbor, weight neighbor->word), strongest link
@@ -2107,6 +2132,30 @@ mod tests {
         // Limit honored; reading changed nothing.
         assert_eq!(brain.sleepy_chunks(now, 1).len(), 1);
         assert_eq!(brain.nodes.len(), before);
+    }
+
+    #[test]
+    fn newest_chunks_freshest_first_read_only() {
+        let mut brain = Brain::newborn(11);
+        let now = 1_800_000_000u64;
+        let day = 86400u64;
+        let mut fresh = Node::new(0.5, 1);
+        fresh.last_seen_unix = now - 3600;
+        brain.nodes.insert("zebra".into(), fresh);
+        let mut older = Node::new(0.9, 25);
+        older.last_seen_unix = now - 5 * day;
+        brain.nodes.insert("apple".into(), older);
+        // No recorded last-seen: honestly left out, not guessed.
+        brain.nodes.insert("mystery".into(), Node::new(0.1, 3));
+        let before = brain.nodes.len();
+        let newest = brain.newest_chunks(now, 10);
+        assert_eq!(newest.len(), 2, "{newest:?}");
+        assert_eq!(newest[0].0, "zebra");
+        assert_eq!(newest[0].2, 1, "low seen count marks a fresh chunk");
+        assert!(newest[0].1 < newest[1].1, "{newest:?}");
+        assert!((newest[1].1 - 5.0).abs() < 0.01);
+        assert_eq!(brain.newest_chunks(now, 1).len(), 1);
+        assert_eq!(brain.nodes.len(), before, "reading changed nothing");
     }
 
     #[test]

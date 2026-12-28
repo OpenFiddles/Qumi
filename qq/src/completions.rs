@@ -25,7 +25,7 @@ fn flags_for(cmd: &str) -> &'static [&'static str] {
         "setup" => &["--qbits", "--datasets"],
         "say" => &["--dry-run", "--think", "--stream"],
         "diary" => &["--firsts", "--confidence", "--wobbly", "--openers", "--sleep", "--limit"],
-        "chunks" => &["--sleepy", "--neighbors", "--limit"],
+        "chunks" => &["--sleepy", "--newest", "--neighbors", "--limit"],
         "why" => &["--last"],
         "play" => &["echo-or-new", "echo", "new", "question-word", "who", "what", "where", "when"],
         "import" => &["--preview", "--force"],
@@ -136,7 +136,7 @@ mod tests {
         }
         // Flags main.rs really reads for these commands.
         for flag in ["--dry-run", "--firsts", "--wobbly", "--sleepy",
-                     "--neighbors", "--last", "--preview", "--qbits", "--facts"] {
+                     "--neighbors", "--newest", "--last", "--preview", "--qbits", "--facts"] {
             assert!(s.contains(flag), "bash script missing {flag}");
         }
     }
