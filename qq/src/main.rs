@@ -404,9 +404,15 @@ fn real_main() {
                 (Some("question-word"), Some(w @ ("who" | "what" | "where" | "when"))) => {
                     print!("{}", brain.question_word_play(Some(w)))
                 }
+                (Some("tug-of-war"), None) => {
+                    println!("{SKY}tug of war?{RESET} {DIM}([facts] only, read-only — guessing teaches nothing){RESET}");
+                    print!("{}", brain.tug_of_war_play(None));
+                }
+                (Some("tug-of-war"), Some(w)) => print!("{}", brain.tug_of_war_play(Some(w))),
                 _ => {
                     println!("usage: qq play echo-or-new [echo|new]  guess whether her last reply was echo babble or generated, read-only");
                     println!("       qq play question-word [who|what|where|when]  guess her strongest question-word link, read-only");
+                    println!("       qq play tug-of-war [chunk]  guess which of two continuations she links more strongly, read-only");
                 }
             }
         }
@@ -526,6 +532,7 @@ fn real_main() {
             println!("  qq why --last     labeled facts behind her last reply, read-only (weakest link flagged)");
             println!("  qq play echo-or-new [echo|new]  guess echo babble vs generated last reply, read-only");
             println!("  qq play question-word [who|what|where|when]  guess her strongest question-word link to a chunk she knows, read-only");
+            println!("  qq play tug-of-war [chunk]  guess which of two continuations she links more strongly, read-only");
             println!("  qq eval           growth test on a sandbox copy (never pollutes her memory)");
             println!("  qq learn-repo <path>  learn code+docs patterns from a local repo (capped, .git skipped)");
             println!("  qq ask-tool <name> \"...\"  ask a registered tool (Buffy/ChatGPT entry), learn from answer");

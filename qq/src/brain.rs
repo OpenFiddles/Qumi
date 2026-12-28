@@ -1110,6 +1110,103 @@ impl Brain {
         out
     }
 
+    /// `qq play tug-of-war [guess]`: a tiny game over two competing
+    /// continuations she already knows. She shows one chunk and two
+    /// chunks it links to; her person guesses which link is stronger
+    /// right now. The closest honest contest wins (smallest positive
+    /// gap), candidates are shown alphabetically so order leaks
+    /// nothing, and an exact tie is never dressed up as an answer.
+    /// Read-only: guessing teaches and changes nothing.
+    pub fn tug_of_war_play(&self, guess: Option<&str>) -> String {
+        let mut by_source: std::collections::BTreeMap<String, Vec<(String, f32)>> =
+            std::collections::BTreeMap::new();
+        for ((from, to), weight) in &self.edges {
+            if !weight.is_finite()
+                || *weight <= 0.0
+                || from == to
+                || from.contains('+')
+                || to.contains('+')
+                || self.is_valence_word(from)
+                || self.is_valence_word(to)
+            {
+                continue;
+            }
+            by_source
+                .entry(from.clone())
+                .or_default()
+                .push((to.clone(), *weight));
+        }
+        const GLUE: [&str; 16] = [
+            "is", "are", "was", "were", "the", "a", "an", "and", "or", "to", "of", "in",
+            "on", "it", "that", "this",
+        ];
+        if by_source.keys().any(|t| !GLUE.contains(&t.as_str())) {
+            by_source.retain(|t, _| !GLUE.contains(&t.as_str()));
+        }
+        // Closest contest first (smallest gap between the top two),
+        // then the stronger top link, then alphabetical source.
+        let mut best: Option<(String, Vec<(String, f32)>)> = None;
+        for (source, mut options) in by_source {
+            if options.len() < 2 {
+                continue;
+            }
+            options.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+            options.truncate(2);
+            if options[0].1 - options[1].1 <= f32::EPSILON {
+                continue; // an exact tie has no honest winner
+            }
+            let better = match &best {
+                None => true,
+                Some((cur_source, cur)) => {
+                    let gap = options[0].1 - options[1].1;
+                    let cur_gap = cur[0].1 - cur[1].1;
+                    gap < cur_gap
+                        || (gap == cur_gap
+                            && (options[0].1 > cur[0].1
+                                || (options[0].1 == cur[0].1 && source < *cur_source)))
+                }
+            };
+            if better {
+                best = Some((source, options));
+            }
+        }
+        let Some((source, options)) = best else {
+            return "  none yet — she needs one chunk with two different positive links to other chunks she knows (talk with her a little, then play; no answer is invented)\n".to_string();
+        };
+        let mut shown: Vec<&str> = options.iter().map(|(w, _)| w.as_str()).collect();
+        shown.sort_unstable();
+        let mut out = String::new();
+        out.push_str(&format!("  [facts] chunk she knows: {source}\n"));
+        match guess {
+            None => {
+                out.push_str(&format!(
+                    "  [facts] which does she link to more strongly right now? ({})\n",
+                    shown.join(" / ")
+                ));
+                out.push_str("  [facts] guess: qq play tug-of-war <chunk>\n");
+            }
+            Some(g) => {
+                for (word, strength) in &options {
+                    out.push_str(&format!(
+                        "  [facts] {source} -> {word}: link now {strength:.2}\n"
+                    ));
+                }
+                if !options.iter().any(|(w, _)| w == g) {
+                    out.push_str(&format!(
+                        "  [facts] {g} was not one of the two chunks in this round\n"
+                    ));
+                }
+                let answer = options[0].0.as_str();
+                out.push_str(&format!(
+                    "  [facts] answer: {answer} — your guess ({g}) {}\n",
+                    if g == answer { "matched" } else { "did not match" }
+                ));
+                out.push_str("  [facts] guessing taught and changed nothing; yes/no while talking is how she learns.\n");
+            }
+        }
+        out
+    }
+
     /// `qq say --dry-run "..."`: preview one conversational turn on
     /// a clone of her brain and report labeled-fact differences —
     /// reply she would give, new chunks, new/changed links — while
@@ -2358,6 +2455,44 @@ mod tests {
         // Guessing taught and changed nothing.
         assert_eq!(brain.edges.len(), edges_before);
         assert_eq!(brain.edges[&("blue".to_string(), "what".to_string())], 0.90);
+    }
+
+    #[test]
+    fn tug_of_war_closest_contest_and_read_only() {
+        let mut brain = Brain::newborn(11);
+        assert!(brain.tug_of_war_play(None).contains("none yet"));
+        for name in ["sky", "blue", "soft", "moon", "glow", "is"] {
+            brain.nodes.insert(name.into(), Node::new(0.5, 3));
+        }
+        // A wide contest and a glue-source contest both lose to the
+        // closest meaning-chunk contest (sky: blue 0.90 vs soft 0.80).
+        brain.edges.insert(("moon".into(), "glow".into()), 2.00);
+        brain.edges.insert(("moon".into(), "blue".into()), 0.10);
+        brain.edges.insert(("is".into(), "blue".into()), 1.00);
+        brain.edges.insert(("is".into(), "soft".into()), 0.99);
+        brain.edges.insert(("sky".into(), "soft".into()), 0.80);
+        brain.edges.insert(("sky".into(), "blue".into()), 0.90);
+        // Negative, self, and valence links never enter a round.
+        brain.edges.insert(("sky".into(), "moon".into()), -1.00);
+        brain.edges.insert(("sky".into(), "sky".into()), 5.00);
+        let edges_before = brain.edges.clone();
+        let ask = brain.tug_of_war_play(None);
+        assert!(ask.contains("chunk she knows: sky"), "{ask}");
+        assert!(ask.contains("(blue / soft)"), "{ask}");
+        assert!(!ask.contains("0.90"), "ask must not leak weights: {ask}");
+        let hit = brain.tug_of_war_play(Some("blue"));
+        assert!(hit.contains("sky -> blue: link now 0.90"), "{hit}");
+        assert!(hit.contains("answer: blue"), "{hit}");
+        assert!(hit.contains("matched"), "{hit}");
+        let miss = brain.tug_of_war_play(Some("moon"));
+        assert!(miss.contains("was not one of the two"), "{miss}");
+        assert!(miss.contains("did not match"), "{miss}");
+        assert_eq!(brain.edges, edges_before, "guessing changed her links");
+        // An exact tie alone is honestly no round, not a fake winner.
+        let mut tied = Brain::newborn(11);
+        tied.edges.insert(("sky".into(), "blue".into()), 0.50);
+        tied.edges.insert(("sky".into(), "soft".into()), 0.50);
+        assert!(tied.tug_of_war_play(None).contains("none yet"));
     }
 
     #[test]
