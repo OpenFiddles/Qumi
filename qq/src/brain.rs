@@ -949,6 +949,113 @@ impl Brain {
         out
     }
 
+    /// `qq play question-word [who|what|where|when]`: a tiny game
+    /// over links she actually learned. She shows one chunk she
+    /// knows; her person guesses which question word she links to
+    /// it most strongly (either direction, positive links only).
+    /// Read-only: guessing teaches and changes nothing — yes/no
+    /// while talking is still how she learns, and no question is
+    /// scripted for her. With no such link yet, it says so.
+    pub fn question_word_play(&self, guess: Option<&str>) -> String {
+        const QUESTION_WORDS: [&str; 4] = ["who", "what", "where", "when"];
+        // target -> [(question word, strongest directed link)]
+        let mut by_target: std::collections::BTreeMap<String, Vec<(&str, f32)>> =
+            std::collections::BTreeMap::new();
+        for (from, to) in self.edges.keys() {
+            for (q, target) in [(from, to), (to, from)] {
+                let Some(qword) = QUESTION_WORDS.iter().find(|w| **w == q.as_str()) else {
+                    continue;
+                };
+                if target.as_str() == *qword
+                    || target.contains('+')
+                    || self.is_valence_word(target)
+                {
+                    continue;
+                }
+                let strength = [
+                    self.edges.get(&(q.clone(), target.clone())).copied(),
+                    self.edges.get(&(target.clone(), q.clone())).copied(),
+                ]
+                .into_iter()
+                .flatten()
+                .fold(f32::NEG_INFINITY, f32::max);
+                if strength <= 0.0 {
+                    continue;
+                }
+                let options = by_target.entry(target.clone()).or_default();
+                if !options.iter().any(|(w, _)| w == qword) {
+                    options.push((qword, strength));
+                }
+            }
+        }
+        // Glue words ("is", "the", …) make a dull round, so prefer
+        // a meaning chunk when she has one; glue is only a fallback.
+        const GLUE: [&str; 16] = [
+            "is", "are", "was", "were", "the", "a", "an", "and", "or", "to", "of", "in",
+            "on", "it", "that", "this",
+        ];
+        if by_target.keys().any(|t| !GLUE.contains(&t.as_str())) {
+            by_target.retain(|t, _| !GLUE.contains(&t.as_str()));
+        }
+        // Prefer a chunk with a real choice (2+ question words),
+        // then the strongest link, then alphabetical — deterministic.
+        let mut best: Option<(String, Vec<(&str, f32)>)> = None;
+        for (target, mut options) in by_target {
+            options.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
+            let better = match &best {
+                None => true,
+                Some((_, cur)) => {
+                    let key = |o: &[(&str, f32)]| {
+                        (
+                            o.len() >= 2,
+                            o.first().map(|(_, w)| *w).unwrap_or(0.0),
+                        )
+                    };
+                    let (new_key, cur_key) = (key(&options), key(cur));
+                    new_key.0 > cur_key.0
+                        || (new_key.0 == cur_key.0 && new_key.1 > cur_key.1)
+                }
+            };
+            if better {
+                best = Some((target, options));
+            }
+        }
+        let Some((target, options)) = best else {
+            return "  none yet — she has no positive links between who/what/where/when and a chunk she knows (talk with her using question words naturally, then play; no answer is invented)\n".to_string();
+        };
+        let mut out = String::new();
+        out.push_str(&format!("  [facts] chunk she knows: {target}\n"));
+        match guess {
+            None => {
+                let names: Vec<&str> = options.iter().map(|(w, _)| *w).collect();
+                out.push_str(&format!(
+                    "  [facts] which question word does she link to it most strongly? ({})\n",
+                    names.join(" / ")
+                ));
+                out.push_str("  [facts] guess: qq play question-word <word>\n");
+            }
+            Some(g) => {
+                for (word, strength) in &options {
+                    out.push_str(&format!(
+                        "  [facts] {word} <-> {target}: strongest link now {strength:.2}\n"
+                    ));
+                }
+                if !options.iter().any(|(w, _)| *w == g) {
+                    out.push_str(&format!(
+                        "  [facts] {g} has no positive link to {target} recorded\n"
+                    ));
+                }
+                let answer = options[0].0;
+                out.push_str(&format!(
+                    "  [facts] answer: {answer} — your guess ({g}) {}\n",
+                    if g == answer { "matched" } else { "did not match" }
+                ));
+                out.push_str("  [facts] guessing taught and changed nothing; yes/no while talking is how she learns.\n");
+            }
+        }
+        out
+    }
+
     /// `qq say --dry-run "..."`: preview one conversational turn on
     /// a clone of her brain and report labeled-fact differences —
     /// reply she would give, new chunks, new/changed links — while
@@ -2119,6 +2226,39 @@ mod tests {
         assert!(brain.echo_or_new(Some(false)).contains("answer: new"));
         assert_eq!(brain.edges.len(), edges_before);
         assert_eq!(brain.last_path, vec!["zebra".to_string()]);
+    }
+
+    #[test]
+    fn question_word_play_strongest_link_and_read_only() {
+        let mut brain = Brain::newborn(11);
+        // No question-word links yet: honest gap, nothing invented.
+        assert!(brain.question_word_play(None).contains("none yet"));
+        for name in ["who", "what", "where", "when", "blue", "sky"] {
+            brain.nodes.insert(name.into(), Node::new(0.5, 3));
+        }
+        brain.edges.insert(("where".into(), "blue".into()), 0.40);
+        brain.edges.insert(("blue".into(), "what".into()), 0.90);
+        brain.edges.insert(("when".into(), "blue".into()), -0.50);
+        // A stronger single-option chunk loses to a real choice.
+        brain.edges.insert(("who".into(), "sky".into()), 2.00);
+        // Glue words make a dull round and lose to meaning chunks.
+        brain.edges.insert(("what".into(), "is".into()), 3.00);
+        brain.edges.insert(("where".into(), "is".into()), 3.00);
+        let edges_before = brain.edges.len();
+        let ask = brain.question_word_play(None);
+        assert!(ask.contains("chunk she knows: blue"), "{ask}");
+        assert!(ask.contains("what / where"), "{ask}");
+        assert!(!ask.contains("when /"), "{ask}");
+        let hit = brain.question_word_play(Some("what"));
+        assert!(hit.contains("what <-> blue: strongest link now 0.90"), "{hit}");
+        assert!(hit.contains("answer: what"), "{hit}");
+        assert!(hit.contains("matched"), "{hit}");
+        let miss = brain.question_word_play(Some("when"));
+        assert!(miss.contains("no positive link to blue"), "{miss}");
+        assert!(miss.contains("did not match"), "{miss}");
+        // Guessing taught and changed nothing.
+        assert_eq!(brain.edges.len(), edges_before);
+        assert_eq!(brain.edges[&("blue".to_string(), "what".to_string())], 0.90);
     }
 
     #[test]
