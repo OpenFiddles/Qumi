@@ -783,6 +783,35 @@ impl Brain {
             .collect()
     }
 
+    /// Known chunks with no recorded links yet, most-seen first:
+    /// (name, seen, importance). Read-only facts for
+    /// `qq chunks --lonely` so a chunk she has heard but never
+    /// connected can be taught beside a friend with yes/no —
+    /// never auto-linked, strengthened, or pruned; she decides
+    /// what it means. Valence seed words are not memories, and
+    /// self-loops / valence-only / non-finite edges do not count
+    /// as a real link (same honesty as chunk_neighbors).
+    pub fn lonely_chunks(&self, limit: usize) -> Vec<(String, u64, f32)> {
+        let mut linked = std::collections::HashSet::new();
+        for ((from, to), w) in &self.edges {
+            if from == to || !w.is_finite()
+                || self.is_valence_word(from) || self.is_valence_word(to) {
+                continue;
+            }
+            linked.insert(from.as_str());
+            linked.insert(to.as_str());
+        }
+        let mut out: Vec<(String, u64, f32)> = self.nodes.iter()
+            .filter(|(name, _)| !self.is_valence_word(name) && !linked.contains(name.as_str()))
+            .map(|(name, node)| (name.clone(), node.seen, node.importance))
+            .collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1)
+            .then_with(|| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| a.0.cmp(&b.0)));
+        out.truncate(limit);
+        out
+    }
+
     /// Strongest linked neighbors of one chunk, for
     /// `qq chunks --neighbors <word>`: (neighbor, weight
     /// word->neighbor, weight neighbor->word), strongest link
@@ -2156,6 +2185,27 @@ mod tests {
         assert!((newest[1].1 - 5.0).abs() < 0.01);
         assert_eq!(brain.newest_chunks(now, 1).len(), 1);
         assert_eq!(brain.nodes.len(), before, "reading changed nothing");
+    }
+
+    #[test]
+    fn lonely_chunks_unlinked_first_read_only() {
+        let mut brain = Brain::newborn(11);
+        for (name, seen) in [("sky", 3u64), ("blue", 3), ("zebra", 5), ("moon", 1)] {
+            brain.nodes.insert(name.into(), Node::new(0.5, seen));
+        }
+        brain.edges.insert(("sky".into(), "blue".into()), 0.9);
+        // Self-loop and valence-only edges are not real links.
+        brain.edges.insert(("zebra".into(), "zebra".into()), 5.0);
+        brain.edges.insert(("moon".into(), "yes".into()), 0.9);
+        let (nodes, edges) = (brain.nodes.len(), brain.edges.len());
+        let got = brain.lonely_chunks(10);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0], ("zebra".to_string(), 5, 0.5), "most-seen lonely first");
+        assert_eq!(got[1].0, "moon");
+        assert_eq!(brain.lonely_chunks(1).len(), 1, "limit honored");
+        assert!(Brain::newborn(11).lonely_chunks(10).is_empty(), "seeds are not lonely memories");
+        assert_eq!(brain.nodes.len(), nodes, "reading changed nothing");
+        assert_eq!(brain.edges.len(), edges);
     }
 
     #[test]
