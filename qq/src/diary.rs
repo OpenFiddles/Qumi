@@ -338,6 +338,58 @@ pub fn sleep_receipt(brain: &Brain) -> String {
     out
 }
 
+
+/// `qq diary --rhythm`: per-day labeled facts from her own episode
+/// and decision logs. Read-only — writes no diary entry, saves no
+/// brain, forces no sleep/dream/nudge. UTC days (format_date is UTC;
+/// her local day may differ, and the header says so). No streaks, no
+/// guilt, no "good/bad day" verdict — she decides what it means.
+/// Only episodes/decisions still in her capped logs are counted, so
+/// older days may honestly be gone.
+pub fn rhythm(brain: &Brain, limit: usize) -> String {
+    use crate::brain::SelfAction;
+    let mut out = String::from(
+        "[facts] teach/chat/sleep rhythm by day (UTC days, from her own logs, read-only — no streaks, no guilt)\n",
+    );
+    if brain.episodes.is_empty() && brain.decision_log.is_empty() {
+        out.push_str("rhythm=(none yet — no episodes or decisions recorded)\n");
+        return out;
+    }
+    // day -> (episodes, sources, sleep, dream, nudge)
+    let mut days: std::collections::BTreeMap<u64, (usize, std::collections::BTreeMap<String, usize>, usize, usize, usize)> =
+        std::collections::BTreeMap::new();
+    for ep in &brain.episodes {
+        let e = days.entry(ep.unix / 86400).or_default();
+        e.0 += 1;
+        *e.1.entry(ep.source.clone()).or_default() += 1;
+    }
+    for d in &brain.decision_log {
+        let e = days.entry(d.unix / 86400).or_default();
+        match d.action {
+            SelfAction::Sleep => e.2 += 1,
+            SelfAction::Dream => e.3 += 1,
+            SelfAction::Nudge => e.4 += 1,
+            _ => {}
+        }
+    }
+    let total = days.len();
+    let shown: Vec<_> = days.into_iter().skip(total.saturating_sub(limit.max(1))).collect();
+    out.push_str(&format!(
+        "shown={} of {} days ({} episodes, {} decisions still in her logs)\n",
+        shown.len(), total, brain.episodes.len(), brain.decision_log.len()
+    ));
+    for (day, (eps, sources, sleep, dream, nudge)) in shown {
+        let src = if sources.is_empty() { "(none)".to_string() } else {
+            sources.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(",")
+        };
+        out.push_str(&format!(
+            "{} episodes={} sources={} self_sleep={} self_dream={} self_nudge={}\n",
+            format_date(day * 86400), eps, src, sleep, dream, nudge
+        ));
+    }
+    out
+}
+
 /// Read recent entries without writing (GUI section).
 #[allow(dead_code)] // GUI/tests
 pub fn read_diary(store: &Store, show: usize) -> String {
@@ -515,6 +567,34 @@ mod tests {
         store.save(&brain).unwrap();
         let loaded = store.load().unwrap();
         assert_eq!(loaded.confidence_log, vec![0.20, 0.40, 0.60]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn rhythm_is_read_only_per_day_facts_no_streaks() {
+        use crate::brain::{DecisionRecord, Episode, SelfAction};
+        let dir = std::env::temp_dir().join(format!("qumi-rhythm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.clone());
+        store.setup().unwrap();
+        let mut brain = store.load().unwrap();
+        assert!(rhythm(&brain, 14).contains("rhythm=(none yet"));
+        let day = 86400u64;
+        let base = 1_700_000_000 / day * day;
+        brain.episodes = vec![
+            Episode { unix: base + 60, source: "talk".into(), chunks: vec!["sky".into()] },
+            Episode { unix: base + 120, source: "talk".into(), chunks: vec!["blue".into()] },
+            Episode { unix: base + day + 60, source: "qbit:pip".into(), chunks: vec!["moon".into()] },
+        ];
+        let rec = |unix, action| DecisionRecord { unix, action, sleep_score: 0.0, dream_score: 0.0, nudge_score: 0.0, scrape_score: 0.0, idle_secs: 0, episodes_since_sleep: 0 };
+        brain.decision_log = vec![rec(base + 200, SelfAction::Sleep), rec(base + day + 200, SelfAction::Nudge), rec(base + day + 300, SelfAction::Quiet)];
+        let out = rhythm(&brain, 14);
+        assert!(out.contains("no streaks, no guilt"), "{out}");
+        assert!(out.contains("shown=2 of 2 days (3 episodes, 3 decisions"), "{out}");
+        assert!(out.contains("episodes=2 sources=talk=2 self_sleep=1 self_dream=0 self_nudge=0"), "{out}");
+        assert!(out.contains("episodes=1 sources=qbit:pip=1 self_sleep=0 self_dream=0 self_nudge=1"), "{out}");
+        let one = rhythm(&brain, 1);
+        assert!(one.contains("shown=1 of 2 days") && one.contains("qbit:pip") && !one.contains("talk=2"), "{one}");
+        assert!(!diary_path(&store).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

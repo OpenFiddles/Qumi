@@ -286,6 +286,13 @@ fn real_main() {
                     .and_then(|w| w[1].parse::<usize>().ok())
                     .unwrap_or(14).clamp(1, 100);
                 print!("{SKY}Qumi's day openers{RESET} {DIM}([facts] only, first episode each UTC day — no streaks, no guilt){RESET}\n{}", diary::openers(&brain, limit));
+            } else if args.iter().any(|a| a == "--rhythm") {
+                // Read-only per-day rhythm facts; writes/saves nothing, forces nothing.
+                let limit = args.windows(2)
+                    .find(|w| w[0] == "--limit")
+                    .and_then(|w| w[1].parse::<usize>().ok())
+                    .unwrap_or(14).clamp(1, 100);
+                print!("{SKY}Qumi's rhythm{RESET} {DIM}([facts] only, per UTC day — no streaks, no guilt){RESET}\n{}", diary::rhythm(&brain, limit));
             } else if args.iter().any(|a| a == "--sleep") {
                 // Read-only consolidation receipt; writes/saves nothing, forces no sleep.
                 print!("{SKY}Qumi's sleep receipt{RESET} {DIM}([facts] only, last consolidation — sleep stays her call){RESET}\n{}", diary::sleep_receipt(&brain));
@@ -536,7 +543,7 @@ fn real_main() {
             println!("  qq see <image.ppm> [caption]  vision bits: colors/brightness chunks (PPM only)");
             println!("  qq voice \"...\"    speak her reply if TTS exists; qq voice listen if STT exists");
             println!("  qq body [status|heal|immune]  her body systems (functional analogies)");
-            println!("  qq diary [--firsts|--confidence|--wobbly|--openers|--sleep] her diary from her own state (facts vs her fragments; --firsts = read-only milestones, --confidence = read-only reply-confidence facts, --wobbly [--limit N] = weakest links, --openers [--limit N] = first episode each UTC day, --sleep = last consolidation receipt, all read-only)");
+            println!("  qq diary [--firsts|--confidence|--wobbly|--openers|--sleep|--rhythm] her diary from her own state (facts vs her fragments; --firsts = read-only milestones, --confidence = read-only reply-confidence facts, --wobbly [--limit N] = weakest links, --openers [--limit N] = first episode each UTC day, --sleep = last consolidation receipt, --rhythm [--limit N] = per-day chat/sleep facts, all read-only)");
             println!("  qq chunks --sleepy [--limit N]  coldest chunks, read-only (reteach favorites; never auto-pruned)");
             println!("  qq chunks --newest [--limit N]  freshest chunks, read-only (most recently seen first; seen 1x = fresh)");
             println!("  qq chunks --lonely [--limit N]  known chunks with no links yet, read-only (teach one beside a friend)");
