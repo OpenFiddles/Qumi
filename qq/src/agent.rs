@@ -614,6 +614,26 @@ pub fn loose_permission_paths(_dir: &Path) -> Vec<PathBuf> {
     Vec::new()
 }
 
+/// Counts-only link-integrity detail for doctor surfaces (CLI +
+/// Android card): same facts as `qq check-links`, but never the
+/// capped examples — those name chunks, and the app/LAN doctor
+/// facts carry no brain contents. Read-only; nothing auto-fixed.
+fn link_check_detail(brain: &Brain) -> (bool, String) {
+    let r = brain.check_links();
+    let base = format!(
+        "{} chunks · {} links · {} transitions",
+        r.chunks, r.links, r.transitions
+    );
+    if r.problems() == 0 {
+        (true, format!("{base} · links look tidy (read-only, nothing changed)"))
+    } else {
+        (false, format!(
+            "{base} · {} problem(s) (dangling/non-finite/self-loop) — nothing auto-fixed, fixes stay your explicit choice; qq check-links shows capped examples",
+            r.problems()
+        ))
+    }
+}
+
 pub fn doctor(store: &Store, brain: &Brain) -> String {
     let mut out = String::new();
     let check = |out: &mut String, ok: bool, label: &str, detail: String| {
@@ -638,6 +658,8 @@ pub fn doctor(store: &Store, brain: &Brain) -> String {
     if let Some(w) = brain_size_warning(store) {
         out.push_str(&format!("  {w}\n"));
     }
+    let (links_ok, links_detail) = link_check_detail(brain);
+    check(&mut out, links_ok, "link check", links_detail);
     #[cfg(unix)]
     {
         let loose = loose_permission_paths(&store.dir);
@@ -733,6 +755,8 @@ pub fn doctor_lines(store: &Store, brain: &Brain) -> Vec<String> {
     if let Some(w) = brain_size_warning(store) {
         lines.push(w.trim().to_string());
     }
+    let (_, links_detail) = link_check_detail(brain);
+    lines.push(format!("link check: {links_detail}"));
     #[cfg(unix)]
     {
         let loose = loose_permission_paths(&store.dir);
@@ -952,6 +976,33 @@ mod tests {
         // Safe for the app / LAN API: no filesystem paths, no ids.
         assert!(!joined.contains(&store.dir.display().to_string()), "{joined}");
         assert!(!joined.contains("device_id"), "{joined}");
+    }
+
+    #[test]
+    fn doctor_link_check_row_counts_only_no_chunk_names() {
+        let store = temp_store("doctor-links");
+        let mut brain = store.load().unwrap();
+        // Tidy first: the row is present and says so, read-only.
+        let joined = doctor_lines(&store, &brain).join("\n");
+        assert!(joined.contains("link check:"), "{joined}");
+        assert!(joined.contains("links look tidy"), "{joined}");
+        assert!(doctor(&store, &brain).contains("[ok] link check:"), "cli doctor row");
+        // One dangling link: counted, flagged, but the chunk names
+        // in check-links' examples never reach the app/LAN facts.
+        brain.edges.insert(
+            ("secretchunk".to_string(), "ghostchunk".to_string()), 1.0);
+        let edges_before = brain.edges.len();
+        let joined = doctor_lines(&store, &brain).join("\n");
+        assert!(joined.contains("1 problem(s)"), "{joined}");
+        assert!(joined.contains("nothing auto-fixed"), "{joined}");
+        assert!(!joined.contains("secretchunk"), "{joined}");
+        assert!(!joined.contains("ghostchunk"), "{joined}");
+        let cli = doctor(&store, &brain);
+        assert!(cli.contains("[!!] link check:"), "{cli}");
+        assert!(!cli.contains("secretchunk"), "{cli}");
+        // Read-only: reporting changed nothing in her brain.
+        assert_eq!(brain.edges.len(), edges_before);
+        assert_eq!(brain.check_links().problems(), 1);
     }
 
     #[cfg(unix)]

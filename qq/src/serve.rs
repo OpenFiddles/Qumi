@@ -1847,6 +1847,7 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(ctype, "application/json");
         assert!(body.contains("background file learning"), "{body}");
+        assert!(body.contains("link check:"), "{body}");
         assert!(body.contains("QBits:"), "{body}");
         assert!(!body.contains(&dir.display().to_string()), "{body}");
         let _ = std::fs::remove_dir_all(&dir);

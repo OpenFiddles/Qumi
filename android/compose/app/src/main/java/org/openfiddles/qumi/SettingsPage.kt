@@ -122,7 +122,9 @@ private fun Section(title: String) {
 
 /**
  * Doctor card: read-only, path-free facts from qq /api/doctor
- * (brain size, file permissions, background learning, QBits, RAM).
+ * (brain size, link check counts, file permissions, background
+ * learning, QBits, RAM). Link check is counts only — no chunk
+ * names — and nothing here auto-fixes a problem link.
  * Reporting only — nothing here fixes, chmods, or changes anything
  * silently; any fix stays Alyshia's explicit choice.
  */
