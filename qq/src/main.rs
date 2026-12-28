@@ -30,6 +30,7 @@ mod senses;
 mod serve;
 mod store;
 mod train;
+mod version;
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -118,6 +119,7 @@ fn main() {
 fn real_main() {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     let store = store::Store::new(data_dir(&raw_args));
+    let home_kind = data_home_kind(&raw_args);
     // --portable is consumed by data_dir; strip it for subcommands.
     let args: Vec<String> = raw_args.into_iter().filter(|a| a != "--portable").collect();
     let cmd = args.first().map(|s| s.as_str()).unwrap_or("talk");
@@ -380,6 +382,15 @@ fn real_main() {
                 }
             }
         }
+        "version" | "--version" => {
+            // Read-only support facts: no brain born/loaded/taught/
+            // saved, no path or device identifier printed.
+            if args.iter().any(|a| a == "--facts") {
+                print!("{}", version::facts(home_kind, store.is_born()));
+            } else {
+                println!("{}", version::version_line());
+            }
+        }
         "body" => body_qumi(&store, &args),
         "doctor" => {
             ensure_born(&store);
@@ -489,6 +500,7 @@ fn real_main() {
             println!("  qq memory list|short <title> <text>|long <name> <text>  qq.agent brain memories");
             println!("  qq sessions       recent chats (session ids) + QBits menu");
             println!("  qq completions bash|zsh  print shell completions for Termux/desktop (installing is your choice; touches no brain)");
+            println!("  qq version [--facts]  version, or paste-able support facts (no brain contents, paths, or device ids; touches no brain)");
             println!("  qq icon           her Q icon as ANSI art");
             println!("  --data-dir PATH   where she lives (default ~/.qumi, or $QUMI_HOME)");
             println!("  --portable        use qq.data/ beside the exe (also auto if it exists)");
@@ -498,6 +510,26 @@ fn real_main() {
             std::process::exit(2);
         }
     }
+}
+
+/// How the data home was chosen, for `qq version --facts` — the
+/// kind only, never the path. Mirrors `data_dir` precedence.
+fn data_home_kind(args: &[String]) -> &'static str {
+    if args.iter().any(|a| a == "--data-dir") {
+        return "explicit --data-dir (path not shown)";
+    }
+    let portable_flag = args.iter().any(|a| a == "--portable");
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            if agent::portable_dir(exe_dir, portable_flag).is_some() {
+                return "portable qq.data beside the exe";
+            }
+        }
+    }
+    if std::env::var_os("QUMI_HOME").is_some() {
+        return "QUMI_HOME environment (path not shown)";
+    }
+    "default ~/.qumi"
 }
 
 fn ensure_born(store: &store::Store) {

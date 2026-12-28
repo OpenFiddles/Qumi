@@ -16,7 +16,7 @@ pub const COMMANDS: &[&str] = &[
     "learn-files", "learn-repo", "media", "memory", "model", "nudge", "pc", "play",
     "qbit", "say", "scrape-internet", "see", "serve", "sessions", "setup",
     "shards", "sleep", "stats", "sync", "talk", "termux-setup",
-    "think-train", "tool", "tools", "train", "voice", "why", "work",
+    "think-train", "tool", "tools", "train", "version", "voice", "why", "work",
 ];
 
 /// Flags worth completing per command (only ones main.rs really reads).
@@ -33,6 +33,7 @@ fn flags_for(cmd: &str) -> &'static [&'static str] {
         "serve" => &["--port", "--local", "--lan", "--token", "--no-token"],
         "dream" => &["--seed"],
         "model" => &["--compress", "--context", "--ram-gb", "--free-gb", "--force", "--max"],
+        "version" => &["--facts"],
         _ => &[],
     }
 }
@@ -121,7 +122,7 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), COMMANDS.len(), "duplicate command in list");
-        for cmd in ["completions", "diary", "chunks", "why", "say", "setup", "help"] {
+        for cmd in ["completions", "diary", "chunks", "why", "say", "setup", "help", "version"] {
             assert!(COMMANDS.contains(&cmd), "missing {cmd}");
         }
     }
@@ -135,7 +136,7 @@ mod tests {
         }
         // Flags main.rs really reads for these commands.
         for flag in ["--dry-run", "--firsts", "--wobbly", "--sleepy",
-                     "--neighbors", "--last", "--preview", "--qbits"] {
+                     "--neighbors", "--last", "--preview", "--qbits", "--facts"] {
             assert!(s.contains(flag), "bash script missing {flag}");
         }
     }
