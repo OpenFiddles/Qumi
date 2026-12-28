@@ -332,6 +332,19 @@ pub fn check_links(store: &Store, name: &str) -> Result<String, String> {
     ))
 }
 
+/// `qq qbit rhythm <name> [--limit N]`: that sibling's own per-day
+/// chat/sleep facts from its own logs, under its own name — never
+/// Qumi's, never ranked against her or other QBits. Read-only:
+/// writes no diary entry, saves no brain, forces no sleep/dream/
+/// nudge, shares nothing. No streaks, no guilt.
+pub fn rhythm(store: &Store, name: &str, limit: usize) -> Result<String, String> {
+    let (_qstore, qbit) = load_qbit(store, name)?;
+    Ok(format!(
+        "QBit {name} rhythm (its own days only, no ranking)\n{}",
+        crate::diary::rhythm(&qbit, limit)
+    ))
+}
+
 pub fn play_tug_of_war(store: &Store, name: &str, guess: Option<&str>) -> Result<String, String> {
     let (_qstore, qbit) = load_qbit(store, name)?;
     let hint = format!("qq qbit play {name} tug-of-war <chunk>");
@@ -660,6 +673,35 @@ mod tests {
         assert!(check_links(&store, "nope").is_err());
         store.config_set("qbits_enabled", "false").unwrap();
         assert!(check_links(&store, "pip").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn qbit_rhythm_own_days_read_only() {
+        let (store, dir) = temp_store("rhythm", true);
+        let qumi = taught_qumi(&store);
+        spawn(&store, &qumi, "pip", None).unwrap();
+        // Blank sibling: honest none-yet, not Qumi's days dressed up.
+        let blank = rhythm(&store, "pip", 14).unwrap();
+        assert!(blank.contains("QBit pip rhythm"), "{blank}");
+        assert!(blank.contains("no ranking"), "{blank}");
+        assert!(blank.contains("rhythm=(none yet"), "{blank}");
+        for _ in 0..3 {
+            say(&store, "pip", "moon glow soft").unwrap();
+        }
+        let before = std::fs::read(qbit_dir(&store, "pip").join(".qumi")).unwrap();
+        let out = rhythm(&store, "pip", 14).unwrap();
+        assert!(out.contains("episodes=3"), "{out}");
+        assert!(out.contains("no streaks, no guilt"), "{out}");
+        assert!(!out.contains("apple"), "Qumi's chunks stay out: {out}");
+        // Read-only: sibling file byte-identical, Qumi untouched.
+        let after = std::fs::read(qbit_dir(&store, "pip").join(".qumi")).unwrap();
+        assert_eq!(before, after);
+        assert_eq!(store.load().unwrap().edge_weight("moon", "glow"), 0.0);
+        // Unknown sibling / disabled QBits refuse honestly.
+        assert!(rhythm(&store, "nope", 14).is_err());
+        store.config_set("qbits_enabled", "false").unwrap();
+        assert!(rhythm(&store, "pip", 14).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
