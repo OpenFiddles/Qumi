@@ -705,12 +705,23 @@ impl Brain {
         self.memory_estimate_line_with_budget(32 * 1024 * 1024)
     }
 
+    /// Same line for a QBit sibling: its own estimate against the
+    /// same soft budget, shown on its own — never ranked against
+    /// Qumi or other QBits.
+    pub fn qbit_memory_estimate_line(&self) -> String {
+        self.memory_estimate_line_subject(32 * 1024 * 1024, "its")
+    }
+
     fn memory_estimate_line_with_budget(&self, budget: usize) -> String {
+        self.memory_estimate_line_subject(budget, "her")
+    }
+
+    fn memory_estimate_line_subject(&self, budget: usize, subject: &str) -> String {
         let (working, loaded) = self.memory_estimate();
         let kib = |n: usize| n as f64 / 1024.0;
         if loaded > budget {
             format!(
-                "memory est.  : ~{:.1} KiB loaded (~{:.1} KiB working, {} active chunks) — over the {} MiB soft budget for little phones; her own sleep/consolidate may help, nothing auto-pruned (estimate, not measured)",
+                "memory est.  : ~{:.1} KiB loaded (~{:.1} KiB working, {} active chunks) — over the {} MiB soft budget for little phones; {subject} own sleep/consolidate may help, nothing auto-pruned (estimate, not measured)",
                 kib(loaded), kib(working), self.body.working_memory.len(),
                 budget / (1024 * 1024))
         } else {

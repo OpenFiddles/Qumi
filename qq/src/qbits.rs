@@ -300,7 +300,7 @@ pub fn stats(store: &Store, name: &str) -> Result<String, String> {
         })
         .unwrap_or_else(|| "  superposition: nothing learned yet\n".to_string());
     Ok(format!(
-        "QBit {name} (Qumi's sibling)\n  birthday     : {} ({})\n  chunks known : {}\n  associations : {}\n  transitions  : {}\n  compounds    : {}\n  exchanges    : {}\n  mood         : {:.2}\n  curiosity    : {:.2}\n  episodes     : {}\n{}",
+        "QBit {name} (Qumi's sibling)\n  birthday     : {} ({})\n  chunks known : {}\n  associations : {}\n  transitions  : {}\n  compounds    : {}\n  exchanges    : {}\n  mood         : {:.2}\n  curiosity    : {:.2}\n  episodes     : {}\n  {}\n{}",
         _qstore.birthday_unix().map(crate::store::format_date).unwrap_or_else(|| "unknown".into()),
         _qstore.birthday_unix().map(|b| crate::store::age_text(b, crate::life::now_unix())).unwrap_or_else(|| "age unknown".into()),
         qbit.nodes.len(),
@@ -311,6 +311,7 @@ pub fn stats(store: &Store, name: &str) -> Result<String, String> {
         qbit.mood,
         qbit.curiosity,
         qbit.episodes.len(),
+        qbit.qbit_memory_estimate_line(),
         distribution
     ))
 }
@@ -555,6 +556,23 @@ mod tests {
         let mut reborn = store.load().unwrap();
         let out = reborn.generate(&chunk_text("moon is"), 4, |_| {});
         assert_eq!(out.first().map(|s| s.as_str()), Some("bright"), "{out:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn qbit_stats_shows_own_memory_estimate_no_ranking() {
+        let (store, dir) = temp_store("memstats", true);
+        let qumi = taught_qumi(&store);
+        spawn(&store, &qumi, "pip", Some("apple")).unwrap();
+        let before = std::fs::read(qbit_dir(&store, "pip").join(".qumi")).unwrap();
+        let out = stats(&store, "pip").unwrap();
+        assert!(out.contains("memory est."), "{out}");
+        assert!(out.contains("within the 32 MiB soft budget"), "{out}");
+        assert!(out.contains("estimate, not measured"), "{out}");
+        assert!(!out.to_lowercase().contains("rank"), "{out}");
+        // Read-only: stats must not rewrite the sibling brain.
+        let after = std::fs::read(qbit_dir(&store, "pip").join(".qumi")).unwrap();
+        assert_eq!(before, after);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
