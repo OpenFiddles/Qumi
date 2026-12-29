@@ -676,7 +676,7 @@ fn real_main() {
             println!("  qq dream [--seed N]  FORCE only: idle association walk, logged in .quThink");
             println!("  qq nudge          FORCE only: her fragment, or honest quiet");
             println!("  qq qbit spawn <name> [--from-topic <chunk>|--blank]  sibling brain (opt-in only)");
-            println!("  qq qbit list|say <name> \"...\"|stats <name> [--tiny]|check-links <name>|rhythm <name> [--limit N]|hubs <name> [--limit N]|play <name> tug-of-war [chunk]|share <name>|export <name> [path]");
+            println!("  qq qbit list|say <name> \"...\"|stats <name> [--tiny]|check-links <name>|rhythm <name> [--limit N]|hubs <name> [--limit N]|play <name> tug-of-war|next-word [chunk]|share <name>|export <name> [path]");
             println!("                    QBits exist only if enabled in setup: qq setup --qbits");
             println!("  qq shards [recall \"...\"]  write topic shards / recall streaming them");
             println!("  qq automate list|add|run-due  tasks in .qumi-config (>=1 min)");
@@ -2383,15 +2383,24 @@ fn qbit_qumi(store: &store::Store, args: &[String]) {
         }
         Some("play") => {
             // Read-only sibling game: load, report, save nothing.
-            let (Some(name), Some("tug-of-war")) =
+            let (Some(name), Some(game)) =
                 (pos.get(1), pos.get(2).map(|s| s.as_str()))
             else {
-                eprintln!("usage: qq qbit play <name> tug-of-war [chunk]");
+                eprintln!("usage: qq qbit play <name> tug-of-war|next-word [chunk]");
                 std::process::exit(2);
             };
-            match qbits::play_tug_of_war(store, name, pos.get(3).map(|s| s.as_str())) {
+            let guess = pos.get(3).map(|s| s.as_str());
+            let played = match game {
+                "tug-of-war" => qbits::play_tug_of_war(store, name, guess),
+                "next-word" => qbits::play_next_word(store, name, guess),
+                _ => {
+                    eprintln!("usage: qq qbit play <name> tug-of-war|next-word [chunk]");
+                    std::process::exit(2);
+                }
+            };
+            match played {
                 Ok(round) => {
-                    println!("{SKY}tug of war?{RESET} {DIM}([facts] only, read-only — guessing teaches nothing){RESET}");
+                    println!("{SKY}{game}?{RESET} {DIM}([facts] only, read-only — guessing teaches nothing){RESET}");
                     print!("{round}");
                 }
                 Err(e) => {

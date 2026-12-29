@@ -1772,6 +1772,12 @@ impl Brain {
     /// it leaks no answer. Read-only: guessing teaches and
     /// changes nothing, and no line is scripted for her.
     pub fn next_word_play(&self, guess: Option<&str>) -> String {
+        self.next_word_play_hint(guess, "qq play next-word <chunk>")
+    }
+
+    /// Same game, with the caller's own guess command in the hint —
+    /// a QBit round must point back at `qq qbit play`, not Qumi's.
+    pub fn next_word_play_hint(&self, guess: Option<&str>, guess_hint: &str) -> String {
         const GLUE: [&str; 16] = [
             "is", "are", "was", "were", "the", "a", "an", "and", "or", "to", "of", "in",
             "on", "it", "that", "this",
@@ -1823,7 +1829,7 @@ impl Brain {
         match guess {
             None => {
                 out.push_str("  [facts] which chunk does she record most strongly right after it? (guess that chunk)\n");
-                out.push_str("  [facts] guess: qq play next-word <chunk>\n");
+                out.push_str(&format!("  [facts] guess: {guess_hint}\n"));
             }
             Some(g) => {
                 let g = g.to_ascii_lowercase();
