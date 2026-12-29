@@ -455,6 +455,26 @@ fn real_main() {
                         }
                     }
                 }
+            } else if let Some(word) = args.windows(2)
+                .find(|w| w[0] == "--prev")
+                .map(|w| w[1].clone())
+            {
+                let limit = args.windows(2)
+                    .find(|w| w[0] == "--limit")
+                    .and_then(|w| w[1].parse::<usize>().ok())
+                    .unwrap_or(12).clamp(1, 100);
+                println!("{SKY}Qumi's previous chunks before '{word}'{RESET} {DIM}([facts] recorded sequence predecessors, strongest total first, read-only \u{2014} reteach wobbly sequences, nothing auto-taught){RESET}");
+                match brain.chunk_prev(&word, limit) {
+                    None => println!("  none yet \u{2014} she does not know that chunk yet (teach her: qq say \"...\")"),
+                    Some(prev) if prev.is_empty() => {
+                        println!("  she knows '{word}', but no chunk is recorded before it yet")
+                    }
+                    Some(prev) => {
+                        for (name, total, contexts, best_next, best_w) in prev {
+                            println!("  {name} \u{b7} total {total:.2} \u{b7} {contexts} context(s) \u{b7} strongest: {name} {word} -> {best_next} {best_w:.2}");
+                        }
+                    }
+                }
             } else {
                 println!("usage: qq chunks --sleepy [--limit N]  coldest chunks, read-only");
                 println!("       qq chunks --newest [--limit N]  freshest chunks, read-only");
@@ -463,6 +483,7 @@ fn real_main() {
                 println!("       qq chunks --neighbors <word> [--limit N]  strongest links of one chunk, read-only");
                 println!("       qq chunks --bridges <word> [--limit N]  chunks exactly two hops away, read-only");
                 println!("       qq chunks --next <word> [--limit N]  chunks recorded following a chunk, read-only");
+                println!("       qq chunks --prev <word> [--limit N]  chunks recorded before a chunk, read-only");
             }
         }
         "check-links" => {
@@ -665,6 +686,7 @@ fn real_main() {
             println!("  qq chunks --neighbors <word> [--limit N]  strongest links of one chunk, read-only");
             println!("  qq chunks --bridges <word> [--limit N]  chunks exactly two hops away, read-only (teach around near-connections; never auto-linked)");
             println!("  qq chunks --next <word> [--limit N]  chunks recorded following a chunk in her sequences, read-only (nothing auto-taught)");
+            println!("  qq chunks --prev <word> [--limit N]  chunks recorded before a chunk in her sequences, read-only (nothing auto-taught)");
             println!("  qq check-links    read-only link-integrity counts (dangling/non-finite/self-loops; nothing repaired or pruned)");
             println!("  qq why --last     labeled facts behind her last reply, read-only (weakest link flagged)");
             println!("  qq play echo-or-new [echo|new]  guess echo babble vs generated last reply, read-only");

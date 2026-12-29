@@ -1015,6 +1015,54 @@ impl Brain {
         Some(out)
     }
 
+    /// Chunks recorded as preceding one chunk in her sequences,
+    /// for `qq chunks --prev <word>`: (previous chunk, total
+    /// signed transition weight across contexts, distinct
+    /// contexts, strongest context's following chunk, that
+    /// context's weight), strongest total first. Exact mirror of
+    /// `chunk_next`: in a recorded `prev word -> next` trigram,
+    /// `prev` is what she heard right before `word` and `next`
+    /// is the context. Read-only labeled facts — nothing
+    /// auto-taught, and a predecessor is not a claimed meaning.
+    /// Valence seeds, dangling chunks, non-finite weights, and
+    /// same-chunk predecessors do not count. `None` when she
+    /// does not know the chunk (or it is a valence seed);
+    /// `Some(empty)` when she knows it but no preceding chunk
+    /// is recorded.
+    pub fn chunk_prev(
+        &self,
+        word: &str,
+        limit: usize,
+    ) -> Option<Vec<(String, f32, usize, String, f32)>> {
+        let word = word.to_ascii_lowercase();
+        if self.is_valence_word(&word) || !self.nodes.contains_key(&word) {
+            return None;
+        }
+        use std::collections::HashMap;
+        // prev -> (total, contexts, best following chunk, best weight)
+        let mut agg: HashMap<&str, (f32, usize, &str, f32)> = HashMap::new();
+        for ((prev, mid, next), w) in &self.transitions {
+            if mid != &word || prev == &word || !w.is_finite()
+                || self.is_valence_word(prev) || self.is_valence_word(next)
+                || !self.nodes.contains_key(prev) || !self.nodes.contains_key(next) {
+                continue;
+            }
+            let e = agg.entry(prev.as_str()).or_insert((0.0, 0, next.as_str(), f32::NEG_INFINITY));
+            e.0 += w;
+            e.1 += 1;
+            if *w > e.3 { e.2 = next.as_str(); e.3 = *w; }
+        }
+        let mut out: Vec<(String, f32, usize, String, f32)> = agg.into_iter()
+            .map(|(prev, (total, contexts, best_next, best_w))|
+                (prev.to_string(), total, contexts, best_next.to_string(), best_w))
+            .collect();
+        out.sort_by(|a, b| b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.0.cmp(&b.0)));
+        out.truncate(limit);
+        Some(out)
+    }
+
     /// Read-only link-integrity facts for `qq check-links`:
     /// plain counts (plus a few capped examples) for dangling
     /// links, non-finite weights, self-loops, and memory chunks
@@ -2913,6 +2961,37 @@ mod tests {
         assert!(brain.chunk_next("yes", 10).is_none(), "valence seed is not a memory");
         assert_eq!(brain.chunk_next("lonely", 10), Some(vec![]), "known, no followers");
         assert_eq!(brain.chunk_next("blue", 1).unwrap().len(), 1, "limit honored");
+        assert_eq!((brain.nodes.len(), brain.transitions.len()), (nodes, transitions),
+            "reading changed nothing");
+    }
+
+    #[test]
+    fn chunk_prev_sequence_predecessors_read_only() {
+        let mut brain = Brain::newborn(11);
+        for name in ["sky", "blue", "cloud", "rain", "lonely"] {
+            brain.nodes.insert(name.into(), Node::new(0.5, 3));
+        }
+        brain.transitions.insert(("sky".into(), "blue".into(), "cloud".into()), 0.6);
+        brain.transitions.insert(("sky".into(), "blue".into(), "rain".into()), 0.3);
+        brain.transitions.insert(("rain".into(), "blue".into(), "cloud".into()), 0.5);
+        // Not real predecessors: valence, dangling, non-finite, same chunk.
+        brain.transitions.insert(("yes".into(), "blue".into(), "cloud".into()), 5.0);
+        brain.transitions.insert(("ghost".into(), "blue".into(), "cloud".into()), 5.0);
+        brain.transitions.insert(("cloud".into(), "blue".into(), "rain".into()), f32::NAN);
+        brain.transitions.insert(("blue".into(), "blue".into(), "cloud".into()), 5.0);
+        // Valence following context does not count either.
+        brain.transitions.insert(("cloud".into(), "blue".into(), "yes".into()), 5.0);
+        let (nodes, transitions) = (brain.nodes.len(), brain.transitions.len());
+        let got = brain.chunk_prev("BLUE", 10).expect("known chunk");
+        assert_eq!(got.len(), 2, "only sky and rain precede blue: {got:?}");
+        assert_eq!(got[0].0, "sky", "strongest total first");
+        assert!((got[0].1 - 0.9).abs() < 1e-6, "contexts add up: {got:?}");
+        assert_eq!(got[0].2, 2, "two distinct contexts");
+        assert_eq!(got[0].3, "cloud", "strongest context named");
+        assert!(brain.chunk_prev("nope", 10).is_none(), "unknown chunk");
+        assert!(brain.chunk_prev("yes", 10).is_none(), "valence seed is not a memory");
+        assert_eq!(brain.chunk_prev("lonely", 10), Some(vec![]), "known, no predecessors");
+        assert_eq!(brain.chunk_prev("blue", 1).unwrap().len(), 1, "limit honored");
         assert_eq!((brain.nodes.len(), brain.transitions.len()), (nodes, transitions),
             "reading changed nothing");
     }
