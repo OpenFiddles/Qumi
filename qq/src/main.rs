@@ -309,6 +309,9 @@ fn real_main() {
                     .and_then(|w| w[1].parse::<usize>().ok())
                     .unwrap_or(14).clamp(1, 100);
                 print!("{SKY}Qumi's quiet days{RESET} {DIM}([facts] only, gaps between episode UTC days \u{2014} no streaks, no guilt){RESET}\n{}", diary::quiet_days(&brain, limit));
+            } else if args.iter().any(|a| a == "--sources") {
+                // Read-only episode-by-source-kind counts; writes/saves nothing, names never shown.
+                print!("{SKY}Qumi's sources{RESET} {DIM}([facts] only, episodes by source kind \u{2014} counts only){RESET}\n{}", diary::sources(&brain));
             } else if args.iter().any(|a| a == "--hours") {
                 // Read-only episode-by-UTC-hour counts; writes/saves nothing, forces no schedule.
                 print!("{SKY}Qumi's hours{RESET} {DIM}([facts] only, episodes by UTC hour \u{2014} no streaks, no guilt){RESET}\n{}", diary::hours(&brain));
@@ -678,7 +681,7 @@ fn real_main() {
             println!("  qq see <image.ppm> [caption]  vision bits: colors/brightness chunks (PPM only)");
             println!("  qq voice \"...\"    speak her reply if TTS exists; qq voice listen if STT exists");
             println!("  qq body [status|heal|immune]  her body systems (functional analogies)");
-            println!("  qq diary [--firsts|--confidence|--wobbly|--openers|--closers|--quiet-days|--hours|--sleep|--rhythm] her diary from her own state (facts vs her fragments; --firsts = read-only milestones, --confidence = read-only reply-confidence facts, --wobbly [--limit N] = weakest links, --openers [--limit N] = first episode each UTC day, --closers [--limit N] = last episode each UTC day, --quiet-days [--limit N] = quiet stretches between episode days, --hours = episode counts by UTC hour, --sleep = last consolidation receipt, --rhythm [--limit N] = per-day chat/sleep facts, all read-only)");
+            println!("  qq diary [--firsts|--confidence|--wobbly|--openers|--closers|--quiet-days|--hours|--sources|--sleep|--rhythm] her diary from her own state (facts vs her fragments; --firsts = read-only milestones, --confidence = read-only reply-confidence facts, --wobbly [--limit N] = weakest links, --openers [--limit N] = first episode each UTC day, --closers [--limit N] = last episode each UTC day, --quiet-days [--limit N] = quiet stretches between episode days, --hours = episode counts by UTC hour, --sources = episode counts by source kind (counts only, no names), --sleep = last consolidation receipt, --rhythm [--limit N] = per-day chat/sleep facts, all read-only)");
             println!("  qq chunks --sleepy [--limit N]  coldest chunks, read-only (reteach favorites; never auto-pruned)");
             println!("  qq chunks --newest [--limit N]  freshest chunks, read-only (most recently seen first; seen 1x = fresh)");
             println!("  qq chunks --lonely [--limit N]  known chunks with no links yet, read-only (teach one beside a friend)");

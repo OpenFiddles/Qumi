@@ -531,6 +531,55 @@ pub fn hours(brain: &Brain) -> String {
     out
 }
 
+/// `qq diary --sources`: episode counts by recorded source *kind*
+/// (the part before ':' — talk, file, qbit, dataset, ...), as
+/// labeled facts. Read-only, counts only: the detail after ':' is
+/// never shown, so file names and QBit names never leak here, and
+/// no chunk names/text either. Only episodes still in her capped
+/// log are counted. A kind with odd characters reads as "other".
+/// No streaks, no guilt — where teaching came from is a fact, not
+/// a grade; she decides what it means.
+pub fn sources(brain: &Brain) -> String {
+    let mut out = String::from(
+        "[facts] episodes by source kind (from her episode log, read-only \u{2014} counts only, no names or text)\n",
+    );
+    if brain.episodes.is_empty() {
+        out.push_str("sources=(none yet \u{2014} no episodes recorded)\n");
+        return out;
+    }
+    let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
+    for ep in &brain.episodes {
+        let kind = ep.source.split(':').next().unwrap_or("");
+        let kind = if !kind.is_empty()
+            && kind.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            kind.to_ascii_lowercase()
+        } else {
+            "other".to_string()
+        };
+        *counts.entry(kind).or_default() += 1;
+    }
+    let mut rows: Vec<(String, usize)> = counts.into_iter().collect();
+    rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let busiest = rows.first().map(|r| r.1).unwrap_or(0);
+    let busiest_kinds: Vec<&str> = rows
+        .iter()
+        .filter(|r| r.1 == busiest)
+        .map(|r| r.0.as_str())
+        .collect();
+    out.push_str(&format!(
+        "episodes={} source_kinds={} busiest_source={} busiest_episodes={}\n",
+        brain.episodes.len(),
+        rows.len(),
+        busiest_kinds.join(","),
+        busiest
+    ));
+    for (kind, count) in &rows {
+        out.push_str(&format!("source={kind} episodes={count}\n"));
+    }
+    out
+}
+
 /// Read recent entries without writing (GUI section).
 #[allow(dead_code)] // GUI/tests
 pub fn read_diary(store: &Store, show: usize) -> String {
@@ -834,6 +883,40 @@ mod tests {
         assert!(out.contains("hour_utc=13 episodes=2"), "{out}");
         assert!(out.contains("hour_utc=23 episodes=1"), "{out}");
         assert!(!out.contains("moon"), "{out}");
+        assert!(!diary_path(&store).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sources_are_read_only_counts_by_kind_without_names() {
+        use crate::brain::Episode;
+        let dir = std::env::temp_dir().join(format!("qumi-sources-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.clone());
+        store.setup().unwrap();
+        let mut brain = store.load().unwrap();
+        let empty = sources(&brain);
+        assert!(empty.contains("sources=(none yet"), "{empty}");
+        let ep = |source: &str| Episode {
+            unix: 1_700_000_000,
+            source: source.into(),
+            chunks: vec!["moon".into()],
+        };
+        // talk x2, file x2 (different names), qbit x1, odd kind x1:
+        // tie named, kinds only — no file/QBit/chunk names leak.
+        brain.episodes = vec![
+            ep("talk"), ep("talk"),
+            ep("file:secret-notes.txt"), ep("file:diary-draft.md"),
+            ep("qbit:pip"), ep("weird source!"),
+        ];
+        let out = sources(&brain);
+        assert!(out.contains("episodes=6 source_kinds=4 busiest_source=file,talk busiest_episodes=2"), "{out}");
+        assert!(out.contains("source=file episodes=2"), "{out}");
+        assert!(out.contains("source=qbit episodes=1"), "{out}");
+        assert!(out.contains("source=other episodes=1"), "{out}");
+        for leak in ["secret", "diary-draft", "pip", "moon", "weird"] {
+            assert!(!out.contains(leak), "{leak} leaked: {out}");
+        }
         assert!(!diary_path(&store).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
