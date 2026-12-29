@@ -1865,6 +1865,50 @@ impl Brain {
         )
     }
 
+    /// `qq stats --link-health`: counts-only health of her stored
+    /// association links, in plain words. Buckets use her own
+    /// existing thresholds: strong links (|weight| >= 0.50) are the
+    /// ones sleep does not decay, wobbly links (0.05..0.50) decay
+    /// a little in sleep, faded links (< 0.05) are the ones her
+    /// own sleep would prune. Negative links are counted too —
+    /// a strong "no" is still something she learned. No chunk
+    /// names, nothing pruned/deleted/retaught here; sleep and
+    /// teaching stay her/Alyshia's explicit choices. Read-only.
+    pub fn link_health(&self) -> String {
+        let (mut strong, mut wobbly, mut faded, mut non_finite, mut negative) =
+            (0usize, 0usize, 0usize, 0usize, 0usize);
+        for w in self.edges.values() {
+            if !w.is_finite() {
+                non_finite += 1;
+                continue;
+            }
+            if *w < 0.0 { negative += 1; }
+            let a = w.abs();
+            if a >= 0.50 { strong += 1; }
+            else if a >= 0.05 { wobbly += 1; }
+            else { faded += 1; }
+        }
+        let total = self.edges.len();
+        let mut out = String::new();
+        if total == 0 {
+            out.push_str("  [facts] link health: no association links yet \u{2014} talk with her a little first\n");
+        } else {
+            out.push_str(&format!(
+                "  [facts] link health: {total} link(s) \u{2014} {strong} strong, {wobbly} wobbly, {faded} faded, {negative} negative (learned \"no\")\n"
+            ));
+            if non_finite > 0 {
+                out.push_str(&format!(
+                    "  [facts] {non_finite} link(s) have a non-finite weight (see: qq check-links)\n"
+                ));
+            }
+            if faded > 0 {
+                out.push_str("  [facts] faded links are the ones her own sleep would prune; nothing was pruned here.\n");
+            }
+        }
+        out.push_str("  [facts] counts only; reporting changed and taught nothing.\n");
+        out
+    }
+
     /// `qq say --dry-run "..."`: preview one conversational turn on
     /// a clone of her brain and report labeled-fact differences —
     /// reply she would give, new chunks, new/changed links — while
@@ -3442,6 +3486,26 @@ mod tests {
         assert!(out.contains("mood=unknown"), "{out}");
         assert!(!out.contains("secretchunk"), "no chunk names: {out}");
         assert_eq!(brain.edges, edges_before, "reporting changed her links");
+    }
+
+    #[test]
+    fn link_health_counts_only_buckets_read_only() {
+        let mut brain = Brain::newborn(11);
+        // No links yet: honest none-yet, nothing invented.
+        assert!(brain.link_health().contains("no association links yet"));
+        brain.edges.insert(("secretchunk".into(), "sky".into()), 0.50); // strong boundary
+        brain.edges.insert(("sky".into(), "rain".into()), -0.90); // strong learned "no"
+        brain.edges.insert(("rain".into(), "cloud".into()), 0.05); // wobbly boundary
+        brain.edges.insert(("cloud".into(), "dark".into()), 0.04); // faded
+        brain.edges.insert(("dark".into(), "quiet".into()), f32::NAN); // non-finite
+        let before = brain.edges.len();
+        let out = brain.link_health();
+        assert!(out.contains("5 link(s)"), "{out}");
+        assert!(out.contains("2 strong, 1 wobbly, 1 faded, 1 negative"), "{out}");
+        assert!(out.contains("1 link(s) have a non-finite weight"), "{out}");
+        assert!(out.contains("nothing was pruned here"), "{out}");
+        assert!(!out.contains("secretchunk"), "no chunk names: {out}");
+        assert_eq!(brain.edges.len(), before, "reporting changed her links");
     }
 
     #[test]
