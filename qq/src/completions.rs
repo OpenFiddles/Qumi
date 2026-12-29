@@ -23,7 +23,7 @@ pub const COMMANDS: &[&str] = &[
 fn flags_for(cmd: &str) -> &'static [&'static str] {
     match cmd {
         "setup" => &["--qbits", "--datasets"],
-        "stats" => &["--tiny", "--link-health"],
+        "stats" => &["--tiny", "--link-health", "--sequence-health"],
         "say" => &["--dry-run", "--think", "--stream"],
         "diary" => &["--firsts", "--confidence", "--wobbly", "--openers", "--closers", "--quiet-days", "--hours", "--sources", "--sleep", "--rhythm", "--limit"],
         "chunks" => &["--sleepy", "--newest", "--lonely", "--hubs", "--neighbors", "--bridges", "--next", "--prev", "--limit"],
@@ -138,7 +138,7 @@ mod tests {
         }
         // Flags main.rs really reads for these commands.
         for flag in ["--dry-run", "--firsts", "--wobbly", "--sleepy",
-                     "--neighbors", "--newest", "--last", "--preview", "--qbits", "--facts", "--tiny", "--link-health"] {
+                     "--neighbors", "--newest", "--last", "--preview", "--qbits", "--facts", "--tiny", "--link-health", "--sequence-health"] {
             assert!(s.contains(flag), "bash script missing {flag}");
         }
     }

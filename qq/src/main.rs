@@ -136,6 +136,16 @@ fn real_main() {
                 println!("qumi not-born-yet (run: qq setup)");
             }
         }
+        "stats" if args.iter().any(|a| a == "--sequence-health") => {
+            // Counts-only sequence health; never births her to
+            // report, and never prunes — sleep stays her choice.
+            if store.is_born() {
+                let brain = store.load().expect("load Qumi");
+                print!("{}", brain.sequence_health());
+            } else {
+                println!("qumi not-born-yet (run: qq setup)");
+            }
+        }
         "stats" if args.iter().any(|a| a == "--tiny") => {
             // One counts-only line; never births her just to report.
             if store.is_born() {
@@ -644,7 +654,7 @@ fn real_main() {
             println!("                    --qbits enables QBit siblings (off by default)");
             println!("  qq                talk to her (TUI)");
             println!("  qq say \"...\"      say one thing, she learns + replies (--think = labeled think block, --stream = NDJSON live, --dry-run = preview only, nothing kept)");
-            println!("  qq stats [--tiny|--link-health] chunks, associations, mood, curiosity (--tiny = one counts-only line, --link-health = counts-only strong/wobbly/faded links, never births her, never prunes)");
+            println!("  qq stats [--tiny|--link-health|--sequence-health] chunks, associations, mood, curiosity (--tiny = one counts-only line, --link-health/--sequence-health = counts-only strong/wobbly/faded links/sequence steps, never births her, never prunes)");
             println!("  qq scrape-internet <url|topic>");
             println!("                    she reads it, learns distilled chunks,");
             println!("                    page discarded, source recorded.");

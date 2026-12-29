@@ -1915,6 +1915,51 @@ impl Brain {
         out
     }
 
+    /// `qq stats --sequence-health`: counts-only health of her
+    /// stored sequence steps (trigram transitions), in plain
+    /// words. Same buckets as link health, from her own sleep
+    /// thresholds: strong steps (|weight| >= 0.50), wobbly steps
+    /// (0.05..0.50), faded steps (< 0.05) are the ones her own
+    /// sleep would prune. Negative steps are counted too — a
+    /// learned "not that order" is still something she learned.
+    /// No chunk names, nothing pruned/deleted/retaught here;
+    /// sleep and teaching stay her/Alyshia's explicit choices.
+    /// Read-only.
+    pub fn sequence_health(&self) -> String {
+        let (mut strong, mut wobbly, mut faded, mut non_finite, mut negative) =
+            (0usize, 0usize, 0usize, 0usize, 0usize);
+        for w in self.transitions.values() {
+            if !w.is_finite() {
+                non_finite += 1;
+                continue;
+            }
+            if *w < 0.0 { negative += 1; }
+            let a = w.abs();
+            if a >= 0.50 { strong += 1; }
+            else if a >= 0.05 { wobbly += 1; }
+            else { faded += 1; }
+        }
+        let total = self.transitions.len();
+        let mut out = String::new();
+        if total == 0 {
+            out.push_str("  [facts] sequence health: no sequence steps yet \u{2014} talk with her a little first\n");
+        } else {
+            out.push_str(&format!(
+                "  [facts] sequence health: {total} step(s) \u{2014} {strong} strong, {wobbly} wobbly, {faded} faded, {negative} negative (learned \"not that order\")\n"
+            ));
+            if non_finite > 0 {
+                out.push_str(&format!(
+                    "  [facts] {non_finite} step(s) have a non-finite weight (see: qq check-links)\n"
+                ));
+            }
+            if faded > 0 {
+                out.push_str("  [facts] faded steps are the ones her own sleep would prune; nothing was pruned here.\n");
+            }
+        }
+        out.push_str("  [facts] counts only; reporting changed and taught nothing.\n");
+        out
+    }
+
     /// `qq say --dry-run "..."`: preview one conversational turn on
     /// a clone of her brain and report labeled-fact differences —
     /// reply she would give, new chunks, new/changed links — while
@@ -3512,6 +3557,26 @@ mod tests {
         assert!(out.contains("nothing was pruned here"), "{out}");
         assert!(!out.contains("secretchunk"), "no chunk names: {out}");
         assert_eq!(brain.edges.len(), before, "reporting changed her links");
+    }
+
+    #[test]
+    fn sequence_health_counts_only_buckets_read_only() {
+        let mut brain = Brain::newborn(11);
+        // No steps yet: honest none-yet, nothing invented.
+        assert!(brain.sequence_health().contains("no sequence steps yet"));
+        brain.transitions.insert(("secretchunk".into(), "sky".into(), "blue".into()), 0.50); // strong boundary
+        brain.transitions.insert(("sky".into(), "blue".into(), "soft".into()), -0.90); // strong learned "not that order"
+        brain.transitions.insert(("blue".into(), "soft".into(), "rain".into()), 0.05); // wobbly boundary
+        brain.transitions.insert(("soft".into(), "rain".into(), "cloud".into()), 0.04); // faded
+        brain.transitions.insert(("rain".into(), "cloud".into(), "dark".into()), f32::NAN); // non-finite
+        let before = brain.transitions.len();
+        let out = brain.sequence_health();
+        assert!(out.contains("5 step(s)"), "{out}");
+        assert!(out.contains("2 strong, 1 wobbly, 1 faded, 1 negative"), "{out}");
+        assert!(out.contains("1 step(s) have a non-finite weight"), "{out}");
+        assert!(out.contains("nothing was pruned here"), "{out}");
+        assert!(!out.contains("secretchunk"), "no chunk names: {out}");
+        assert_eq!(brain.transitions.len(), before, "reporting changed her sequences");
     }
 
     #[test]
