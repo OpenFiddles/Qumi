@@ -1042,6 +1042,26 @@ pub fn handle_request(
             (200, "application/json",
              format!("{{\"hubs\":[{}]}}", items.join(",")))
         }
+        ("GET", "/api/sizes") => {
+            // Read-only counts-only storage facts for the Android
+            // Live card: sizes by kind, no paths/chunk/QBit names.
+            // Same token gate as every /api route; reading never
+            // deletes, moves, or prunes — trimming stays Alyshia's
+            // explicit choice (.neurons backup first).
+            let guard = state.inner.lock().unwrap();
+            let kinds = crate::agent::sizes_by_kind(&guard.store);
+            let (files, bytes) = kinds.iter().fold((0u64, 0u64), |(f, b), k| (f + k.1, b + k.2));
+            let items: Vec<String> = kinds.iter()
+                .map(|(label, count, size)| format!(
+                    "{{\"kind\":\"{}\",\"files\":{},\"bytes\":{},\"human\":\"{}\"}}",
+                    json_escape(label), count, size,
+                    json_escape(&crate::agent::human_bytes(*size))))
+                .collect();
+            (200, "application/json",
+             format!("{{\"kinds\":[{}],\"total_files\":{},\"total_bytes\":{},\"total_human\":\"{}\"}}",
+                     items.join(","), files, bytes,
+                     json_escape(&crate::agent::human_bytes(bytes))))
+        }
         ("POST", "/api/say") => {
             let text = match parse_json_text(body) {
                 Some(t) => t,
@@ -1889,6 +1909,26 @@ mod tests {
         // Read-only: stats identical after reading hubs.
         let (_, _, after) = handle_request("GET", "/api/stats", None, b"", &state);
         assert_eq!(before, after, "reading hubs changed her state");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sizes_endpoint_counts_only_read_only() {
+        let (state, dir) = temp_state("sizes", None);
+        say(&state, "blue sky bright");
+        let (_, _, before) = handle_request("GET", "/api/stats", None, b"", &state);
+        let (status, ctype, body) = handle_request("GET", "/api/sizes", None, b"", &state);
+        assert_eq!(status, 200);
+        assert_eq!(ctype, "application/json");
+        assert!(body.contains("\"kind\":\"brain files\""), "{body}");
+        assert!(body.contains("\"kind\":\"QBits (own homes)\""), "{body}");
+        assert!(body.contains("\"total_files\":"), "{body}");
+        assert!(body.contains("\"total_human\":"), "{body}");
+        // Counts only: no paths or chunk names leak.
+        assert!(!body.contains(&dir.display().to_string()), "{body}");
+        assert!(!body.contains("blue"), "{body}");
+        let (_, _, after) = handle_request("GET", "/api/stats", None, b"", &state);
+        assert_eq!(before, after, "reading sizes changed her state");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

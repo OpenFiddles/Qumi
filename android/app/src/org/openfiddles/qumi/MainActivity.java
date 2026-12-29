@@ -450,6 +450,19 @@ public class MainActivity extends Activity {
         hubsNote.setText("Loading hub chunks…");
         hubsNote.setTextColor(Appearance.muted(this)); hubsNote.setTextSize(14);
         hubsBox.addView(hubsNote);
+        // Sizes mini-card: counts-only storage by kind (solid
+        // Ember, baby sky blue + softened orange, no liquid
+        // glass). No paths/names, never deletes — trimming is
+        // Alyshia's explicit choice, .neurons backup first.
+        TextView sizesHead = new TextView(this);
+        sizesHead.setText("📦 Her home by kind — counts only, nothing deleted");
+        sizesHead.setTextSize(16); sizesHead.setTypeface(Typeface.DEFAULT_BOLD);
+        sizesHead.setTextColor(fg());
+        messagesBox.addView(sizesHead);
+        TextView sizesNote = new TextView(this);
+        sizesNote.setText("Loading sizes…");
+        sizesNote.setTextColor(Appearance.muted(this)); sizesNote.setTextSize(14);
+        messagesBox.addView(sizesNote);
         new Thread(() -> {
             try {
                 JSONObject s = QumiApi.getJson(this, "/api/stats");
@@ -496,6 +509,29 @@ public class MainActivity extends Activity {
                 } catch (Exception hubsErr) {
                     runOnUiThread(() -> hubsNote.setText(
                             "Hub chunks unavailable: " + hubsErr.getMessage()));
+                }
+                // Sizes load separately: a sizes failure never breaks stats.
+                try {
+                    JSONObject sizes = QumiApi.getJson(this, "/api/sizes");
+                    JSONArray kinds = sizes.optJSONArray("kinds");
+                    StringBuilder sz = new StringBuilder();
+                    if (kinds != null) {
+                        for (int i = 0; i < kinds.length(); i++) {
+                            JSONObject k = kinds.optJSONObject(i);
+                            if (k == null) continue;
+                            sz.append(k.optString("kind")).append(": ")
+                              .append(k.optLong("files")).append(" file(s) · ")
+                              .append(k.optString("human")).append("\n");
+                        }
+                    }
+                    sz.append("total: ").append(sizes.optLong("total_files"))
+                      .append(" file(s) · ").append(sizes.optString("total_human"))
+                      .append("\nTrimming is your choice — export a .neurons backup first.");
+                    String sizesText = sz.toString();
+                    runOnUiThread(() -> sizesNote.setText(sizesText));
+                } catch (Exception sizesErr) {
+                    runOnUiThread(() -> sizesNote.setText(
+                            "Sizes unavailable: " + sizesErr.getMessage()));
                 }
                 StringBuilder sb = new StringBuilder();
                 sb.append(sleeping ? "🌙 Sleeping (she decided)\n" : "☀ Awake\n");

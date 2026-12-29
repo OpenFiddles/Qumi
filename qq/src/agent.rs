@@ -589,7 +589,7 @@ pub fn brain_size_warning(store: &Store) -> Option<String> {
 /// safe to paste or show in the app. Symlinks are counted, never
 /// followed. Nothing is deleted, moved, or pruned; trimming stays
 /// Alyshia's explicit choice (export a .neurons backup first).
-pub fn sizes(store: &Store) -> String {
+pub fn sizes_by_kind(store: &Store) -> [(&'static str, u64, u64); 6] {
     // (label, file count, bytes)
     let mut kinds: [(&str, u64, u64); 6] = [
         ("brain files", 0, 0),
@@ -634,15 +634,23 @@ pub fn sizes(store: &Store) -> String {
             kinds[idx].2 += meta.len();
         }
     }
-    let human = |bytes: u64| -> String {
-        if bytes >= 1_048_576 {
-            format!("{:.2} MB", bytes as f64 / 1_048_576.0)
-        } else if bytes >= 1024 {
-            format!("{:.1} KB", bytes as f64 / 1024.0)
-        } else {
-            format!("{bytes} B")
-        }
-    };
+    kinds
+}
+
+/// Human-readable size for `qq sizes` and the app sizes card.
+pub fn human_bytes(bytes: u64) -> String {
+    if bytes >= 1_048_576 {
+        format!("{:.2} MB", bytes as f64 / 1_048_576.0)
+    } else if bytes >= 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+pub fn sizes(store: &Store) -> String {
+    let kinds = sizes_by_kind(store);
+    let human = human_bytes;
     let (files, bytes) = kinds.iter().fold((0u64, 0u64), |(f, b), k| (f + k.1, b + k.2));
     let mut out = String::from("[facts] her home by kind (counts only, read-only — nothing deleted)\n");
     for (label, count, size) in kinds {
