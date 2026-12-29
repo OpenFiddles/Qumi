@@ -1574,6 +1574,22 @@ impl Brain {
         out
     }
 
+    /// `qq stats --tiny`: one counts-only line for a Termux prompt,
+    /// widget, or little screen. No chunk names, paths, or scripted
+    /// words; non-finite feelings read as unknown, never invented.
+    /// Read-only: reporting changes and teaches nothing.
+    pub fn tiny_stats(&self) -> String {
+        fn num(v: f32) -> String {
+            if v.is_finite() { format!("{v:.2}") } else { "unknown".to_string() }
+        }
+        format!(
+            "qumi chunks={} links={} transitions={} episodes={} since_sleep={} mood={} curiosity={} confidence={}\n",
+            self.nodes.len(), self.edges.len(), self.transitions.len(),
+            self.episodes.len(), self.episodes_since_sleep,
+            num(self.mood), num(self.curiosity), num(self.last_confidence)
+        )
+    }
+
     /// `qq say --dry-run "..."`: preview one conversational turn on
     /// a clone of her brain and report labeled-fact differences —
     /// reply she would give, new chunks, new/changed links — while
@@ -3003,6 +3019,22 @@ mod tests {
         brain.edges.insert(("rain".into(), "zebra".into()), 0.40);
         brain.edges.insert(("puddle".into(), "blue".into()), 0.40);
         assert!(brain.hub_or_lonely_play(None).contains("none yet"));
+    }
+
+    #[test]
+    fn tiny_stats_one_line_counts_only_read_only() {
+        let mut brain = Brain::newborn(11);
+        brain.nodes.insert("secretchunk".into(), Node::new(0.5, 3));
+        brain.edges.insert(("secretchunk".into(), "sky".into()), 0.5);
+        brain.mood = f32::NAN;
+        let edges_before = brain.edges.clone();
+        let out = brain.tiny_stats();
+        assert_eq!(out.lines().count(), 1, "{out}");
+        assert!(out.starts_with("qumi chunks="), "{out}");
+        assert!(out.contains("links=1"), "{out}");
+        assert!(out.contains("mood=unknown"), "{out}");
+        assert!(!out.contains("secretchunk"), "no chunk names: {out}");
+        assert_eq!(brain.edges, edges_before, "reporting changed her links");
     }
 
     #[test]
