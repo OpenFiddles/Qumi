@@ -345,6 +345,26 @@ pub fn rhythm(store: &Store, name: &str, limit: usize) -> Result<String, String>
     ))
 }
 
+/// `qq qbit hubs <name> [--limit N]`: that sibling's own most-connected
+/// chunks, under its own name — never Qumi's, never ranked against her
+/// or other QBits. Read-only: a hub is a fact, not a favorite; nothing
+/// is linked, pruned, taught, saved, or shared.
+pub fn hubs(store: &Store, name: &str, limit: usize) -> Result<String, String> {
+    let (_qstore, qbit) = load_qbit(store, name)?;
+    let hubs = qbit.hub_chunks(limit.clamp(1, 100));
+    let mut out = format!("QBit {name} hub chunks (its own links only, no ranking)\n");
+    if hubs.is_empty() {
+        out.push_str("  none yet \u{2014} no chunk has a recorded link yet\n");
+    }
+    for (chunk, neighbors, strength, seen, importance) in hubs {
+        out.push_str(&format!(
+            "  {chunk} \u{b7} {neighbors} neighbors \u{b7} link strength {strength:.2} \u{b7} seen {seen}x \u{b7} importance {importance:.2}\n"
+        ));
+    }
+    out.push_str("[facts] most-connected first, read-only \u{2014} teach around them, nothing auto-linked or pruned\n");
+    Ok(out)
+}
+
 pub fn play_tug_of_war(store: &Store, name: &str, guess: Option<&str>) -> Result<String, String> {
     let (_qstore, qbit) = load_qbit(store, name)?;
     let hint = format!("qq qbit play {name} tug-of-war <chunk>");
@@ -702,6 +722,33 @@ mod tests {
         assert!(rhythm(&store, "nope", 14).is_err());
         store.config_set("qbits_enabled", "false").unwrap();
         assert!(rhythm(&store, "pip", 14).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn qbit_hubs_own_chunks_read_only() {
+        let (store, dir) = temp_store("hubs", true);
+        let qumi = taught_qumi(&store);
+        spawn(&store, &qumi, "pip", None).unwrap();
+        let blank = hubs(&store, "pip", 12).unwrap();
+        assert!(blank.contains("QBit pip hub chunks"), "{blank}");
+        assert!(blank.contains("no ranking"), "{blank}");
+        assert!(blank.contains("none yet"), "{blank}");
+        for _ in 0..3 {
+            say(&store, "pip", "moon glow soft").unwrap();
+        }
+        let before = std::fs::read(qbit_dir(&store, "pip").join(".qumi")).unwrap();
+        let out = hubs(&store, "pip", 2).unwrap();
+        assert!(out.contains("moon"), "{out}");
+        assert!(out.contains("neighbors"), "{out}");
+        assert!(!out.contains("apple"), "Qumi's chunks stay out: {out}");
+        assert_eq!(out.lines().filter(|l| l.contains("neighbors")).count(), 2, "{out}");
+        let after = std::fs::read(qbit_dir(&store, "pip").join(".qumi")).unwrap();
+        assert_eq!(before, after);
+        assert_eq!(store.load().unwrap().edge_weight("moon", "glow"), 0.0);
+        assert!(hubs(&store, "nope", 12).is_err());
+        store.config_set("qbits_enabled", "false").unwrap();
+        assert!(hubs(&store, "pip", 12).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
