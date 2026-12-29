@@ -1621,6 +1621,96 @@ impl Brain {
         out
     }
 
+    /// `qq play prev-or-next [chunk]`: she shows two chunks she
+    /// knows (alphabetical, so the ask leaks no order); her person
+    /// guesses which one comes first in the sequences she recorded
+    /// — the middle -> next step of her trigram transitions, the
+    /// same facts as `qq chunks --next`. A pair is only dealt when
+    /// exactly one direction has a positive total: pairs recorded
+    /// both ways are honestly both and never dealt, and valence
+    /// seeds, dangling chunks, non-finite weights, and same-chunk
+    /// steps never count. The pick rotates deterministically with
+    /// her chunk/transition counts. Read-only: guessing teaches
+    /// and changes nothing, and no line is scripted for her.
+    pub fn prev_or_next_play(&self, guess: Option<&str>) -> String {
+        const GLUE: [&str; 16] = [
+            "is", "are", "was", "were", "the", "a", "an", "and", "or", "to", "of", "in",
+            "on", "it", "that", "this",
+        ];
+        use std::collections::HashMap;
+        // (first, second) -> (total weight, distinct contexts)
+        let mut ordered: HashMap<(&str, &str), (f32, usize)> = HashMap::new();
+        for ((prev, mid, next), w) in &self.transitions {
+            if mid == next || !w.is_finite()
+                || mid.contains('+') || next.contains('+')
+                || self.is_valence_word(prev) || self.is_valence_word(mid)
+                || self.is_valence_word(next)
+                || !self.nodes.contains_key(prev)
+                || !self.nodes.contains_key(mid)
+                || !self.nodes.contains_key(next) {
+                continue;
+            }
+            let e = ordered.entry((mid.as_str(), next.as_str())).or_insert((0.0, 0));
+            e.0 += w;
+            e.1 += 1;
+        }
+        // Unordered pair (alphabetical) -> (forward, backward) facts.
+        let mut pairs: Vec<(&str, &str, (f32, usize), (f32, usize))> = Vec::new();
+        for ((a, b), facts) in &ordered {
+            if a < b {
+                let back = ordered.get(&(b, a)).copied().unwrap_or((0.0, 0));
+                pairs.push((a, b, *facts, back));
+            } else if !ordered.contains_key(&(b, a)) {
+                pairs.push((b, a, (0.0, 0), *facts));
+            }
+        }
+        pairs.retain(|(_, _, fwd, back)| (fwd.0 > 0.0) != (back.0 > 0.0));
+        if pairs.iter().any(|(a, b, _, _)| !GLUE.contains(a) && !GLUE.contains(b)) {
+            pairs.retain(|(a, b, _, _)| !GLUE.contains(a) && !GLUE.contains(b));
+        }
+        pairs.sort_by(|x, y| x.0.cmp(y.0).then_with(|| x.1.cmp(y.1)));
+        if pairs.is_empty() {
+            return "  none yet \u{2014} she needs a recorded sequence step in one direction only first (talk with her a little, then play; no round is invented)\n".to_string();
+        }
+        let pick = (self.nodes.len().wrapping_mul(31).wrapping_add(self.transitions.len()))
+            % pairs.len();
+        let (a, b, fwd, back) = pairs[pick];
+        let answer = if fwd.0 > 0.0 { a } else { b };
+        let mut out = String::new();
+        out.push_str(&format!("  [facts] two chunks she knows: {a} / {b}\n"));
+        match guess {
+            None => {
+                out.push_str("  [facts] which comes first in the sequences she recorded? (guess that chunk)\n");
+                out.push_str(&format!("  [facts] guess: qq play prev-or-next {a}   or   qq play prev-or-next {b}\n"));
+            }
+            Some(g) => {
+                let g = g.to_ascii_lowercase();
+                for (first, second, (total, contexts)) in [(a, b, fwd), (b, a, back)] {
+                    if contexts > 0 {
+                        out.push_str(&format!(
+                            "  [facts] {first} -> {second}: sequence total now {total:.2} across {contexts} context(s)\n"
+                        ));
+                    } else {
+                        out.push_str(&format!(
+                            "  [facts] {first} -> {second}: no sequence step recorded\n"
+                        ));
+                    }
+                }
+                if g != a && g != b {
+                    out.push_str(&format!(
+                        "  [facts] {g} was not one of the two chunks in this round\n"
+                    ));
+                }
+                out.push_str(&format!(
+                    "  [facts] answer: {answer} comes first \u{2014} your guess ({g}) {}\n",
+                    if g == answer { "matched" } else { "did not match" }
+                ));
+                out.push_str("  [facts] guessing taught and changed nothing; yes/no while talking is how she learns.\n");
+            }
+        }
+        out
+    }
+
     /// `qq stats --tiny`: one counts-only line for a Termux prompt,
     /// widget, or little screen. No chunk names, paths, or scripted
     /// words; non-finite feelings read as unknown, never invented.
@@ -3102,6 +3192,42 @@ mod tests {
         brain.edges.insert(("rain".into(), "zebra".into()), 0.40);
         brain.edges.insert(("puddle".into(), "blue".into()), 0.40);
         assert!(brain.hub_or_lonely_play(None).contains("none yet"));
+    }
+
+
+    #[test]
+    fn prev_or_next_play_reveals_sequence_facts_read_only() {
+        let mut brain = Brain::newborn(11);
+        // Seeds alone: no recorded step, honest gap.
+        assert!(brain.prev_or_next_play(None).contains("none yet"));
+        for name in ["sky", "blue", "cloud", "rain"] {
+            brain.nodes.insert(name.into(), Node::new(0.5, 3));
+        }
+        // blue -> cloud in two contexts; cloud -> blue also recorded,
+        // so that pair is honestly both and never dealt.
+        brain.transitions.insert(("sky".into(), "blue".into(), "cloud".into()), 0.6);
+        brain.transitions.insert(("rain".into(), "blue".into(), "cloud".into()), 0.3);
+        brain.transitions.insert(("sky".into(), "cloud".into(), "blue".into()), 0.4);
+        // The only one-direction pair: rain -> sky. Junk never counts.
+        brain.transitions.insert(("blue".into(), "rain".into(), "sky".into()), 0.5);
+        brain.transitions.insert(("blue".into(), "rain".into(), "yes".into()), 5.0);
+        brain.transitions.insert(("blue".into(), "rain".into(), "ghost".into()), 5.0);
+        brain.transitions.insert(("cloud".into(), "rain".into(), "sky".into()), f32::NAN);
+        brain.transitions.insert(("blue".into(), "rain".into(), "rain".into()), 5.0);
+        let transitions_before = brain.transitions.len();
+        let ask = brain.prev_or_next_play(None);
+        assert!(ask.contains("two chunks she knows: rain / sky"), "{ask}");
+        assert!(ask.contains("which comes first"), "{ask}");
+        assert!(!ask.contains("0.50"), "ask must not leak weights: {ask}");
+        let right = brain.prev_or_next_play(Some("rain"));
+        let wrong = brain.prev_or_next_play(Some("sky"));
+        assert!(right.contains("answer: rain comes first"), "{right}");
+        assert!(right.contains("rain -> sky: sequence total now 0.50"), "{right}");
+        assert!(right.contains("sky -> rain: no sequence step recorded"), "{right}");
+        assert_ne!(right.contains("did not match"), wrong.contains("did not match"));
+        assert!(right.contains("guessing taught and changed nothing"), "{right}");
+        // Count only: the NaN junk entry makes map equality false.
+        assert_eq!(brain.transitions.len(), transitions_before, "guessing changed her sequences");
     }
 
     #[test]
