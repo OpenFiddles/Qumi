@@ -1062,6 +1062,16 @@ pub fn handle_request(
                      items.join(","), files, bytes,
                      json_escape(&crate::agent::human_bytes(bytes))))
         }
+        ("GET", "/api/tiny") => {
+            // Read-only counts-only glance line for the Android
+            // Live chip: same facts as `qq stats --tiny`, no chunk
+            // names or paths. Same token gate as every /api route;
+            // reading teaches and changes nothing.
+            let guard = state.inner.lock().unwrap();
+            let tiny = guard.brain.tiny_stats();
+            (200, "application/json",
+             format!("{{\"tiny\":\"{}\"}}", json_escape(tiny.trim_end())))
+        }
         ("POST", "/api/say") => {
             let text = match parse_json_text(body) {
                 Some(t) => t,
@@ -1929,6 +1939,26 @@ mod tests {
         assert!(!body.contains("blue"), "{body}");
         let (_, _, after) = handle_request("GET", "/api/stats", None, b"", &state);
         assert_eq!(before, after, "reading sizes changed her state");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tiny_endpoint_counts_only_read_only() {
+        let (state, dir) = temp_state("tiny", None);
+        say(&state, "blue sky bright");
+        let (_, _, before) = handle_request("GET", "/api/stats", None, b"", &state);
+        let (status, ctype, body) = handle_request("GET", "/api/tiny", None, b"", &state);
+        assert_eq!(status, 200);
+        assert_eq!(ctype, "application/json");
+        assert!(body.contains("\"tiny\":\"qumi chunks="), "{body}");
+        assert!(body.contains("links="), "{body}");
+        assert!(body.contains("mood="), "{body}");
+        // Counts only: no paths or chunk names leak, one line only.
+        assert!(!body.contains(&dir.display().to_string()), "{body}");
+        assert!(!body.contains("blue"), "{body}");
+        assert!(!body.contains("\\n"), "{body}");
+        let (_, _, after) = handle_request("GET", "/api/stats", None, b"", &state);
+        assert_eq!(before, after, "reading tiny changed her state");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

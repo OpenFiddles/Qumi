@@ -428,6 +428,26 @@ public class MainActivity extends Activity {
         refresh.setAllCaps(false);
         refresh.setOnClickListener(v -> showLive());
         messagesBox.addView(refresh);
+        // Tiny glance chip: Drop #72's counts-only line via
+        // /api/tiny (solid Ember, baby sky blue + softened
+        // orange, no liquid glass). No chunk names/paths;
+        // tapping copies the line for a widget/notes.
+        TextView tinyChip = new TextView(this);
+        tinyChip.setText("🐣 Loading her tiny glance…");
+        tinyChip.setTextColor(0xFF2E9BE6); // baby sky blue
+        tinyChip.setTextSize(14);
+        GradientDrawable tinyBg = new GradientDrawable();
+        tinyBg.setColor(surface());
+        tinyBg.setCornerRadius(dp(16));
+        tinyBg.setStroke(dp(1), 0xFFF07840); // softened fiery orange
+        tinyChip.setBackground(tinyBg);
+        tinyChip.setPadding(dp(12), dp(8), dp(12), dp(8));
+        LinearLayout.LayoutParams tinyLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        tinyLp.setMargins(0, dp(4), 0, dp(4));
+        tinyChip.setLayoutParams(tinyLp);
+        messagesBox.addView(tinyChip);
         StatsChartView chart = new StatsChartView(this);
         messagesBox.addView(chart);
         TextView t = new TextView(this);
@@ -468,6 +488,18 @@ public class MainActivity extends Activity {
                 JSONObject s = QumiApi.getJson(this, "/api/stats");
                 StatsHistory.record(this, s);
                 runOnUiThread(() -> chart.setData(s, StatsHistory.points(this)));
+                // Tiny loads separately: a tiny failure never breaks stats.
+                try {
+                    String tiny = QumiApi.getJson(this, "/api/tiny")
+                            .optString("tiny");
+                    runOnUiThread(() -> {
+                        tinyChip.setText("🐣 " + tiny);
+                        tinyChip.setOnClickListener(v -> copy(tiny, "Tiny glance copied"));
+                    });
+                } catch (Exception tinyErr) {
+                    runOnUiThread(() -> tinyChip.setText(
+                            "Tiny glance unavailable: " + tinyErr.getMessage()));
+                }
                 // Hubs load separately: a hubs failure never breaks stats.
                 try {
                     JSONArray hubs = QumiApi.getJson(this, "/api/hubs")
