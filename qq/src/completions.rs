@@ -27,7 +27,7 @@ fn flags_for(cmd: &str) -> &'static [&'static str] {
         "diary" => &["--firsts", "--confidence", "--wobbly", "--openers", "--closers", "--sleep", "--rhythm", "--limit"],
         "chunks" => &["--sleepy", "--newest", "--lonely", "--hubs", "--neighbors", "--bridges", "--limit"],
         "why" => &["--last"],
-        "play" => &["echo-or-new", "echo", "new", "question-word", "who", "what", "where", "when", "tug-of-war", "neighbor-or-not", "yes", "no"],
+        "play" => &["echo-or-new", "echo", "new", "question-word", "who", "what", "where", "when", "tug-of-war", "neighbor-or-not", "yes", "no", "hub-or-lonely", "hub", "lonely"],
         "import" => &["--preview", "--force"],
         "export" => &["--checklist", "--force"],
         "serve" => &["--port", "--local", "--lan", "--token", "--no-token"],

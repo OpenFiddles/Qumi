@@ -1493,6 +1493,87 @@ impl Brain {
         out
     }
 
+    /// `qq play hub-or-lonely [hub|lonely]`: she shows one chunk
+    /// she knows; her person guesses whether it is a hub (two or
+    /// more distinct neighbors) or lonely (no neighbors yet) —
+    /// the same labeled-fact definitions as `qq chunks --hubs` /
+    /// `--lonely`, so valence seeds, self-loops, dangling and
+    /// non-finite links never count, and a chunk with exactly one
+    /// neighbor is honestly neither and never dealt. A round
+    /// needs at least one hub and one lonely chunk, otherwise
+    /// there is nothing fair to guess and she says so. The pick
+    /// rotates deterministically with her chunk/link counts and
+    /// the ask leaks no counts. Read-only: guessing teaches and
+    /// changes nothing, and no line is scripted for her.
+    pub fn hub_or_lonely_play(&self, guess: Option<bool>) -> String {
+        const GLUE: [&str; 16] = [
+            "is", "are", "was", "were", "the", "a", "an", "and", "or", "to", "of", "in",
+            "on", "it", "that", "this",
+        ];
+        use std::collections::{HashMap, HashSet};
+        let mut neighbors: HashMap<&str, HashSet<&str>> = HashMap::new();
+        let mut strength: HashMap<&str, f32> = HashMap::new();
+        for ((from, to), w) in &self.edges {
+            if from == to || !w.is_finite()
+                || self.is_valence_word(from) || self.is_valence_word(to)
+                || !self.nodes.contains_key(from) || !self.nodes.contains_key(to) {
+                continue;
+            }
+            neighbors.entry(from.as_str()).or_default().insert(to.as_str());
+            neighbors.entry(to.as_str()).or_default().insert(from.as_str());
+            *strength.entry(from.as_str()).or_default() += w.abs();
+            *strength.entry(to.as_str()).or_default() += w.abs();
+        }
+        let mut chunks: Vec<&String> = self.nodes.keys()
+            .filter(|c| !c.contains('+') && !self.is_valence_word(c))
+            .collect();
+        if chunks.iter().any(|c| !GLUE.contains(&c.as_str())) {
+            chunks.retain(|c| !GLUE.contains(&c.as_str()));
+        }
+        chunks.sort();
+        // (name, neighbor count, total strength, seen); only the
+        // two honest extremes are dealt.
+        let mut eligible: Vec<(&String, usize, f32, u64)> = chunks.iter()
+            .map(|name| {
+                let n = neighbors.get(name.as_str()).map_or(0, |set| set.len());
+                (*name, n, strength.get(name.as_str()).copied().unwrap_or(0.0),
+                 self.nodes[*name].seen)
+            })
+            .filter(|(_, n, _, _)| *n == 0 || *n >= 2)
+            .collect();
+        eligible.sort_by(|a, b| a.0.cmp(b.0));
+        let has_hub = eligible.iter().any(|(_, n, _, _)| *n >= 2);
+        let has_lonely = eligible.iter().any(|(_, n, _, _)| *n == 0);
+        if !has_hub || !has_lonely {
+            return "  none yet \u{2014} she needs at least one hub chunk (two or more neighbors) and one lonely chunk (no neighbors yet) first (talk with her a little, then play; no round is invented)\n".to_string();
+        }
+        let pick = (chunks.len().wrapping_mul(31).wrapping_add(self.edges.len()))
+            % eligible.len();
+        let (name, count, total, seen) = eligible[pick];
+        let is_hub = count >= 2;
+        let mut out = String::new();
+        out.push_str(&format!("  [facts] one chunk she knows: {name}\n"));
+        match guess {
+            None => {
+                out.push_str("  [facts] is it a hub (two or more neighbors) or lonely (no neighbors yet) in her mind right now? (hub / lonely)\n");
+                out.push_str("  [facts] guess: qq play hub-or-lonely hub   or   qq play hub-or-lonely lonely\n");
+            }
+            Some(g) => {
+                out.push_str(&format!(
+                    "  [facts] {name}: neighbors {count} \u{b7} link strength now {total:.2} \u{b7} seen {seen}x\n"
+                ));
+                out.push_str(&format!(
+                    "  [facts] answer: {} \u{2014} your guess ({}) {}\n",
+                    if is_hub { "hub" } else { "lonely" },
+                    if g { "hub" } else { "lonely" },
+                    if g == is_hub { "matched" } else { "did not match" }
+                ));
+                out.push_str("  [facts] guessing taught and changed nothing; yes/no while talking is how she learns.\n");
+            }
+        }
+        out
+    }
+
     /// `qq say --dry-run "..."`: preview one conversational turn on
     /// a clone of her brain and report labeled-fact differences —
     /// reply she would give, new chunks, new/changed links — while
@@ -2887,6 +2968,41 @@ mod tests {
         assert_ne!(yes.contains("did not match"), no.contains("did not match"));
         assert!(yes.contains("guessing taught and changed nothing"), "{yes}");
         assert_eq!(brain.edges, edges_before, "guessing changed her links");
+    }
+
+    #[test]
+    fn hub_or_lonely_play_reveals_neighbor_facts_read_only() {
+        let mut brain = Brain::newborn(11);
+        // Seeds alone, then only a hub with no lonely chunk: no
+        // fair round, honest gap both times.
+        assert!(brain.hub_or_lonely_play(None).contains("none yet"));
+        for name in ["sky", "blue", "cloud", "rain", "zebra", "puddle"] {
+            brain.nodes.insert(name.into(), Node::new(0.5, 3));
+        }
+        brain.edges.insert(("sky".into(), "blue".into()), 0.90);
+        brain.edges.insert(("sky".into(), "cloud".into()), 0.60);
+        // Exactly-one-neighbor chunks are neither and never dealt;
+        // self-loops, valence and dangling links never count.
+        brain.edges.insert(("zebra".into(), "zebra".into()), 5.0);
+        brain.edges.insert(("zebra".into(), "yes".into()), 5.0);
+        brain.edges.insert(("zebra".into(), "ghost".into()), 5.0);
+        let edges_before = brain.edges.clone();
+        let ask = brain.hub_or_lonely_play(None);
+        assert!(ask.contains("one chunk she knows:"), "{ask}");
+        assert!(ask.contains("hub (two or more neighbors) or lonely"), "{ask}");
+        assert!(!ask.contains("neighbors 2"), "ask must not leak counts: {ask}");
+        assert!(!ask.contains("0.90"), "ask must not leak weights: {ask}");
+        // Exactly one of hub/lonely matches the revealed answer.
+        let hub = brain.hub_or_lonely_play(Some(true));
+        let lonely = brain.hub_or_lonely_play(Some(false));
+        assert!(hub.contains("answer:"), "{hub}");
+        assert_ne!(hub.contains("did not match"), lonely.contains("did not match"));
+        assert!(hub.contains("guessing taught and changed nothing"), "{hub}");
+        assert_eq!(brain.edges, edges_before, "guessing changed her links");
+        // Remove every lonely chunk by linking them: no round.
+        brain.edges.insert(("rain".into(), "zebra".into()), 0.40);
+        brain.edges.insert(("puddle".into(), "blue".into()), 0.40);
+        assert!(brain.hub_or_lonely_play(None).contains("none yet"));
     }
 
     #[test]
