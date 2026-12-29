@@ -299,6 +299,52 @@ pub fn openers(brain: &Brain, limit: usize) -> String {
     out
 }
 
+/// `qq diary --closers`: the last episode fact recorded each day,
+/// complementing --openers. Same honesty rules: read-only, UTC
+/// days (her local evening may differ, header says so), only
+/// episodes still in her capped log are shown, no streaks/guilt,
+/// and a closer never forces or implies sleep — she decides that.
+pub fn closers(brain: &Brain, limit: usize) -> String {
+    let mut out = String::from(
+        "[facts] last episode of each day (UTC days, from her episode log, read-only — no streaks, no guilt)\n",
+    );
+    if brain.episodes.is_empty() {
+        out.push_str("closers=(none yet — no episodes recorded)\n");
+        return out;
+    }
+    // day index -> (last episode that day, episodes that day)
+    let mut days: std::collections::BTreeMap<u64, (&crate::brain::Episode, usize)> =
+        std::collections::BTreeMap::new();
+    let mut sorted: Vec<&crate::brain::Episode> = brain.episodes.iter().collect();
+    sorted.sort_by_key(|e| e.unix);
+    for ep in sorted {
+        let entry = days.entry(ep.unix / 86400).or_insert((ep, 0));
+        entry.0 = ep; // sorted ascending, so this ends as the day's last
+        entry.1 += 1;
+    }
+    let total_days = days.len();
+    let shown: Vec<_> = days
+        .into_iter()
+        .skip(total_days.saturating_sub(limit.max(1)))
+        .collect();
+    out.push_str(&format!(
+        "shown={} of {} days ({} episodes still in her log)\n",
+        shown.len(),
+        total_days,
+        brain.episodes.len()
+    ));
+    for (_day, (last, count)) in shown {
+        out.push_str(&format!(
+            "{} last via {} chunks={} episodes_that_day={}\n",
+            format_date(last.unix),
+            last.source,
+            last.chunks.join(" "),
+            count
+        ));
+    }
+    out
+}
+
 /// `qq diary --sleep`: plain-facts receipt of her most recent
 /// consolidation. Read-only — writes no diary entry, saves no
 /// brain, and never forces sleep (she decides; `qq sleep` is the
@@ -495,6 +541,39 @@ mod tests {
         assert!(one.contains("shown=1 of 2 days"), "{one}");
         assert!(one.contains("chunks=next") && !one.contains("morning"), "{one}");
         // Read-only: no diary file written by openers().
+        assert!(!diary_path(&store).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn closers_are_read_only_last_episode_per_utc_day() {
+        use crate::brain::Episode;
+        let dir = std::env::temp_dir().join(format!("qumi-closers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.clone());
+        store.setup().unwrap();
+        let mut brain = store.load().unwrap();
+        let empty = closers(&brain, 14);
+        assert!(empty.contains("closers=(none yet"), "{empty}");
+        // Out-of-order episodes across two UTC days: latest per day
+        // wins (the mirror of openers), counts are facts, limit
+        // keeps the newest days.
+        let day = 86400u64;
+        let base = 1_700_000_000 / day * day;
+        brain.episodes = vec![
+            Episode { unix: base + 3600, source: "talk".into(), chunks: vec!["evening".into(), "moon".into()] },
+            Episode { unix: base + 60, source: "talk".into(), chunks: vec!["morning".into()] },
+            Episode { unix: base + day + 120, source: "qbit:pip".into(), chunks: vec!["next".into()] },
+        ];
+        let out = closers(&brain, 14);
+        assert!(out.contains("UTC days"), "{out}");
+        assert!(out.contains("shown=2 of 2 days (3 episodes"), "{out}");
+        assert!(out.contains("last via talk chunks=evening moon episodes_that_day=2"), "{out}");
+        assert!(out.contains("via qbit:pip chunks=next episodes_that_day=1"), "{out}");
+        assert!(!out.contains("chunks=morning"), "{out}");
+        let one = closers(&brain, 1);
+        assert!(one.contains("shown=1 of 2 days"), "{one}");
+        assert!(one.contains("chunks=next") && !one.contains("evening"), "{one}");
         assert!(!diary_path(&store).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
