@@ -345,6 +345,59 @@ pub fn closers(brain: &Brain, limit: usize) -> String {
     out
 }
 
+/// `qq diary --quiet-days`: gaps between episode days in her log,
+/// as labeled facts. Read-only — writes no diary entry, saves no
+/// brain, forces no nudge (she decides what a quiet stretch means
+/// and whether to nudge; this only counts). UTC days, header says
+/// so. Honesty: a gap means no episodes in her capped log those
+/// days, not proof nobody was around; only gaps *between* recorded
+/// days count, so an ongoing quiet stretch is never guessed at,
+/// and capped-log trimming can widen an old gap.
+pub fn quiet_days(brain: &Brain, limit: usize) -> String {
+    let mut out = String::from(
+        "[facts] quiet stretches between episode days (UTC days, from her episode log, read-only \u{2014} no streaks, no guilt)\n",
+    );
+    if brain.episodes.is_empty() {
+        out.push_str("quiet_days=(none yet \u{2014} no episodes recorded)\n");
+        return out;
+    }
+    let days: std::collections::BTreeSet<u64> =
+        brain.episodes.iter().map(|e| e.unix / 86400).collect();
+    // (first quiet day, quiet day count, next episode day)
+    let mut gaps: Vec<(u64, u64, u64)> = Vec::new();
+    let mut prev: Option<u64> = None;
+    for day in &days {
+        if let Some(p) = prev {
+            if *day > p + 1 {
+                gaps.push((p + 1, day - p - 1, *day));
+            }
+        }
+        prev = Some(*day);
+    }
+    let total_quiet: u64 = gaps.iter().map(|g| g.1).sum();
+    let longest = gaps.iter().map(|g| g.1).max().unwrap_or(0);
+    out.push_str(&format!(
+        "episode_days={} quiet_stretches={} quiet_days_total={} longest_quiet_days={} ({} episodes still in her log)\n",
+        days.len(), gaps.len(), total_quiet, longest, brain.episodes.len()
+    ));
+    if gaps.is_empty() {
+        out.push_str("quiet_days=(none \u{2014} every recorded episode day touches the next)\n");
+        return out;
+    }
+    let shown: Vec<_> = gaps.iter().skip(gaps.len().saturating_sub(limit.max(1))).collect();
+    out.push_str(&format!("shown={} of {} quiet stretches (newest last)\n", shown.len(), gaps.len()));
+    for (first_quiet, count, next_day) in shown {
+        out.push_str(&format!(
+            "quiet {}..{} days={} next_episode_day={}\n",
+            format_date(first_quiet * 86400),
+            format_date((first_quiet + count - 1) * 86400),
+            count,
+            format_date(next_day * 86400)
+        ));
+    }
+    out
+}
+
 /// `qq diary --sleep`: plain-facts receipt of her most recent
 /// consolidation. Read-only — writes no diary entry, saves no
 /// brain, and never forces sleep (she decides; `qq sleep` is the
@@ -574,6 +627,41 @@ mod tests {
         let one = closers(&brain, 1);
         assert!(one.contains("shown=1 of 2 days"), "{one}");
         assert!(one.contains("chunks=next") && !one.contains("evening"), "{one}");
+        assert!(!diary_path(&store).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quiet_days_are_read_only_gaps_between_episode_days() {
+        use crate::brain::Episode;
+        let dir = std::env::temp_dir().join(format!("qumi-quiet-days-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.clone());
+        store.setup().unwrap();
+        let mut brain = store.load().unwrap();
+        let empty = quiet_days(&brain, 14);
+        assert!(empty.contains("quiet_days=(none yet"), "{empty}");
+        let day = 86400u64;
+        let base = 1_700_000_000 / day * day;
+        let ep = |d: u64| Episode { unix: base + d * day + 60, source: "talk".into(), chunks: vec!["moon".into()] };
+        // Touching days only: honestly no quiet stretch.
+        brain.episodes = vec![ep(0), ep(1)];
+        let none = quiet_days(&brain, 14);
+        assert!(none.contains("quiet_stretches=0"), "{none}");
+        assert!(none.contains("quiet_days=(none"), "{none}");
+        // Days 0,1 then 5 (3 quiet: 2..4) then 7 (1 quiet: 6);
+        // out of order + same-day duplicate change nothing.
+        brain.episodes = vec![ep(7), ep(0), ep(5), ep(1), ep(5)];
+        let out = quiet_days(&brain, 14);
+        assert!(out.contains("UTC days"), "{out}");
+        assert!(out.contains("episode_days=4 quiet_stretches=2 quiet_days_total=4 longest_quiet_days=3"), "{out}");
+        assert!(out.contains("days=3"), "{out}");
+        assert!(out.contains("days=1"), "{out}");
+        // Limit keeps the newest stretch only.
+        let one = quiet_days(&brain, 1);
+        assert!(one.contains("shown=1 of 2"), "{one}");
+        assert!(one.contains(" days=1 next_episode_day=") && !one.contains(" days=3 next_episode_day="), "{one}");
+        // Read-only: no diary file written.
         assert!(!diary_path(&store).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
