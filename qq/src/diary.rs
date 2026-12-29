@@ -489,6 +489,48 @@ pub fn rhythm(brain: &Brain, limit: usize) -> String {
     out
 }
 
+/// `qq diary --hours`: episode counts by UTC hour, as labeled
+/// facts. Read-only — writes no diary entry, saves no brain,
+/// forces no schedule/sleep/nudge (she decides what her rhythm
+/// means). UTC hours, header says so; her local hour may differ.
+/// Only episodes still in her capped log are counted, so this is
+/// a picture of the log she still has, not her whole life. No
+/// chunk names or sources — counts only, no streaks, no guilt.
+pub fn hours(brain: &Brain) -> String {
+    let mut out = String::from(
+        "[facts] episodes by UTC hour (from her episode log, read-only \u{2014} no streaks, no guilt, no forced schedule)\n",
+    );
+    if brain.episodes.is_empty() {
+        out.push_str("hours=(none yet \u{2014} no episodes recorded)\n");
+        return out;
+    }
+    let mut counts = [0usize; 24];
+    for ep in &brain.episodes {
+        counts[((ep.unix % 86400) / 3600) as usize] += 1;
+    }
+    let active = counts.iter().filter(|&&c| c > 0).count();
+    let busiest = *counts.iter().max().unwrap_or(&0);
+    let busiest_hours: Vec<String> = counts
+        .iter()
+        .enumerate()
+        .filter(|(_, &c)| c == busiest)
+        .map(|(h, _)| format!("{h:02}"))
+        .collect();
+    out.push_str(&format!(
+        "episodes={} active_hours={} busiest_hour_utc={} busiest_episodes={}\n",
+        brain.episodes.len(),
+        active,
+        busiest_hours.join(","),
+        busiest
+    ));
+    for (hour, count) in counts.iter().enumerate() {
+        if *count > 0 {
+            out.push_str(&format!("hour_utc={hour:02} episodes={count}\n"));
+        }
+    }
+    out
+}
+
 /// Read recent entries without writing (GUI section).
 #[allow(dead_code)] // GUI/tests
 pub fn read_diary(store: &Store, show: usize) -> String {
@@ -761,6 +803,37 @@ mod tests {
         assert!(out.contains("episodes=1 sources=qbit:pip=1 self_sleep=0 self_dream=0 self_nudge=1"), "{out}");
         let one = rhythm(&brain, 1);
         assert!(one.contains("shown=1 of 2 days") && one.contains("qbit:pip") && !one.contains("talk=2"), "{one}");
+        assert!(!diary_path(&store).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hours_are_read_only_counts_by_utc_hour() {
+        use crate::brain::Episode;
+        let dir = std::env::temp_dir().join(format!("qumi-hours-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.clone());
+        store.setup().unwrap();
+        let mut brain = store.load().unwrap();
+        let empty = hours(&brain);
+        assert!(empty.contains("hours=(none yet"), "{empty}");
+        let day = 86400u64;
+        let base = 1_700_000_000 / day * day; // a UTC midnight
+        let ep = |unix| Episode { unix, source: "talk".into(), chunks: vec!["moon".into()] };
+        // 00 twice, 13 twice (one next day), 23 once: tie is named,
+        // counts only — no chunk names leak.
+        brain.episodes = vec![
+            ep(base + 60), ep(base + 1800),
+            ep(base + 13 * 3600), ep(base + day + 13 * 3600 + 60),
+            ep(base + 23 * 3600),
+        ];
+        let out = hours(&brain);
+        assert!(out.contains("UTC hour"), "{out}");
+        assert!(out.contains("episodes=5 active_hours=3 busiest_hour_utc=00,13 busiest_episodes=2"), "{out}");
+        assert!(out.contains("hour_utc=00 episodes=2"), "{out}");
+        assert!(out.contains("hour_utc=13 episodes=2"), "{out}");
+        assert!(out.contains("hour_utc=23 episodes=1"), "{out}");
+        assert!(!out.contains("moon"), "{out}");
         assert!(!diary_path(&store).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
