@@ -896,6 +896,78 @@ impl Brain {
         out
     }
 
+    /// Two-step bridges from one chunk, for
+    /// `qq chunks --bridges <word>`: (far chunk, middle chunk,
+    /// weakest hop, first hop, second hop), strongest weakest-hop
+    /// first. Read-only labeled facts so near-connections can be
+    /// taught around with yes/no — never auto-linked, and a bridge
+    /// is not a claimed meaning. Direct neighbors and the chunk
+    /// itself are left out (exactly two hops, not also one);
+    /// valence seeds, self-loops, dangling and non-finite links
+    /// do not count. Each hop's strength is the stronger recorded
+    /// direction; when several middles reach the same far chunk,
+    /// the path whose weakest hop is strongest is shown.
+    /// `None` when she does not know the chunk (or it is a valence
+    /// seed); `Some(empty)` when she knows it but no two-hop
+    /// chunk is recorded.
+    pub fn chunk_bridges(
+        &self,
+        word: &str,
+        limit: usize,
+    ) -> Option<Vec<(String, String, f32, f32, f32)>> {
+        let word = word.to_ascii_lowercase();
+        if self.is_valence_word(&word) || !self.nodes.contains_key(&word) {
+            return None;
+        }
+        use std::collections::HashMap;
+        // Undirected hop strength between known non-seed chunks.
+        let mut hops: HashMap<(&str, &str), f32> = HashMap::new();
+        for ((from, to), w) in &self.edges {
+            if from == to || !w.is_finite()
+                || self.is_valence_word(from) || self.is_valence_word(to)
+                || !self.nodes.contains_key(from) || !self.nodes.contains_key(to) {
+                continue;
+            }
+            let key = if from < to { (from.as_str(), to.as_str()) } else { (to.as_str(), from.as_str()) };
+            let e = hops.entry(key).or_insert(0.0);
+            *e = e.max(w.abs());
+        }
+        let hop = |a: &str, b: &str| -> Option<f32> {
+            let key = if a < b { (a, b) } else { (b, a) };
+            hops.get(&key).copied()
+        };
+        let middles: Vec<(&str, f32)> = self.nodes.keys()
+            .filter_map(|n| hop(&word, n).map(|w| (n.as_str(), w)))
+            .collect();
+        let direct: std::collections::HashSet<&str> =
+            middles.iter().map(|(n, _)| *n).collect();
+        let mut best: HashMap<&str, (&str, f32, f32, f32)> = HashMap::new();
+        for (middle, first) in &middles {
+            for far in self.nodes.keys() {
+                let far = far.as_str();
+                if far == word || direct.contains(far) || self.is_valence_word(far) {
+                    continue;
+                }
+                let Some(second) = hop(middle, far) else { continue };
+                let weakest = first.min(second);
+                let cand = (*middle, weakest, *first, second);
+                match best.get(far) {
+                    Some(old) if (old.1, old.2 + old.3) >= (cand.1, cand.2 + cand.3) => {}
+                    _ => { best.insert(far, cand); }
+                }
+            }
+        }
+        let mut out: Vec<(String, String, f32, f32, f32)> = best.into_iter()
+            .map(|(far, (via, weakest, first, second))|
+                (far.to_string(), via.to_string(), weakest, first, second))
+            .collect();
+        out.sort_by(|a, b| b.2.partial_cmp(&a.2)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.0.cmp(&b.0)));
+        out.truncate(limit);
+        Some(out)
+    }
+
     /// Read-only link-integrity facts for `qq check-links`:
     /// plain counts (plus a few capped examples) for dangling
     /// links, non-finite weights, self-loops, and memory chunks
@@ -2544,6 +2616,34 @@ mod tests {
         assert!((got[1].2 - 1.5).abs() < 1e-6, "{got:?}");
         assert_eq!(brain.hub_chunks(1).len(), 1, "limit honored");
         assert!(Brain::newborn(11).hub_chunks(10).is_empty(), "seeds are not hubs");
+        assert_eq!((brain.nodes.len(), brain.edges.len()), (nodes, edges), "reading changed nothing");
+    }
+
+    #[test]
+    fn chunk_bridges_two_hops_only_read_only() {
+        let mut brain = Brain::newborn(11);
+        for name in ["sky", "blue", "cloud", "rain", "puddle", "lonely"] {
+            brain.nodes.insert(name.into(), Node::new(0.5, 3));
+        }
+        brain.edges.insert(("sky".into(), "blue".into()), 0.9);
+        brain.edges.insert(("blue".into(), "rain".into()), 0.6);
+        brain.edges.insert(("sky".into(), "cloud".into()), 0.4);
+        brain.edges.insert(("cloud".into(), "rain".into()), -0.8); // weaker weakest-hop path
+        brain.edges.insert(("rain".into(), "puddle".into()), 0.7); // 3 hops: out
+        // Not real bridge links: valence, dangling, non-finite, self-loop.
+        brain.edges.insert(("blue".into(), "yes".into()), 5.0);
+        brain.edges.insert(("blue".into(), "ghost".into()), 5.0);
+        brain.edges.insert(("cloud".into(), "lonely".into()), f32::NAN);
+        brain.edges.insert(("sky".into(), "sky".into()), 5.0);
+        let (nodes, edges) = (brain.nodes.len(), brain.edges.len());
+        let got = brain.chunk_bridges("SKY", 10).expect("known chunk");
+        assert_eq!(got.len(), 1, "only rain is exactly two hops: {got:?}");
+        assert_eq!(got[0].0, "rain");
+        assert_eq!(got[0].1, "blue", "strongest weakest-hop path wins");
+        assert!((got[0].2 - 0.6).abs() < 1e-6, "{got:?}");
+        assert!(brain.chunk_bridges("nope", 10).is_none(), "unknown chunk");
+        assert!(brain.chunk_bridges("yes", 10).is_none(), "valence seed is not a memory");
+        assert_eq!(brain.chunk_bridges("lonely", 10), Some(vec![]), "known, no bridges");
         assert_eq!((brain.nodes.len(), brain.edges.len()), (nodes, edges), "reading changed nothing");
     }
 

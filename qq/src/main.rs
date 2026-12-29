@@ -396,12 +396,33 @@ fn real_main() {
                         }
                     }
                 }
+            } else if let Some(word) = args.windows(2)
+                .find(|w| w[0] == "--bridges")
+                .map(|w| w[1].clone())
+            {
+                let limit = args.windows(2)
+                    .find(|w| w[0] == "--limit")
+                    .and_then(|w| w[1].parse::<usize>().ok())
+                    .unwrap_or(12).clamp(1, 100);
+                println!("{SKY}Qumi's two-step bridges from '{word}'{RESET} {DIM}([facts] exactly two hops, weakest hop first shown, read-only \u{2014} teach around near-connections, nothing auto-linked){RESET}");
+                match brain.chunk_bridges(&word, limit) {
+                    None => println!("  none yet \u{2014} she does not know that chunk yet (teach her: qq say \"...\")"),
+                    Some(bridges) if bridges.is_empty() => {
+                        println!("  she knows '{word}', but no chunk sits exactly two hops away yet")
+                    }
+                    Some(bridges) => {
+                        for (far, via, weakest, first, second) in bridges {
+                            println!("  {far} \u{b7} via {via} \u{b7} {word}~{via} {first:.2} \u{b7} {via}~{far} {second:.2} \u{b7} weakest hop {weakest:.2}");
+                        }
+                    }
+                }
             } else {
                 println!("usage: qq chunks --sleepy [--limit N]  coldest chunks, read-only");
                 println!("       qq chunks --newest [--limit N]  freshest chunks, read-only");
                 println!("       qq chunks --lonely [--limit N]  known chunks with no links yet, read-only");
                 println!("       qq chunks --hubs [--limit N]  most-connected chunks, read-only");
                 println!("       qq chunks --neighbors <word> [--limit N]  strongest links of one chunk, read-only");
+                println!("       qq chunks --bridges <word> [--limit N]  chunks exactly two hops away, read-only");
             }
         }
         "check-links" => {
@@ -585,6 +606,7 @@ fn real_main() {
             println!("  qq chunks --lonely [--limit N]  known chunks with no links yet, read-only (teach one beside a friend)");
             println!("  qq chunks --hubs [--limit N]  most-connected chunks, read-only (teach around them; never auto-linked)");
             println!("  qq chunks --neighbors <word> [--limit N]  strongest links of one chunk, read-only");
+            println!("  qq chunks --bridges <word> [--limit N]  chunks exactly two hops away, read-only (teach around near-connections; never auto-linked)");
             println!("  qq check-links    read-only link-integrity counts (dangling/non-finite/self-loops; nothing repaired or pruned)");
             println!("  qq why --last     labeled facts behind her last reply, read-only (weakest link flagged)");
             println!("  qq play echo-or-new [echo|new]  guess echo babble vs generated last reply, read-only");
