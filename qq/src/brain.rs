@@ -1759,6 +1759,89 @@ impl Brain {
         out
     }
 
+    /// `qq play next-word [chunk]`: she shows one chunk she knows;
+    /// her person guesses the strongest chunk recorded as following
+    /// it in her sequences — the same middle -> next facts as
+    /// `qq chunks --next`, totals across contexts. A round is only
+    /// dealt when that chunk has at least two recorded followers
+    /// and one strongest total above zero with no tie (a tie is
+    /// honestly tied and never dealt). Valence seeds, dangling
+    /// chunks, non-finite weights, and same-chunk steps never
+    /// count. The pick rotates deterministically with her
+    /// chunk/transition counts, and the ask names no follower, so
+    /// it leaks no answer. Read-only: guessing teaches and
+    /// changes nothing, and no line is scripted for her.
+    pub fn next_word_play(&self, guess: Option<&str>) -> String {
+        const GLUE: [&str; 16] = [
+            "is", "are", "was", "were", "the", "a", "an", "and", "or", "to", "of", "in",
+            "on", "it", "that", "this",
+        ];
+        use std::collections::HashMap;
+        // mid -> next -> (total weight, distinct contexts)
+        let mut by_mid: HashMap<&str, HashMap<&str, (f32, usize)>> = HashMap::new();
+        for ((prev, mid, next), w) in &self.transitions {
+            if mid == next || !w.is_finite()
+                || mid.contains('+') || next.contains('+')
+                || self.is_valence_word(prev) || self.is_valence_word(mid)
+                || self.is_valence_word(next)
+                || !self.nodes.contains_key(prev)
+                || !self.nodes.contains_key(mid)
+                || !self.nodes.contains_key(next) {
+                continue;
+            }
+            let e = by_mid.entry(mid.as_str()).or_default()
+                .entry(next.as_str()).or_insert((0.0, 0));
+            e.0 += w;
+            e.1 += 1;
+        }
+        // (mid, followers strongest-first) with a unique winner.
+        let mut rounds: Vec<(&str, Vec<(&str, f32, usize)>)> = Vec::new();
+        for (mid, followers) in &by_mid {
+            let mut ranked: Vec<(&str, f32, usize)> = followers.iter()
+                .map(|(next, (total, contexts))| (*next, *total, *contexts))
+                .collect();
+            ranked.sort_by(|a, b| b.1.partial_cmp(&a.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.0.cmp(b.0)));
+            if ranked.len() >= 2 && ranked[0].1 > 0.0 && ranked[0].1 > ranked[1].1 {
+                rounds.push((mid, ranked));
+            }
+        }
+        if rounds.iter().any(|(mid, _)| !GLUE.contains(mid)) {
+            rounds.retain(|(mid, _)| !GLUE.contains(mid));
+        }
+        rounds.sort_by(|x, y| x.0.cmp(y.0));
+        if rounds.is_empty() {
+            return "  none yet \u{2014} she needs a chunk with two recorded followers and one strongest first (talk with her a little, then play; no round is invented)\n".to_string();
+        }
+        let pick = (self.nodes.len().wrapping_mul(31).wrapping_add(self.transitions.len()))
+            % rounds.len();
+        let (mid, ranked) = &rounds[pick];
+        let answer = ranked[0].0;
+        let mut out = String::new();
+        out.push_str(&format!("  [facts] one chunk she knows: {mid}\n"));
+        match guess {
+            None => {
+                out.push_str("  [facts] which chunk does she record most strongly right after it? (guess that chunk)\n");
+                out.push_str("  [facts] guess: qq play next-word <chunk>\n");
+            }
+            Some(g) => {
+                let g = g.to_ascii_lowercase();
+                for (next, total, contexts) in ranked.iter().take(5) {
+                    out.push_str(&format!(
+                        "  [facts] {mid} -> {next}: sequence total now {total:.2} across {contexts} context(s)\n"
+                    ));
+                }
+                out.push_str(&format!(
+                    "  [facts] answer: {answer} follows {mid} most strongly \u{2014} your guess ({g}) {}\n",
+                    if g == answer { "matched" } else { "did not match" }
+                ));
+                out.push_str("  [facts] guessing taught and changed nothing; yes/no while talking is how she learns.\n");
+            }
+        }
+        out
+    }
+
     /// `qq stats --tiny`: one counts-only line for a Termux prompt,
     /// widget, or little screen. No chunk names, paths, or scripted
     /// words; non-finite feelings read as unknown, never invented.
@@ -3303,6 +3386,42 @@ mod tests {
         assert!(right.contains("answer: rain comes first"), "{right}");
         assert!(right.contains("rain -> sky: sequence total now 0.50"), "{right}");
         assert!(right.contains("sky -> rain: no sequence step recorded"), "{right}");
+        assert_ne!(right.contains("did not match"), wrong.contains("did not match"));
+        assert!(right.contains("guessing taught and changed nothing"), "{right}");
+        // Count only: the NaN junk entry makes map equality false.
+        assert_eq!(brain.transitions.len(), transitions_before, "guessing changed her sequences");
+    }
+
+    #[test]
+    fn next_word_play_reveals_strongest_follower_read_only() {
+        let mut brain = Brain::newborn(11);
+        // Seeds alone: no recorded follower, honest gap.
+        assert!(brain.next_word_play(None).contains("none yet"));
+        for name in ["sky", "blue", "cloud", "rain"] {
+            brain.nodes.insert(name.into(), Node::new(0.5, 3));
+        }
+        // blue -> cloud 0.90 across two contexts beats blue -> rain.
+        brain.transitions.insert(("sky".into(), "blue".into(), "cloud".into()), 0.6);
+        brain.transitions.insert(("rain".into(), "blue".into(), "cloud".into()), 0.3);
+        brain.transitions.insert(("sky".into(), "blue".into(), "rain".into()), 0.3);
+        // rain's followers tie, so rain is honestly never dealt.
+        brain.transitions.insert(("blue".into(), "rain".into(), "sky".into()), 0.5);
+        brain.transitions.insert(("blue".into(), "rain".into(), "cloud".into()), 0.5);
+        // Junk never counts toward blue's answer.
+        brain.transitions.insert(("sky".into(), "blue".into(), "yes".into()), 5.0);
+        brain.transitions.insert(("sky".into(), "blue".into(), "ghost".into()), 5.0);
+        brain.transitions.insert(("cloud".into(), "blue".into(), "cloud".into()), f32::NAN);
+        brain.transitions.insert(("sky".into(), "blue".into(), "blue".into()), 5.0);
+        let transitions_before = brain.transitions.len();
+        let ask = brain.next_word_play(None);
+        assert!(ask.contains("one chunk she knows: blue"), "{ask}");
+        assert!(!ask.contains("cloud"), "ask must not leak the answer: {ask}");
+        assert!(!ask.contains("0.90"), "ask must not leak weights: {ask}");
+        let right = brain.next_word_play(Some("CLOUD"));
+        let wrong = brain.next_word_play(Some("rain"));
+        assert!(right.contains("answer: cloud follows blue most strongly"), "{right}");
+        assert!(right.contains("blue -> cloud: sequence total now 0.90"), "{right}");
+        assert!(right.contains("blue -> rain: sequence total now 0.30"), "{right}");
         assert_ne!(right.contains("did not match"), wrong.contains("did not match"));
         assert!(right.contains("guessing taught and changed nothing"), "{right}");
         // Count only: the NaN junk entry makes map equality false.

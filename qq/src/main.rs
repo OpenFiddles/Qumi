@@ -559,6 +559,11 @@ fn real_main() {
                     print!("{}", brain.prev_or_next_play(None));
                 }
                 (Some("prev-or-next"), Some(w)) => print!("{}", brain.prev_or_next_play(Some(w))),
+                (Some("next-word"), None) => {
+                    println!("{SKY}next word?{RESET} {DIM}([facts] only, read-only \u{2014} guessing teaches nothing){RESET}");
+                    print!("{}", brain.next_word_play(None));
+                }
+                (Some("next-word"), Some(w)) => print!("{}", brain.next_word_play(Some(w))),
                 _ => {
                     println!("usage: qq play echo-or-new [echo|new]  guess whether her last reply was echo babble or generated, read-only");
                     println!("       qq play question-word [who|what|where|when]  guess her strongest question-word link, read-only");
@@ -566,6 +571,7 @@ fn real_main() {
                     println!("       qq play neighbor-or-not [yes|no]  guess whether two chunks she knows are linked neighbors, read-only");
                     println!("       qq play hub-or-lonely [hub|lonely]  guess whether one chunk she knows is a hub or lonely, read-only");
                     println!("       qq play prev-or-next [chunk]  guess which of two chunks comes first in her recorded sequences, read-only");
+                    println!("       qq play next-word [chunk]  guess the chunk she records most strongly right after one she knows, read-only");
                 }
             }
         }
@@ -698,6 +704,7 @@ fn real_main() {
             println!("  qq play neighbor-or-not [yes|no]  guess whether two chunks she knows are linked neighbors, read-only");
             println!("  qq play hub-or-lonely [hub|lonely]  guess whether one chunk she knows is a hub (2+ neighbors) or lonely (none yet), read-only");
             println!("  qq play prev-or-next [chunk]  guess which of two chunks comes first in her recorded sequences, read-only");
+            println!("  qq play next-word [chunk]  guess the chunk she records most strongly right after one she knows, read-only");
             println!("  qq eval           growth test on a sandbox copy (never pollutes her memory)");
             println!("  qq learn-repo <path>  learn code+docs patterns from a local repo (capped, .git skipped)");
             println!("  qq ask-tool <name> \"...\"  ask a registered tool (Buffy/ChatGPT entry), learn from answer");
