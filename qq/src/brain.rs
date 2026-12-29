@@ -1626,11 +1626,18 @@ impl Brain {
     /// words; non-finite feelings read as unknown, never invented.
     /// Read-only: reporting changes and teaches nothing.
     pub fn tiny_stats(&self) -> String {
+        self.tiny_stats_named("qumi")
+    }
+
+    /// Same one counts-only line under another name (an opt-in QBit
+    /// sibling, under its own name — no ranking). Caller passes a
+    /// validated name; counts only, no chunk names or paths.
+    pub fn tiny_stats_named(&self, name: &str) -> String {
         fn num(v: f32) -> String {
             if v.is_finite() { format!("{v:.2}") } else { "unknown".to_string() }
         }
         format!(
-            "qumi chunks={} links={} transitions={} episodes={} since_sleep={} mood={} curiosity={} confidence={}\n",
+            "{name} chunks={} links={} transitions={} episodes={} since_sleep={} mood={} curiosity={} confidence={}\n",
             self.nodes.len(), self.edges.len(), self.transitions.len(),
             self.episodes.len(), self.episodes_since_sleep,
             num(self.mood), num(self.curiosity), num(self.last_confidence)

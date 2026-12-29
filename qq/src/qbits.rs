@@ -277,6 +277,15 @@ pub fn candidate_distribution(brain: &Brain, context: &[String]) -> Vec<(String,
     out
 }
 
+/// `qq qbit stats <name> --tiny`: that sibling's own one
+/// counts-only line under its own name — never Qumi's, never ranked
+/// against her or other QBits. Read-only: load, report, save
+/// nothing; an unknown sibling is refused, never born to report.
+pub fn tiny_stats(store: &Store, name: &str) -> Result<String, String> {
+    let (_qstore, qbit) = load_qbit(store, name)?;
+    Ok(qbit.tiny_stats_named(name))
+}
+
 pub fn stats(store: &Store, name: &str) -> Result<String, String> {
     let (_qstore, qbit) = load_qbit(store, name)?;
     // Its strongest context shows the superposition distribution.
@@ -631,6 +640,31 @@ mod tests {
         // Read-only: stats must not rewrite the sibling brain.
         let after = std::fs::read(qbit_dir(&store, "pip").join(".qumi")).unwrap();
         assert_eq!(before, after);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn qbit_tiny_stats_own_line_read_only() {
+        let (store, dir) = temp_store("tinystats", true);
+        let qumi = taught_qumi(&store);
+        spawn(&store, &qumi, "pip", None).unwrap();
+        for _ in 0..3 {
+            say(&store, "pip", "moon glow soft").unwrap();
+        }
+        let before = std::fs::read(qbit_dir(&store, "pip").join(".qumi")).unwrap();
+        let out = tiny_stats(&store, "pip").unwrap();
+        assert_eq!(out.lines().count(), 1, "{out}");
+        assert!(out.starts_with("pip chunks="), "{out}");
+        assert!(!out.contains("moon"), "no chunk names: {out}");
+        assert!(!out.to_lowercase().contains("rank"), "{out}");
+        let after = std::fs::read(qbit_dir(&store, "pip").join(".qumi")).unwrap();
+        assert_eq!(before, after, "reporting rewrote the sibling");
+        assert_eq!(store.load().unwrap().edge_weight("moon", "glow"), 0.0, "Qumi untouched");
+        // Unknown sibling / disabled QBits refuse honestly, birth nobody.
+        assert!(tiny_stats(&store, "nope").is_err());
+        assert!(!qbit_dir(&store, "nope").exists());
+        store.config_set("qbits_enabled", "false").unwrap();
+        assert!(tiny_stats(&store, "pip").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
