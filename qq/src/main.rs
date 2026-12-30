@@ -334,7 +334,7 @@ fn real_main() {
                     .and_then(|w| w[1].parse::<usize>().ok())
                     .unwrap_or(20)
                     .max(1);
-                print!("{SKY}Qumi's diary search{RESET} {DIM}([facts] only, read-only — newest first){RESET}\n{}", diary::search_diary(&store, &words, mood, limit));
+                print!("{}", diary::search_diary(&store, &words, mood, limit));
             } else if args.iter().any(|a| a == "--ages") && !store.is_born() {
                 // Read-only counts; never births her just to look.
                 println!("{SKY}Qumi's chunk ages{RESET} {DIM}([facts] only, by last-seen — counts only){RESET}");
