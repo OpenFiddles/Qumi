@@ -1,0 +1,62 @@
+// Qumi desktop GUI — Slint, Linux + Windows (Android stays Material UI 3 Compose).
+// Solid Ember: baby sky blue + softened fiery orange. No liquid glass.
+import { Button, LineEdit, ScrollView, VerticalBox, HorizontalBox } from "std-widgets.slint";
+
+export component AppWindow inherits Window {
+    title: "Qumi";
+    preferred-width: 1100px;
+    preferred-height: 720px;
+    background: #0e1622;
+    in-out property <string> status: "connecting to qq host…";
+    in-out property <string> chat-log: "Qumi desktop GUI (Slint). Brain lives in qq — this window never invents her replies.";
+    in-out property <string> draft: "";
+    in-out property <int> page: 0;
+    callback send(string);
+
+    HorizontalBox {
+        padding: 0px; spacing: 0px;
+        // Sidebar
+        Rectangle {
+            width: 220px; background: #132033;
+            VerticalLayout {
+                padding: 18px; spacing: 10px;
+                Text { text: "Qumi"; font-size: 34px; font-weight: 800; color: #a8d8f0; }
+                Text { text: "self-human-model"; font-size: 12px; color: #7fa8c4; }
+                Rectangle { height: 12px; }
+                for label[i] in ["Chat", "Live", "Dreams", "Diary", "Train", "Settings"] : Rectangle {
+                    height: 44px; border-radius: 12px;
+                    background: root.page == i ? #f08a4b : transparent;
+                    TouchArea { clicked => { root.page = i; } }
+                    Text { text: label; x: 16px; vertical-alignment: center;
+                           color: root.page == i ? #1a1208 : #d7ecf8; font-size: 16px; }
+                }
+                Rectangle { vertical-stretch: 1; }
+                Text { text: root.status; font-size: 11px; color: #7fa8c4; wrap: word-wrap; }
+            }
+        }
+        // Main
+        VerticalLayout {
+            padding: 20px; spacing: 14px;
+            Text {
+                text: ["Chat", "Live", "Dreams", "Diary", "Train", "Settings"][root.page];
+                font-size: 26px; font-weight: 700; color: #eaf6fd;
+            }
+            Rectangle {
+                vertical-stretch: 1; background: #16283d; border-radius: 18px;
+                ScrollView {
+                    Text { text: root.chat-log; color: #d7ecf8; font-size: 15px; wrap: word-wrap; }
+                }
+            }
+            HorizontalBox {
+                spacing: 10px;
+                LineEdit {
+                    horizontal-stretch: 1; placeholder-text: "Talk to Qumi…";
+                    text <=> root.draft;
+                    accepted => { root.send(root.draft); root.draft = ""; }
+                }
+                Button { text: "Send"; primary: true;
+                    clicked => { root.send(root.draft); root.draft = ""; } }
+            }
+        }
+    }
+}

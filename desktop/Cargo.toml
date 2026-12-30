@@ -16,7 +16,7 @@ license = "MIT OR Apache-2.0"
 # record the measured release size in docs/SIZE-BUDGET.md.
 [features]
 default = []
-gui = []
+gui = ["dep:slint", "dep:slint-build"]
 
 [profile.release]
 # Size matters (~15 MB budget): strip symbols, optimise for size, one
@@ -27,3 +27,9 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
+
+[dependencies]
+slint = { version = "1", optional = true, default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software"] }
+
+[build-dependencies]
+slint-build = { version = "1", optional = true }

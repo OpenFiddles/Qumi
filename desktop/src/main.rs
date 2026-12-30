@@ -25,6 +25,8 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
+#[cfg(feature = "gui")]
+mod gui;
 
 const DATA_SUBDIRS: &[&str] = &[
     "qq.agent/system/prompt",
@@ -692,6 +694,20 @@ fn main() -> ExitCode {
     }
 
     let cmd = command.first().map(|s| s.as_str()).unwrap_or("");
+    if cmd == "--gui" {
+        #[cfg(feature = "gui")]
+        {
+            return match gui::run(settings.host.clone()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => { eprintln!("gui: {e}"); ExitCode::FAILURE }
+            };
+        }
+        #[cfg(not(feature = "gui"))]
+        {
+            eprintln!("built without gui feature: cargo run --features gui -- --gui");
+            return ExitCode::FAILURE;
+        }
+    }
     match cmd {
         "--init" => {
             println!("qq.data layout ready at {}", root.display());
