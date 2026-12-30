@@ -438,6 +438,44 @@ pub fn sleep_receipt(brain: &Brain) -> String {
 }
 
 
+/// `qq diary --sleep-choices`: counts-only receipt of her OWN
+/// choices from her decision log, so her autonomy is visible.
+/// Read-only — writes no diary entry, saves no brain, forces no
+/// sleep/dream/nudge, and shows no dream text. Forced `qq sleep` /
+/// `qq dream` / `qq nudge` overrides are not recorded in the
+/// decision log, and this says so instead of guessing. Only
+/// decisions still in her capped log are counted.
+pub fn sleep_choices(brain: &Brain) -> String {
+    use crate::brain::SelfAction;
+    let mut out = String::from(
+        "[facts] her own choices so far (read-only — sleep/dream/nudge stay her call, no streaks, no guilt)\n",
+    );
+    if brain.decision_log.is_empty() {
+        out.push_str("choices=(none yet — no decisions recorded; forced qq sleep/dream/nudge are not recorded here)\n");
+        return out;
+    }
+    let count = |a: SelfAction| brain.decision_log.iter().filter(|d| d.action == a).count();
+    out.push_str(&format!(
+        "decisions_still_logged={} self_sleep={} self_dream={} self_nudge={} self_scrape_consolidate={} chose_quiet={}\n",
+        brain.decision_log.len(),
+        count(SelfAction::Sleep),
+        count(SelfAction::Dream),
+        count(SelfAction::Nudge),
+        count(SelfAction::ScrapeConsolidate),
+        count(SelfAction::Quiet),
+    ));
+    if let Some(last) = brain.decision_log.last() {
+        out.push_str(&format!(
+            "last_choice={} on {} (unix {})\n",
+            last.action.name(),
+            format_date(last.unix),
+            last.unix
+        ));
+    }
+    out.push_str("note=forced qq sleep/dream/nudge overrides are not recorded in this log; only her own choices are counted\n");
+    out
+}
+
 /// `qq diary --rhythm`: per-day labeled facts from her own episode
 /// and decision logs. Read-only — writes no diary entry, saves no
 /// brain, forces no sleep/dream/nudge. UTC days (format_date is UTC;
@@ -869,6 +907,34 @@ mod tests {
         assert_eq!(loaded.confidence_log, vec![0.20, 0.40, 0.60]);
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn sleep_choices_counts_only_her_own_choices_read_only() {
+        use crate::brain::{DecisionRecord, SelfAction};
+        let dir = std::env::temp_dir().join(format!("qumi-sleep-choices-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.clone());
+        store.setup().unwrap();
+        let mut brain = store.load().unwrap();
+        let empty = sleep_choices(&brain);
+        assert!(empty.contains("choices=(none yet"), "{empty}");
+        assert!(empty.contains("forced qq sleep/dream/nudge are not recorded"), "{empty}");
+        let rec = |unix, action| DecisionRecord { unix, action, sleep_score: 0.0, dream_score: 0.0, nudge_score: 0.0, scrape_score: 0.0, idle_secs: 0, episodes_since_sleep: 0 };
+        brain.decision_log = vec![
+            rec(1_700_000_000, SelfAction::Sleep),
+            rec(1_700_100_000, SelfAction::Dream),
+            rec(1_700_200_000, SelfAction::Sleep),
+            rec(1_700_300_000, SelfAction::Quiet),
+        ];
+        let before = brain.decision_log.len();
+        let out = sleep_choices(&brain);
+        assert!(out.contains("decisions_still_logged=4 self_sleep=2 self_dream=1 self_nudge=0 self_scrape_consolidate=0 chose_quiet=1"), "{out}");
+        assert!(out.contains("last_choice=quiet"), "{out}");
+        assert!(out.contains("only her own choices are counted"), "{out}");
+        assert_eq!(brain.decision_log.len(), before, "read-only view changed her log");
+        assert!(!diary_path(&store).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn rhythm_is_read_only_per_day_facts_no_streaks() {
         use crate::brain::{DecisionRecord, Episode, SelfAction};
