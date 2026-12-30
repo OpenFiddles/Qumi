@@ -1881,6 +1881,14 @@ impl Brain {
     /// names, nothing pruned/deleted/retaught here; sleep and
     /// teaching stay her/Alyshia's explicit choices. Read-only.
     pub fn link_health(&self) -> String {
+        self.link_health_named(None)
+    }
+
+    /// Same counts-only link health under another name (an opt-in
+    /// QBit sibling, under its own name — no ranking vs Qumi or
+    /// other QBits). `None` keeps Qumi's own wording. Caller
+    /// passes a validated name; counts only, read-only.
+    pub fn link_health_named(&self, name: Option<&str>) -> String {
         let (mut strong, mut wobbly, mut faded, mut non_finite, mut negative) =
             (0usize, 0usize, 0usize, 0usize, 0usize);
         for w in self.edges.values() {
@@ -1897,10 +1905,16 @@ impl Brain {
         let total = self.edges.len();
         let mut out = String::new();
         if total == 0 {
-            out.push_str("  [facts] link health: no association links yet \u{2014} talk with her a little first\n");
+            match name {
+                Some(n) => out.push_str(&format!(
+                    "  [facts] {n} link health: no association links yet \u{2014} talk with {n} a little first\n"
+                )),
+                None => out.push_str("  [facts] link health: no association links yet \u{2014} talk with her a little first\n"),
+            }
         } else {
+            let who = name.map(|n| format!("{n} ")).unwrap_or_default();
             out.push_str(&format!(
-                "  [facts] link health: {total} link(s) \u{2014} {strong} strong, {wobbly} wobbly, {faded} faded, {negative} negative (learned \"no\")\n"
+                "  [facts] {who}link health: {total} link(s) \u{2014} {strong} strong, {wobbly} wobbly, {faded} faded, {negative} negative (learned \"no\")\n"
             ));
             if non_finite > 0 {
                 out.push_str(&format!(
@@ -1908,7 +1922,12 @@ impl Brain {
                 ));
             }
             if faded > 0 {
-                out.push_str("  [facts] faded links are the ones her own sleep would prune; nothing was pruned here.\n");
+                match name {
+                    Some(n) => out.push_str(&format!(
+                        "  [facts] faded links are the ones {n}'s own sleep would prune; nothing was pruned here.\n"
+                    )),
+                    None => out.push_str("  [facts] faded links are the ones her own sleep would prune; nothing was pruned here.\n"),
+                }
             }
         }
         out.push_str("  [facts] counts only; reporting changed and taught nothing.\n");

@@ -686,7 +686,7 @@ fn real_main() {
             println!("  qq dream [--seed N]  FORCE only: idle association walk, logged in .quThink");
             println!("  qq nudge          FORCE only: her fragment, or honest quiet");
             println!("  qq qbit spawn <name> [--from-topic <chunk>|--blank]  sibling brain (opt-in only)");
-            println!("  qq qbit list|say <name> \"...\"|stats <name> [--tiny|--sequence-health]|check-links <name>|rhythm <name> [--limit N]|hubs <name> [--limit N]|play <name> tug-of-war|next-word [chunk]|share <name>|export <name> [path]");
+            println!("  qq qbit list|say <name> \"...\"|stats <name> [--tiny|--link-health|--sequence-health]|check-links <name>|rhythm <name> [--limit N]|hubs <name> [--limit N]|play <name> tug-of-war|next-word [chunk]|share <name>|export <name> [path]");
             println!("                    QBits exist only if enabled in setup: qq setup --qbits");
             println!("  qq shards [recall \"...\"]  write topic shards / recall streaming them");
             println!("  qq automate list|add|run-due  tasks in .qumi-config (>=1 min)");
@@ -2310,9 +2310,20 @@ fn qbit_qumi(store: &store::Store, args: &[String]) {
         }
         Some("stats") => {
             let Some(name) = pos.get(1) else {
-                eprintln!("usage: qq qbit stats <name> [--tiny|--sequence-health]");
+                eprintln!("usage: qq qbit stats <name> [--tiny|--link-health|--sequence-health]");
                 std::process::exit(2);
             };
+            if args.iter().any(|a| a == "--link-health") {
+                // Own counts-only link health, no ranking/pruning.
+                match qbits::link_health(store, name) {
+                    Ok(report) => print!("{report}"),
+                    Err(e) => {
+                        eprintln!("qbit stats failed: {e}");
+                        std::process::exit(1);
+                    }
+                }
+                return;
+            }
             if args.iter().any(|a| a == "--sequence-health") {
                 // Own counts-only sequence health, no ranking/pruning.
                 match qbits::sequence_health(store, name) {
