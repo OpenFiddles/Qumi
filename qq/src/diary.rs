@@ -660,6 +660,114 @@ pub fn ages(brain: &Brain, now: u64) -> String {
     out
 }
 
+/// Feeling band for `qq diary --mood`. Her mood is -1.0 to 1.0.
+/// low = at or below -0.30, high = at or above 0.30, mid = between.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoodBand {
+    Low,
+    Mid,
+    High,
+}
+
+impl MoodBand {
+    pub fn parse(value: &str) -> Option<MoodBand> {
+        match value {
+            "low" => Some(MoodBand::Low),
+            "mid" => Some(MoodBand::Mid),
+            "high" => Some(MoodBand::High),
+            _ => None,
+        }
+    }
+
+    fn holds(self, mood: f64) -> bool {
+        match self {
+            MoodBand::Low => mood <= -0.30,
+            MoodBand::Mid => mood > -0.30 && mood < 0.30,
+            MoodBand::High => mood >= 0.30,
+        }
+    }
+}
+
+/// Read the `mood=` fact written in one diary entry, if it has one.
+fn entry_mood(entry: &str) -> Option<f64> {
+    for line in entry.lines() {
+        for token in line.split_whitespace() {
+            if let Some(value) = token.strip_prefix("mood=") {
+                return value.parse::<f64>().ok().filter(|m| m.is_finite());
+            }
+        }
+    }
+    None
+}
+
+/// `qq diary --search <words> [--mood low|mid|high] [--limit N]`:
+/// read-only lookup in diary.txt. Each hit is one diary entry that
+/// holds all words (case does not matter) and, when given, a mood
+/// in the selected band. Newest first. Writes no diary entry, saves
+/// no brain, touches no counter.
+pub fn search_diary(
+    store: &Store,
+    words: &[String],
+    mood: Option<MoodBand>,
+    limit: usize,
+) -> String {
+    let text = std::fs::read_to_string(diary_path(store)).unwrap_or_default();
+    let entries: Vec<&str> = text
+        .split("\n--- ")
+        .filter(|e| !e.trim().is_empty())
+        .collect();
+    let needles: Vec<String> = words
+        .iter()
+        .flat_map(|w| w.split_whitespace())
+        .map(|w| w.to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut matched = 0usize;
+    let mut hits: Vec<String> = Vec::new();
+    for entry in entries.iter().rev() {
+        let lower = entry.to_lowercase();
+        let words_ok = needles.iter().all(|w| lower.contains(w));
+        let mood_ok = match mood {
+            None => true,
+            Some(band) => entry_mood(entry).map(|m| band.holds(m)).unwrap_or(false),
+        };
+        if !(words_ok && mood_ok) {
+            continue;
+        }
+        matched += 1;
+        if hits.len() < limit.max(1) {
+            let mut one_line: Vec<&str> = entry
+                .lines()
+                .map(|l| l.trim())
+                .filter(|l| !l.is_empty())
+                .collect();
+            if let Some(first) = one_line.first_mut() {
+                if !first.starts_with("--- ") {
+                    *first = first.trim_start_matches('-').trim_start();
+                }
+            }
+            let flat = one_line.join(" | ");
+            if entry.trim_start().starts_with("--- ") {
+                hits.push(flat);
+            } else {
+                hits.push(format!("--- {flat}"));
+            }
+        }
+    }
+    let mut out = String::new();
+    out.push_str(&format!(
+        "lines searched={} lines matched={} shown={} (newest first, read-only)\n",
+        entries.len(),
+        matched,
+        hits.len()
+    ));
+    for hit in hits {
+        out.push_str(&hit);
+        out.push('\n');
+    }
+    out
+}
+
 /// Read recent entries without writing (GUI section).
 #[allow(dead_code)] // GUI/tests
 pub fn read_diary(store: &Store, show: usize) -> String {
@@ -1059,5 +1167,111 @@ mod tests {
         }
         assert!(!diary_path(&store).exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn sample_diary(name: &str) -> (Store, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("qumi-diary-search-{}-{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.clone());
+        store.setup().unwrap();
+        let entries = [
+            "--- 2026-12-01 (unix 1) mood=-0.60\n[facts]\nmood=-0.60 curiosity=0.50\n[Qumi fragment] Rain and the moon on the roof tonight",
+            "--- 2026-12-02 (unix 2) mood=0.10\n[facts]\nmood=0.10 curiosity=0.40\n[Qumi fragment] Moon bright over the river",
+            "--- 2026-12-03 (unix 3) mood=0.75\n[facts]\nmood=0.75 curiosity=0.60\n[Qumi fragment] Rain stopped and the MOON came out",
+            "--- 2026-12-04 (unix 4) mood=-0.30\n[facts]\nmood=-0.30 curiosity=0.30\n[Qumi fragment] Cold wind by the river",
+            "--- 2026-12-05 (unix 5) mood=0.30\n[facts]\nmood=0.30 curiosity=0.70\n[Qumi fragment] Warm tea and the moon",
+        ];
+        for e in entries {
+            append_entry(&store, e).unwrap();
+        }
+        let path = diary_path(&store);
+        (store, path)
+    }
+
+    #[test]
+    fn search_finds_all_words_any_case_newest_first_with_limit_read_only() {
+        let (store, path) = sample_diary("search");
+        let before = std::fs::read(&path).unwrap();
+        // All words, any case: two hits, newest first.
+        let out = search_diary(&store, &["MOON".into(), "rain".into()], None, 20);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines[0], "lines searched=5 lines matched=2 shown=2 (newest first, read-only)", "{out}");
+        assert!(lines[1].contains("unix 3") && lines[1].contains("Rain stopped"), "{out}");
+        assert!(lines[2].contains("unix 1") && lines[2].contains("Rain and the moon on the roof"), "{out}");
+        assert_eq!(lines.len(), 3, "one line per hit: {out}");
+        // Limit keeps the newest hit only.
+        let one = search_diary(&store, &["moon".into()], None, 1);
+        assert!(one.contains("lines matched=4 shown=1"), "{one}");
+        assert!(one.contains("unix 5") && !one.contains("unix 3") && !one.contains("unix 2"), "{one}");
+        // No match still reports counts honestly.
+        let none = search_diary(&store, &["zebra".into()], None, 20);
+        assert!(none.contains("lines searched=5 lines matched=0 shown=0"), "{none}");
+        assert_eq!(none.lines().count(), 1, "{none}");
+        // Read-only: diary file is byte-for-byte unchanged and no brain was saved.
+        let after = std::fs::read(&path).unwrap();
+        assert_eq!(before, after, "search changed the diary file");
+        let _ = std::fs::remove_dir_all(store.dir);
+        // Missing diary file: honest zeros, nothing created.
+        let dir = std::env::temp_dir().join(format!("qumi-diary-search-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let empty_store = Store::new(dir.clone());
+        let miss = search_diary(&empty_store, &["moon".into()], None, 20);
+        assert!(miss.contains("lines searched=0 lines matched=0 shown=0"), "{miss}");
+        assert!(!diary_path(&empty_store).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mood_filter_keeps_only_lines_in_each_band() {
+        let (store, path) = sample_diary("mood");
+        let before = std::fs::read(&path).unwrap();
+        // low: -0.60 and -0.30 (boundary counts as low).
+        let low = search_diary(&store, &[], Some(MoodBand::Low), 20);
+        assert!(low.contains("lines matched=2 shown=2"), "{low}");
+        assert!(low.contains("unix 4") && low.contains("unix 1"), "{low}");
+        assert!(!low.contains("unix 2") && !low.contains("unix 3") && !low.contains("unix 5"), "{low}");
+        // mid: 0.10 only.
+        let mid = search_diary(&store, &[], Some(MoodBand::Mid), 20);
+        assert!(mid.contains("lines matched=1 shown=1"), "{mid}");
+        assert!(mid.contains("unix 2") && mid.contains("mood=0.10"), "{mid}");
+        // high: 0.75 and 0.30 (boundary counts as high).
+        let high = search_diary(&store, &[], Some(MoodBand::High), 20);
+        assert!(high.contains("lines matched=2 shown=2"), "{high}");
+        assert!(high.contains("unix 5") && high.contains("unix 3"), "{high}");
+        assert!(!high.contains("unix 2") && !high.contains("unix 1") && !high.contains("unix 4"), "{high}");
+        // Band parse accepts only the three names.
+        assert_eq!(MoodBand::parse("low"), Some(MoodBand::Low));
+        assert_eq!(MoodBand::parse("mid"), Some(MoodBand::Mid));
+        assert_eq!(MoodBand::parse("high"), Some(MoodBand::High));
+        assert_eq!(MoodBand::parse("happy"), None);
+        // Read-only: file unchanged.
+        assert_eq!(before, std::fs::read(&path).unwrap(), "mood filter changed the diary file");
+        let _ = std::fs::remove_dir_all(store.dir);
+    }
+
+    #[test]
+    fn search_and_mood_work_together() {
+        let (store, path) = sample_diary("both");
+        let before = std::fs::read(&path).unwrap();
+        // "moon" alone hits entries 1, 2, 3, 5; high keeps 3 and 5.
+        let high = search_diary(&store, &["moon".into()], Some(MoodBand::High), 20);
+        assert!(high.contains("lines searched=5 lines matched=2 shown=2"), "{high}");
+        assert!(high.contains("unix 5") && high.contains("unix 3") && !high.contains("unix 2"), "{high}");
+        // "rain" + high keeps only entry 3.
+        let rain_high = search_diary(&store, &["RAIN".into()], Some(MoodBand::High), 20);
+        assert!(rain_high.contains("lines matched=1 shown=1"), "{rain_high}");
+        assert!(rain_high.contains("unix 3") && !rain_high.contains("unix 1"), "{rain_high}");
+        // "moon" + low keeps only entry 1.
+        let moon_low = search_diary(&store, &["moon".into()], Some(MoodBand::Low), 20);
+        assert!(moon_low.contains("lines matched=1 shown=1") && moon_low.contains("unix 1"), "{moon_low}");
+        // A word that exists only in a non-low line gives an honest zero.
+        let tea_low = search_diary(&store, &["tea".into()], Some(MoodBand::Low), 20);
+        assert!(tea_low.contains("lines matched=0 shown=0"), "{tea_low}");
+        assert_eq!(tea_low.lines().count(), 1, "{tea_low}");
+        // "river" + mid keeps only entry 2.
+        let river_mid = search_diary(&store, &["River".into()], Some(MoodBand::Mid), 20);
+        assert!(river_mid.contains("lines matched=1 shown=1") && river_mid.contains("unix 2"), "{river_mid}");
+        assert_eq!(before, std::fs::read(&path).unwrap(), "combined filter changed the diary file");
+        let _ = std::fs::remove_dir_all(store.dir);
     }
 }

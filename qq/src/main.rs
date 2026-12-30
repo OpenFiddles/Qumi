@@ -301,7 +301,41 @@ fn real_main() {
         "see" => see_qumi(&store, &args),
         "voice" => voice_qumi(&store, &args),
         "diary" => {
-            if args.iter().any(|a| a == "--ages") && !store.is_born() {
+            let has_search = args.iter().any(|a| a == "--search");
+            let mood_pos = args.iter().position(|a| a == "--mood");
+            if has_search || mood_pos.is_some() {
+                // Read-only lookup in diary.txt: no entry written, no brain loaded or saved.
+                let mood = match mood_pos {
+                    Some(pos) => match args.get(pos + 1).and_then(|v| diary::MoodBand::parse(v)) {
+                        Some(band) => Some(band),
+                        None => {
+                            eprintln!("--mood needs low, mid or high");
+                            std::process::exit(1);
+                        }
+                    },
+                    None => None,
+                };
+                let mut words: Vec<String> = Vec::new();
+                if has_search {
+                    let pos = args.iter().position(|a| a == "--search").unwrap();
+                    for arg in args.iter().skip(pos + 1) {
+                        if arg.starts_with("--") {
+                            break;
+                        }
+                        words.push(arg.clone());
+                    }
+                    if words.is_empty() {
+                        eprintln!("--search needs at least one word");
+                        std::process::exit(1);
+                    }
+                }
+                let limit = args.windows(2)
+                    .find(|w| w[0] == "--limit")
+                    .and_then(|w| w[1].parse::<usize>().ok())
+                    .unwrap_or(20)
+                    .max(1);
+                print!("{SKY}Qumi's diary search{RESET} {DIM}([facts] only, read-only — newest first){RESET}\n{}", diary::search_diary(&store, &words, mood, limit));
+            } else if args.iter().any(|a| a == "--ages") && !store.is_born() {
                 // Read-only counts; never births her just to look.
                 println!("{SKY}Qumi's chunk ages{RESET} {DIM}([facts] only, by last-seen — counts only){RESET}");
                 println!("[facts] chunk ages by last-seen time (read-only \u{2014} counts only, no names, first-seen is not recorded)");
@@ -729,7 +763,7 @@ fn real_main() {
             println!("  qq see <image.ppm> [caption]  vision bits: colors/brightness chunks (PPM only)");
             println!("  qq voice \"...\"    speak her reply if TTS exists; qq voice listen if STT exists");
             println!("  qq body [status|heal|immune|--device]  her body systems (functional analogies; --device = read-only device-tired facts, sleep stays her call)");
-            println!("  qq diary [--firsts|--confidence|--wobbly|--openers|--closers|--quiet-days|--hours|--ages|--sources|--sleep|--sleep-choices|--rhythm] her diary from her own state (facts vs her fragments; --firsts = read-only milestones, --confidence = read-only reply-confidence facts, --wobbly [--limit N] = weakest links, --openers [--limit N] = first episode each UTC day, --closers [--limit N] = last episode each UTC day, --quiet-days [--limit N] = quiet stretches between episode days, --hours = episode counts by UTC hour, --ages = chunk counts by last-seen age (counts only, no names), --sources = episode counts by source kind (counts only, no names), --sleep = last consolidation receipt, --sleep-choices = her own sleep/dream/nudge choice counts (forced overrides not recorded there), --rhythm [--limit N] = per-day chat/sleep facts, all read-only)");
+            println!("  qq diary [--firsts|--confidence|--wobbly|--openers|--closers|--quiet-days|--hours|--ages|--sources|--sleep|--sleep-choices|--rhythm] her diary from her own state (--search <words> [--limit N, default 20] = read-only diary lookup, newest first, all words, any case; --mood low|mid|high = read-only feeling filter, works with --search) (facts vs her fragments; --firsts = read-only milestones, --confidence = read-only reply-confidence facts, --wobbly [--limit N] = weakest links, --openers [--limit N] = first episode each UTC day, --closers [--limit N] = last episode each UTC day, --quiet-days [--limit N] = quiet stretches between episode days, --hours = episode counts by UTC hour, --ages = chunk counts by last-seen age (counts only, no names), --sources = episode counts by source kind (counts only, no names), --sleep = last consolidation receipt, --sleep-choices = her own sleep/dream/nudge choice counts (forced overrides not recorded there), --rhythm [--limit N] = per-day chat/sleep facts, all read-only)");
             println!("  qq chunks --sleepy [--limit N]  coldest chunks, read-only (reteach favorites; never auto-pruned)");
             println!("  qq chunks --newest [--limit N]  freshest chunks, read-only (most recently seen first; seen 1x = fresh)");
             println!("  qq chunks --lonely [--limit N]  known chunks with no links yet, read-only (teach one beside a friend)");
