@@ -10,7 +10,7 @@ associations she learned from talking to her person. At birth she can only
 echo chunks back, like a baby babbling sounds it just heard. That is honest
 baby behavior, labeled as such.
 
-The old Python Qumi in this repo stays as history. Rust Qumi grows beside it.
+Qumi is Rust only. The old Python code is removed.
 
 ## Run her (Termux first)
 
