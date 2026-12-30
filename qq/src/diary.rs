@@ -580,6 +580,40 @@ pub fn sources(brain: &Brain) -> String {
     out
 }
 
+/// `qq diary --ages`: counts-only chunk ages by recorded
+/// *last-seen* time (first-seen is not recorded, so this never
+/// claims a chunk's birth date). Read-only, no chunk names,
+/// valence seed words left out, unknown times counted honestly,
+/// a clock ahead of now is labeled not guessed. No streaks, no
+/// guilt, nothing auto-pruned — reteaching/sleep stay choices.
+pub fn ages(brain: &Brain, now: u64) -> String {
+    let mut out = String::from(
+        "[facts] chunk ages by last-seen time (read-only \u{2014} counts only, no names, first-seen is not recorded)\n",
+    );
+    let (mut fresh, mut recent, mut settled, mut old, mut unknown, mut ahead) =
+        (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+    for (name, node) in &brain.nodes {
+        if brain.is_valence_word(name) { continue; }
+        if node.last_seen_unix == 0 { unknown += 1; continue; }
+        if node.last_seen_unix > now { ahead += 1; continue; }
+        match (now - node.last_seen_unix) / 86400 {
+            0 => fresh += 1,
+            1..=6 => recent += 1,
+            7..=29 => settled += 1,
+            _ => old += 1,
+        }
+    }
+    let total = fresh + recent + settled + old + unknown + ahead;
+    if total == 0 {
+        out.push_str("ages=(none yet \u{2014} no learned chunks recorded)\n");
+        return out;
+    }
+    out.push_str(&format!(
+        "chunks={total} fresh_under_1d={fresh} recent_1_to_6d={recent} settled_7_to_29d={settled} old_30d_plus={old} unknown_last_seen={unknown} clock_ahead={ahead}\n"
+    ));
+    out
+}
+
 /// Read recent entries without writing (GUI section).
 #[allow(dead_code)] // GUI/tests
 pub fn read_diary(store: &Store, show: usize) -> String {
@@ -915,6 +949,38 @@ mod tests {
         assert!(out.contains("source=qbit episodes=1"), "{out}");
         assert!(out.contains("source=other episodes=1"), "{out}");
         for leak in ["secret", "diary-draft", "pip", "moon", "weird"] {
+            assert!(!out.contains(leak), "{leak} leaked: {out}");
+        }
+        assert!(!diary_path(&store).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ages_are_read_only_counts_by_last_seen_without_names() {
+        let dir = std::env::temp_dir().join(format!("qumi-ages-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.clone());
+        store.setup().unwrap();
+        let mut brain = store.load().unwrap();
+        let now = 1_700_000_000u64;
+        let empty = ages(&brain, now);
+        assert!(empty.contains("ages=(none yet"), "{empty}");
+        let day = 86400u64;
+        let add = |brain: &mut Brain, name: &str, last: u64| {
+            let mut n = crate::brain::Node::new(0.5, 1);
+            n.last_seen_unix = last;
+            brain.nodes.insert(name.into(), n);
+        };
+        add(&mut brain, "moon", now - 3600);
+        add(&mut brain, "cloud", now - day);
+        add(&mut brain, "river", now - 7 * day);
+        add(&mut brain, "stone", now - 30 * day);
+        add(&mut brain, "mystery", 0);
+        add(&mut brain, "future", now + day);
+        let out = ages(&brain, now);
+        assert!(out.contains("chunks=6 fresh_under_1d=1 recent_1_to_6d=1 settled_7_to_29d=1 old_30d_plus=1 unknown_last_seen=1 clock_ahead=1"), "{out}");
+        assert!(out.contains("first-seen is not recorded"), "{out}");
+        for leak in ["moon", "cloud", "river", "stone", "mystery", "future"] {
             assert!(!out.contains(leak), "{leak} leaked: {out}");
         }
         assert!(!diary_path(&store).exists());

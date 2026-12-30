@@ -301,6 +301,12 @@ fn real_main() {
         "see" => see_qumi(&store, &args),
         "voice" => voice_qumi(&store, &args),
         "diary" => {
+            if args.iter().any(|a| a == "--ages") && !store.is_born() {
+                // Read-only counts; never births her just to look.
+                println!("{SKY}Qumi's chunk ages{RESET} {DIM}([facts] only, by last-seen — counts only){RESET}");
+                println!("[facts] chunk ages by last-seen time (read-only \u{2014} counts only, no names, first-seen is not recorded)");
+                println!("ages=(none yet \u{2014} she is not born here yet (qq setup))");
+            } else {
             let mut brain = load_brain(&store);
             if args.iter().any(|a| a == "--firsts") {
                 // Read-only milestones; writes no entry, saves nothing.
@@ -329,6 +335,9 @@ fn real_main() {
                     .and_then(|w| w[1].parse::<usize>().ok())
                     .unwrap_or(14).clamp(1, 100);
                 print!("{SKY}Qumi's quiet days{RESET} {DIM}([facts] only, gaps between episode UTC days \u{2014} no streaks, no guilt){RESET}\n{}", diary::quiet_days(&brain, limit));
+            } else if args.iter().any(|a| a == "--ages") {
+                // Read-only last-seen age counts; writes/saves nothing, names never shown.
+                print!("{SKY}Qumi's chunk ages{RESET} {DIM}([facts] only, by last-seen \u{2014} counts only, no names){RESET}\n{}", diary::ages(&brain, life::now_unix()));
             } else if args.iter().any(|a| a == "--sources") {
                 // Read-only episode-by-source-kind counts; writes/saves nothing, names never shown.
                 print!("{SKY}Qumi's sources{RESET} {DIM}([facts] only, episodes by source kind \u{2014} counts only){RESET}\n{}", diary::sources(&brain));
@@ -357,6 +366,7 @@ fn real_main() {
                     Ok(entries) => print!("{SKY}Qumi's diary{RESET} {DIM}([facts] = system facts, [Qumi fragment] = her generated words){RESET}\n{entries}"),
                     Err(e) => { eprintln!("diary failed: {e}"); std::process::exit(1); }
                 }
+            }
             }
         }
         "chunks" => {
@@ -707,7 +717,7 @@ fn real_main() {
             println!("  qq see <image.ppm> [caption]  vision bits: colors/brightness chunks (PPM only)");
             println!("  qq voice \"...\"    speak her reply if TTS exists; qq voice listen if STT exists");
             println!("  qq body [status|heal|immune]  her body systems (functional analogies)");
-            println!("  qq diary [--firsts|--confidence|--wobbly|--openers|--closers|--quiet-days|--hours|--sources|--sleep|--rhythm] her diary from her own state (facts vs her fragments; --firsts = read-only milestones, --confidence = read-only reply-confidence facts, --wobbly [--limit N] = weakest links, --openers [--limit N] = first episode each UTC day, --closers [--limit N] = last episode each UTC day, --quiet-days [--limit N] = quiet stretches between episode days, --hours = episode counts by UTC hour, --sources = episode counts by source kind (counts only, no names), --sleep = last consolidation receipt, --rhythm [--limit N] = per-day chat/sleep facts, all read-only)");
+            println!("  qq diary [--firsts|--confidence|--wobbly|--openers|--closers|--quiet-days|--hours|--ages|--sources|--sleep|--rhythm] her diary from her own state (facts vs her fragments; --firsts = read-only milestones, --confidence = read-only reply-confidence facts, --wobbly [--limit N] = weakest links, --openers [--limit N] = first episode each UTC day, --closers [--limit N] = last episode each UTC day, --quiet-days [--limit N] = quiet stretches between episode days, --hours = episode counts by UTC hour, --ages = chunk counts by last-seen age (counts only, no names), --sources = episode counts by source kind (counts only, no names), --sleep = last consolidation receipt, --rhythm [--limit N] = per-day chat/sleep facts, all read-only)");
             println!("  qq chunks --sleepy [--limit N]  coldest chunks, read-only (reteach favorites; never auto-pruned)");
             println!("  qq chunks --newest [--limit N]  freshest chunks, read-only (most recently seen first; seen 1x = fresh)");
             println!("  qq chunks --lonely [--limit N]  known chunks with no links yet, read-only (teach one beside a friend)");
