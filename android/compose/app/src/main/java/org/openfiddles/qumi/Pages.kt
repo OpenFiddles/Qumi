@@ -27,6 +27,7 @@ import android.net.Uri
 // the qq dashboard + Java fallback but were dropped from the
 // Compose rewrite (nav was only Chat/Live/QBits/Settings).
 // These pages read the real qq APIs: /api/dreams, /api/diary,
+// /api/hours (Diary hours mini-card, counts only),
 // /api/train/status + POST /api/train. No fake data.
 
 @Composable
@@ -116,6 +117,11 @@ fun DiaryPage(activity: MainActivity) {
     val context = LocalContext.current
     var diary by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf("") }
+    // Hours mini-card facts from /api/hours (counts only, UTC).
+    // Null = not loaded yet; empty list = no episodes yet.
+    var hours by remember { mutableStateOf<List<Pair<Int, Int>>?>(null) }
+    var hoursHead by remember { mutableStateOf("") }
+    var hoursError by remember { mutableStateOf("") }
     var tick by remember { mutableStateOf(0) }
     LaunchedEffect(tick) {
         Thread {
@@ -125,10 +131,51 @@ fun DiaryPage(activity: MainActivity) {
             } catch (e: Exception) {
                 activity.runOnUiThread { error = "Diary unavailable: ${e.message}" }
             }
+            try {
+                val h = QumiApi.getJson(context, "/api/hours")
+                val arr = h.optJSONArray("hours")
+                val list = mutableListOf<Pair<Int, Int>>()
+                if (arr != null) for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    list.add(o.optInt("hour_utc") to o.optInt("episodes"))
+                }
+                val busiest = h.optJSONArray("busiest_hours_utc")
+                val busiestText = if (busiest == null || busiest.length() == 0) ""
+                    else (0 until busiest.length()).joinToString(", ") {
+                        "%02d:00".format(busiest.optInt(it)) }
+                val head = if (h.optInt("episodes") == 0) ""
+                    else "${h.optInt("episodes")} episodes across " +
+                        "${h.optInt("active_hours")} UTC hours · busiest $busiestText UTC"
+                activity.runOnUiThread { hours = list; hoursHead = head; hoursError = "" }
+            } catch (e: Exception) {
+                activity.runOnUiThread { hoursError = "Hours unavailable: ${e.message}" }
+            }
         }.start()
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Hours mini-card: her episode rhythm as labeled facts.
+        // No streaks, no guilt, no forced schedule — she decides
+        // what her hours mean. Solid Ember family colors.
+        WindowCard("🕐", "Her hours",
+            "When episodes happened, by UTC hour. Just facts — no streaks, no schedule.",
+            listOf(Color(0xFF7FC8F8), Color(0xFFF07840))) {
+            if (hoursError.isNotEmpty()) Text(hoursError)
+            val hs = hours
+            when {
+                hs == null && hoursError.isEmpty() -> Text("Counting her hours…")
+                hs != null && hs.isEmpty() ->
+                    Text("No episodes yet — talk with her and her hours appear here. 🕐")
+                hs != null -> {
+                    if (hoursHead.isNotEmpty())
+                        Text(hoursHead, fontWeight = FontWeight.Bold)
+                    hs.forEach { (hour, count) ->
+                        Text("%02d:00 UTC · %d episode%s".format(
+                            hour, count, if (count == 1) "" else "s"))
+                    }
+                }
+            }
+        }
         WindowCard("📔", "Diary", "Her growth, in labeled facts — chunks, mood, firsts.", DiaryColors) {
             Button(onClick = { tick++ }, shape = RoundedCornerShape(20.dp)) { Text("Refresh diary") }
             if (error.isNotEmpty()) Text(error)

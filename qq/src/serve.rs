@@ -1042,6 +1042,31 @@ pub fn handle_request(
             (200, "application/json",
              format!("{{\"hubs\":[{}]}}", items.join(",")))
         }
+        ("GET", "/api/hours") => {
+            // Read-only episode-by-UTC-hour facts for the Android
+            // Diary hours mini-card: same counts as
+            // `qq diary --hours`, counts only — no chunk names,
+            // no sources, no paths. Same token gate as every
+            // /api route; reading forces no schedule, sleep, or
+            // nudge, and teaches/prunes nothing.
+            let guard = state.inner.lock().unwrap();
+            let counts = crate::diary::hour_counts(&guard.brain);
+            let episodes: usize = counts.iter().sum();
+            let active = counts.iter().filter(|&&c| c > 0).count();
+            let busiest = *counts.iter().max().unwrap_or(&0);
+            let busiest_hours: Vec<String> = counts.iter().enumerate()
+                .filter(|(_, &c)| busiest > 0 && c == busiest)
+                .map(|(h, _)| h.to_string()).collect();
+            let items: Vec<String> = counts.iter().enumerate()
+                .filter(|(_, &c)| c > 0)
+                .map(|(h, c)| format!(
+                    "{{\"hour_utc\":{},\"episodes\":{}}}", h, c))
+                .collect();
+            (200, "application/json", format!(
+                "{{\"episodes\":{},\"active_hours\":{},\"busiest_hours_utc\":[{}],\"busiest_episodes\":{},\"hours\":[{}]}}",
+                episodes, active, busiest_hours.join(","), busiest,
+                items.join(",")))
+        }
         ("GET", "/api/sizes") => {
             // Read-only counts-only storage facts for the Android
             // Live card: sizes by kind, no paths/chunk/QBit names.
@@ -1919,6 +1944,31 @@ mod tests {
         // Read-only: stats identical after reading hubs.
         let (_, _, after) = handle_request("GET", "/api/stats", None, b"", &state);
         assert_eq!(before, after, "reading hubs changed her state");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hours_endpoint_counts_only_read_only() {
+        let (state, dir) = temp_state("hours", None);
+        // Newborn: honest zeros, no busiest hour invented.
+        let (status, ctype, body) = handle_request("GET", "/api/hours", None, b"", &state);
+        assert_eq!(status, 200);
+        assert_eq!(ctype, "application/json");
+        assert_eq!(body, "{\"episodes\":0,\"active_hours\":0,\"busiest_hours_utc\":[],\"busiest_episodes\":0,\"hours\":[]}", "{body}");
+        say(&state, "blue sky bright");
+        let (_, _, before) = handle_request("GET", "/api/stats", None, b"", &state);
+        let (status, _, body) = handle_request("GET", "/api/hours", None, b"", &state);
+        assert_eq!(status, 200);
+        assert!(body.contains("\"episodes\":1"), "{body}");
+        assert!(body.contains("\"active_hours\":1"), "{body}");
+        assert!(body.contains("\"busiest_episodes\":1"), "{body}");
+        assert!(body.contains("\"hour_utc\":"), "{body}");
+        // Counts only: no chunk names, no paths.
+        assert!(!body.contains("blue"), "{body}");
+        assert!(!body.contains(&dir.display().to_string()), "{body}");
+        // Read-only: stats identical after reading hours.
+        let (_, _, after) = handle_request("GET", "/api/stats", None, b"", &state);
+        assert_eq!(before, after, "reading hours changed her state");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

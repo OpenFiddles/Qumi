@@ -496,6 +496,17 @@ pub fn rhythm(brain: &Brain, limit: usize) -> String {
 /// Only episodes still in her capped log are counted, so this is
 /// a picture of the log she still has, not her whole life. No
 /// chunk names or sources — counts only, no streaks, no guilt.
+/// Episode counts by UTC hour (index = hour 0..23), shared by
+/// `qq diary --hours` and the Android hours mini-card endpoint
+/// so both always tell the same labeled facts. Counts only.
+pub fn hour_counts(brain: &Brain) -> [usize; 24] {
+    let mut counts = [0usize; 24];
+    for ep in &brain.episodes {
+        counts[((ep.unix % 86400) / 3600) as usize] += 1;
+    }
+    counts
+}
+
 pub fn hours(brain: &Brain) -> String {
     let mut out = String::from(
         "[facts] episodes by UTC hour (from her episode log, read-only \u{2014} no streaks, no guilt, no forced schedule)\n",
@@ -504,10 +515,7 @@ pub fn hours(brain: &Brain) -> String {
         out.push_str("hours=(none yet \u{2014} no episodes recorded)\n");
         return out;
     }
-    let mut counts = [0usize; 24];
-    for ep in &brain.episodes {
-        counts[((ep.unix % 86400) / 3600) as usize] += 1;
-    }
+    let counts = hour_counts(brain);
     let active = counts.iter().filter(|&&c| c > 0).count();
     let busiest = *counts.iter().max().unwrap_or(&0);
     let busiest_hours: Vec<String> = counts
