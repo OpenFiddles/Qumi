@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 const MAX_ENTRIES: usize = 100;
 
-fn diary_path(store: &Store) -> PathBuf {
+pub fn diary_path(store: &Store) -> PathBuf {
     store.dir.join("diary.txt")
 }
 

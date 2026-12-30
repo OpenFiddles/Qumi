@@ -8,6 +8,7 @@
 
 mod agent;
 mod autonomy;
+mod backup;
 mod body;
 mod brain;
 mod config;
@@ -654,6 +655,7 @@ fn real_main() {
                 }
             }
         }
+        "backup" => backup_qumi(&store, &args),
         "update-check" => {
             // Read-only: one short GET to the GitHub releases API.
             // Installs nothing, downloads nothing, writes no file,
@@ -813,6 +815,7 @@ fn real_main() {
             println!("  qq sessions       recent chats (session ids) + QBits menu");
             println!("  qq completions bash|zsh  print shell completions for Termux/desktop (installing is your choice; touches no brain)");
             println!("  qq version [--facts]  version, or paste-able support facts (no brain contents, paths, or device ids; touches no brain)");
+            println!("  qq backup [--dir <path>]  copy her brain files + diary to one new dated folder under the backup root (default: backups/ beside her data folder); prints one line with path, file count and KB; read-only on her data, never touches older backups");
             println!("  qq update-check [--quiet]  ask GitHub Releases for the newest tag; one plain line (--quiet = silent when current or newer; installs nothing, writes no file)");
             println!("  qq icon           her Q icon as ANSI art");
             println!("  --data-dir PATH   where she lives (default ~/.qumi, or $QUMI_HOME)");
@@ -821,6 +824,52 @@ fn real_main() {
         other => {
             eprintln!("unknown command: {other} (try: qq help)");
             std::process::exit(2);
+        }
+    }
+}
+
+/// `qq backup [--dir <path>]`: copy brain files + diary to a new
+/// dated folder. Read-only on her data; older backups never touched.
+/// Refusals print one plain line and exit non-zero.
+fn backup_qumi(store: &store::Store, args: &[String]) {
+    let mut root: Option<PathBuf> = None;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--data-dir" => {
+                // Global flag consumed by data_dir(); skip its value.
+                i += 2;
+            }
+            "--dir" => match args.get(i + 1) {
+                Some(p) => {
+                    root = Some(PathBuf::from(p));
+                    i += 2;
+                }
+                None => {
+                    eprintln!("qq backup: usage: qq backup [--dir <path>] — --dir needs a path");
+                    std::process::exit(2);
+                }
+            },
+            "--help" | "-h" => {
+                println!("usage: qq backup [--dir <path>]");
+                println!("  copies her brain files and diary into one new dated folder (YYYY-MM-DD-HHMM, local time)");
+                println!("  under the backup root. --dir picks the root (default: backups/ beside her data folder).");
+                println!("  Read-only on her data; older backups are never touched.");
+                return;
+            }
+            other => {
+                eprintln!("qq backup: unknown argument {other} (usage: qq backup [--dir <path>])");
+                std::process::exit(2);
+            }
+        }
+    }
+    let root = root.unwrap_or_else(|| backup::default_backup_root(store));
+    let stamp = backup::stamp_from_unix(life::now_unix(), backup::local_offset_seconds());
+    match backup::run(store, &root, &stamp) {
+        Ok(report) => println!("{}", report.line()),
+        Err(reason) => {
+            eprintln!("qq backup: could not back up — {reason}");
+            std::process::exit(1);
         }
     }
 }

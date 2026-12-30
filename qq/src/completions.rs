@@ -10,7 +10,7 @@
 /// itself. Keep in sync with the match in main.rs; the test below
 /// guards duplicates and the newest commands.
 pub const COMMANDS: &[&str] = &[
-    "ask-tool", "automate", "bake-train", "body", "check-links", "chunks", "completions",
+    "ask-tool", "automate", "backup", "bake-train", "body", "check-links", "chunks", "completions",
     "config", "create", "daemon", "datasets", "diary", "doctor", "dream",
     "eval", "export", "flairiumos", "help", "icon", "import", "learn-code",
     "learn-files", "learn-repo", "media", "memory", "model", "nudge", "pc", "play",
@@ -36,6 +36,7 @@ fn flags_for(cmd: &str) -> &'static [&'static str] {
         "dream" => &["--seed"],
         "model" => &["--compress", "--context", "--ram-gb", "--free-gb", "--force", "--max"],
         "version" => &["--facts"],
+        "backup" => &["--dir"],
         "update-check" => &["--quiet"],
         "qbit" => &["spawn", "list", "say", "teach", "stats", "--tiny", "--link-health", "--sequence-health", "check-links", "rhythm", "hubs", "--limit", "play", "tug-of-war", "next-word", "prev-or-next", "share", "export"],
         _ => &[],
