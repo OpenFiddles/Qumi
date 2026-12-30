@@ -286,6 +286,15 @@ pub fn tiny_stats(store: &Store, name: &str) -> Result<String, String> {
     Ok(qbit.tiny_stats_named(name))
 }
 
+/// `qq qbit stats <name> --sequence-health`: that sibling's own
+/// counts-only sequence-step health under its own name — never
+/// Qumi's, never ranked against her or other QBits. Read-only:
+/// load, report, save nothing; unknown sibling refused, never born.
+pub fn sequence_health(store: &Store, name: &str) -> Result<String, String> {
+    let (_qstore, qbit) = load_qbit(store, name)?;
+    Ok(qbit.sequence_health_named(Some(name)))
+}
+
 pub fn stats(store: &Store, name: &str) -> Result<String, String> {
     let (_qstore, qbit) = load_qbit(store, name)?;
     // Its strongest context shows the superposition distribution.
@@ -678,6 +687,35 @@ mod tests {
         assert!(!qbit_dir(&store, "nope").exists());
         store.config_set("qbits_enabled", "false").unwrap();
         assert!(tiny_stats(&store, "pip").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+
+    #[test]
+    fn qbit_sequence_health_own_counts_read_only() {
+        let (store, dir) = temp_store("seqhealth", true);
+        let qumi = taught_qumi(&store);
+        spawn(&store, &qumi, "pip", None).unwrap();
+        // Blank sibling: honest none-yet under its own name.
+        let out = sequence_health(&store, "pip").unwrap();
+        assert!(out.contains("pip sequence health: no sequence steps yet"), "{out}");
+        for _ in 0..3 {
+            say(&store, "pip", "moon glow soft").unwrap();
+        }
+        let before = std::fs::read(qbit_dir(&store, "pip").join(".qumi")).unwrap();
+        let out = sequence_health(&store, "pip").unwrap();
+        assert!(out.contains("pip sequence health:"), "{out}");
+        assert!(out.contains("step(s)"), "{out}");
+        assert!(!out.contains("moon"), "no chunk names: {out}");
+        assert!(!out.to_lowercase().contains("rank"), "{out}");
+        let after = std::fs::read(qbit_dir(&store, "pip").join(".qumi")).unwrap();
+        assert_eq!(before, after, "reporting rewrote the sibling");
+        assert_eq!(store.load().unwrap().edge_weight("moon", "glow"), 0.0, "Qumi untouched");
+        // Unknown sibling / disabled QBits refuse honestly, birth nobody.
+        assert!(sequence_health(&store, "nope").is_err());
+        assert!(!qbit_dir(&store, "nope").exists());
+        store.config_set("qbits_enabled", "false").unwrap();
+        assert!(sequence_health(&store, "pip").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

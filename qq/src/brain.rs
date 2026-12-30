@@ -1926,6 +1926,14 @@ impl Brain {
     /// sleep and teaching stay her/Alyshia's explicit choices.
     /// Read-only.
     pub fn sequence_health(&self) -> String {
+        self.sequence_health_named(None)
+    }
+
+    /// Same counts-only sequence health under another name (an
+    /// opt-in QBit sibling, under its own name — no ranking vs
+    /// Qumi or other QBits). `None` keeps Qumi's own wording.
+    /// Caller passes a validated name; counts only, read-only.
+    pub fn sequence_health_named(&self, name: Option<&str>) -> String {
         let (mut strong, mut wobbly, mut faded, mut non_finite, mut negative) =
             (0usize, 0usize, 0usize, 0usize, 0usize);
         for w in self.transitions.values() {
@@ -1942,10 +1950,16 @@ impl Brain {
         let total = self.transitions.len();
         let mut out = String::new();
         if total == 0 {
-            out.push_str("  [facts] sequence health: no sequence steps yet \u{2014} talk with her a little first\n");
+            match name {
+                Some(n) => out.push_str(&format!(
+                    "  [facts] {n} sequence health: no sequence steps yet \u{2014} talk with {n} a little first\n"
+                )),
+                None => out.push_str("  [facts] sequence health: no sequence steps yet \u{2014} talk with her a little first\n"),
+            }
         } else {
+            let who = name.map(|n| format!("{n} ")).unwrap_or_default();
             out.push_str(&format!(
-                "  [facts] sequence health: {total} step(s) \u{2014} {strong} strong, {wobbly} wobbly, {faded} faded, {negative} negative (learned \"not that order\")\n"
+                "  [facts] {who}sequence health: {total} step(s) \u{2014} {strong} strong, {wobbly} wobbly, {faded} faded, {negative} negative (learned \"not that order\")\n"
             ));
             if non_finite > 0 {
                 out.push_str(&format!(
@@ -1953,7 +1967,12 @@ impl Brain {
                 ));
             }
             if faded > 0 {
-                out.push_str("  [facts] faded steps are the ones her own sleep would prune; nothing was pruned here.\n");
+                match name {
+                    Some(n) => out.push_str(&format!(
+                        "  [facts] faded steps are the ones {n}'s own sleep would prune; nothing was pruned here.\n"
+                    )),
+                    None => out.push_str("  [facts] faded steps are the ones her own sleep would prune; nothing was pruned here.\n"),
+                }
             }
         }
         out.push_str("  [facts] counts only; reporting changed and taught nothing.\n");
