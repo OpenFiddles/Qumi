@@ -755,6 +755,48 @@ pub fn body_status(store: &Store, brain: &Brain) -> String {
     )
 }
 
+
+/// `qq body --device`: plain-words device-tired facts beside her own
+/// sleep choice. Read-only — feels nothing, decays nothing, saves
+/// nothing, and never auto-sleeps/prunes. Unknown readings say
+/// "unknown" (never invented as tired); exhaustion comes only from
+/// the device, never from thinking. `episodes_since_sleep` is None
+/// when she is not born here yet, so looking never births her.
+pub fn device_facts(p: &Proprioception, episodes_since_sleep: Option<u64>) -> String {
+    let mut out = String::from(
+        "[facts] device-tired facts (read-only — exhaustion is device-only, sleep stays her call)\n",
+    );
+    out.push_str(&format!(
+        "battery={} charging={}\n",
+        p.battery_percent.map(|v| format!("{v}%")).unwrap_or_else(|| "unknown".into()),
+        p.charging.map(|v| v.to_string()).unwrap_or_else(|| "unknown".into()),
+    ));
+    out.push_str(&format!(
+        "ram_available_mb={} ram_total_mb={} load1={} cores={} home_bytes={}\n",
+        p.ram_available_mb.map(|v| v.to_string()).unwrap_or_else(|| "unknown".into()),
+        p.ram_total_mb.map(|v| v.to_string()).unwrap_or_else(|| "unknown".into()),
+        p.load1.map(|v| format!("{v:.2}")).unwrap_or_else(|| "unknown".into()),
+        p.cores,
+        p.storage_home_bytes,
+    ));
+    let a = p.device_state(0.0).assess();
+    if a.exhausted {
+        out.push_str(&format!("device=exhausted reasons={}\n", a.reasons.join("; ")));
+    } else if a.overwhelmed {
+        out.push_str(&format!("device=overwhelmed reasons={}\n", a.reasons.join("; ")));
+    } else if a.reasons.is_empty() {
+        out.push_str("device=not exhausted (no device-tired signs recorded)\n");
+    } else {
+        out.push_str(&format!("device=getting tired reasons={}\n", a.reasons.join("; ")));
+    }
+    match episodes_since_sleep {
+        Some(n) => out.push_str(&format!("episodes_since_sleep={n}\n")),
+        None => out.push_str("episodes_since_sleep=(none yet — she is not born here yet (qq setup))\n"),
+    }
+    out.push_str("nothing auto-sleeps or auto-prunes from this; she decides\n");
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -906,5 +948,30 @@ mod tests {
             battery_percent: Some(10), charging: Some(false), ..Default::default()
         });
         assert!(body.qu_cortisol > c0);
+    }
+
+    #[test]
+    fn device_facts_unknown_never_invented_tired() {
+        // No readings at all: unknown stays unknown, never exhausted,
+        // and an unborn home reports honestly instead of a count.
+        let out = device_facts(&Proprioception::default(), None);
+        assert!(out.contains("battery=unknown charging=unknown"), "{out}");
+        assert!(out.contains("device=not exhausted"), "{out}");
+        assert!(out.contains("not born here yet"), "{out}");
+        assert!(out.contains("sleep stays her call"), "{out}");
+        // Low battery, not charging: device-tired, with her facts.
+        let tired = Proprioception {
+            battery_percent: Some(10), charging: Some(false),
+            ram_total_mb: Some(2048), ram_available_mb: Some(1024),
+            load1: Some(0.50), cores: 4, storage_home_bytes: 12345,
+        };
+        let out = device_facts(&tired, Some(7));
+        assert!(out.contains("battery=10% charging=false"), "{out}");
+        assert!(out.contains("device=exhausted"), "{out}");
+        assert!(out.contains("episodes_since_sleep=7"), "{out}");
+        // Same battery while charging: recovering, not exhausted.
+        let charging = Proprioception { charging: Some(true), ..tired };
+        let out = device_facts(&charging, Some(7));
+        assert!(!out.contains("device=exhausted"), "{out}");
     }
 }

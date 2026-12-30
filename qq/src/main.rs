@@ -626,6 +626,15 @@ fn real_main() {
                 println!("{}", version::version_line());
             }
         }
+        "body" if args.iter().any(|a| a == "--device") => {
+            // Read-only device-tired facts; feels/decays/saves
+            // nothing, never births her just to look.
+            let episodes = if store.is_born() {
+                store.load().ok().map(|b| b.episodes_since_sleep)
+            } else { None };
+            print!("{SKY}Qumi's device{RESET} {DIM}([facts] only, device-tired — sleep stays her call){RESET}\n{}",
+                body::device_facts(&body::proprioception(&store), episodes));
+        }
         "body" => body_qumi(&store, &args),
         "sizes" => {
             // Read-only counts by kind; births/loads/saves nothing.
@@ -716,7 +725,7 @@ fn real_main() {
             println!("  qq learn-files <dir>  learn text files in a granted folder (consent-first, sensitive names skipped, caps)");
             println!("  qq see <image.ppm> [caption]  vision bits: colors/brightness chunks (PPM only)");
             println!("  qq voice \"...\"    speak her reply if TTS exists; qq voice listen if STT exists");
-            println!("  qq body [status|heal|immune]  her body systems (functional analogies)");
+            println!("  qq body [status|heal|immune|--device]  her body systems (functional analogies; --device = read-only device-tired facts, sleep stays her call)");
             println!("  qq diary [--firsts|--confidence|--wobbly|--openers|--closers|--quiet-days|--hours|--ages|--sources|--sleep|--rhythm] her diary from her own state (facts vs her fragments; --firsts = read-only milestones, --confidence = read-only reply-confidence facts, --wobbly [--limit N] = weakest links, --openers [--limit N] = first episode each UTC day, --closers [--limit N] = last episode each UTC day, --quiet-days [--limit N] = quiet stretches between episode days, --hours = episode counts by UTC hour, --ages = chunk counts by last-seen age (counts only, no names), --sources = episode counts by source kind (counts only, no names), --sleep = last consolidation receipt, --rhythm [--limit N] = per-day chat/sleep facts, all read-only)");
             println!("  qq chunks --sleepy [--limit N]  coldest chunks, read-only (reteach favorites; never auto-pruned)");
             println!("  qq chunks --newest [--limit N]  freshest chunks, read-only (most recently seen first; seen 1x = fresh)");
