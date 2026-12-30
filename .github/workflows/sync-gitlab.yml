@@ -1,0 +1,46 @@
+name: Sync GitLab mirror
+# GitHub is Qumi's source of truth. If GitLab main is older/different, push to it.
+# Push uses ci.skip so GitLab CI minutes are never used up by mirror syncs.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "37 */6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sync-gitlab
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Compare and push to GitLab if older
+        env:
+          GITLAB_SYNC_SSH_KEY: ${{ secrets.GITLAB_SYNC_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$GITLAB_SYNC_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H gitlab.com >> ~/.ssh/known_hosts 2>/dev/null
+          git remote add gitlab git@gitlab.com:openfiddles/Qumi.git
+          LOCAL=$(git rev-parse HEAD)
+          REMOTE=$(git ls-remote gitlab refs/heads/main | cut -f1)
+          echo "GitHub main: $LOCAL"
+          echo "GitLab main: ${REMOTE:-none}"
+          if [ "$LOCAL" = "$REMOTE" ]; then
+            echo "GitLab already up to date, nothing to push."
+            exit 0
+          fi
+          # Only push when GitLab is behind (ancestor) or missing; never clobber newer GitLab work.
+          if [ -n "$REMOTE" ] && git cat-file -e "$REMOTE" 2>/dev/null && ! git merge-base --is-ancestor "$REMOTE" "$LOCAL"; then
+            echo "::warning::GitLab main is not an ancestor of GitHub main (diverged or newer). Not pushing; Alyshia decides."
+            exit 0
+          fi
+          git push -o ci.skip gitlab HEAD:main
+          echo "Pushed to GitLab with ci.skip, GitLab CI untouched."
