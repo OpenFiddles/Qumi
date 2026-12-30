@@ -1681,6 +1681,12 @@ impl Brain {
     /// her chunk/transition counts. Read-only: guessing teaches
     /// and changes nothing, and no line is scripted for her.
     pub fn prev_or_next_play(&self, guess: Option<&str>) -> String {
+        self.prev_or_next_play_hint(guess, "qq play prev-or-next")
+    }
+
+    /// Same game, with the caller's own guess command in the hint —
+    /// a QBit round must point back at `qq qbit play`, not Qumi's.
+    pub fn prev_or_next_play_hint(&self, guess: Option<&str>, guess_prefix: &str) -> String {
         const GLUE: [&str; 16] = [
             "is", "are", "was", "were", "the", "a", "an", "and", "or", "to", "of", "in",
             "on", "it", "that", "this",
@@ -1729,7 +1735,7 @@ impl Brain {
         match guess {
             None => {
                 out.push_str("  [facts] which comes first in the sequences she recorded? (guess that chunk)\n");
-                out.push_str(&format!("  [facts] guess: qq play prev-or-next {a}   or   qq play prev-or-next {b}\n"));
+                out.push_str(&format!("  [facts] guess: {guess_prefix} {a}   or   {guess_prefix} {b}\n"));
             }
             Some(g) => {
                 let g = g.to_ascii_lowercase();

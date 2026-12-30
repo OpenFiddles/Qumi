@@ -414,6 +414,19 @@ pub fn play_next_word(store: &Store, name: &str, guess: Option<&str>) -> Result<
     ))
 }
 
+/// Read-only prev-or-next game over the sibling's own recorded
+/// sequences only, under its own name — no ranking vs Qumi or
+/// other QBits, guessing teaches/changes nothing, sharing stays
+/// permission-only. Unknown/disabled siblings refuse, never born.
+pub fn play_prev_or_next(store: &Store, name: &str, guess: Option<&str>) -> Result<String, String> {
+    let (_qstore, qbit) = load_qbit(store, name)?;
+    let hint = format!("qq qbit play {name} prev-or-next");
+    Ok(format!(
+        "QBit {name} (its own sequences only, no ranking)\n{}",
+        qbit.prev_or_next_play_hint(guess, &hint)
+    ))
+}
+
 #[derive(Debug, Default)]
 pub struct ShareReport {
     pub qbit_to_qumi_edges: usize,
@@ -825,6 +838,42 @@ mod tests {
         assert!(!qbit_dir(&store, "nope").exists());
         store.config_set("qbits_enabled", "false").unwrap();
         assert!(play_next_word(&store, "pip", None).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn qbit_prev_or_next_uses_own_sequences_read_only() {
+        let (store, dir) = temp_store("prevnext", true);
+        let qumi = taught_qumi(&store);
+        spawn(&store, &qumi, "pip", None).unwrap();
+        // Blank sibling: honest none-yet, no invented round.
+        let ask = play_prev_or_next(&store, "pip", None).unwrap();
+        assert!(ask.contains("none yet"), "{ask}");
+        assert!(ask.contains("no ranking"), "{ask}");
+        // Teach only the sibling one sequence direction: glow -> soft.
+        for _ in 0..6 {
+            say(&store, "pip", "moon glow soft").unwrap();
+        }
+        let before = std::fs::read(qbit_dir(&store, "pip").join(".qumi")).unwrap();
+        let ask = play_prev_or_next(&store, "pip", None).unwrap();
+        assert!(ask.contains("two chunks she knows: glow / soft"), "{ask}");
+        assert!(
+            ask.contains("guess: qq qbit play pip prev-or-next glow"),
+            "hint must point at the sibling command: {ask}"
+        );
+        assert!(!ask.contains("guess: qq play prev-or-next"), "{ask}");
+        let reveal = play_prev_or_next(&store, "pip", Some("glow")).unwrap();
+        assert!(reveal.contains("answer: glow comes first"), "{reveal}");
+        assert!(reveal.contains("guessing taught and changed nothing"), "{reveal}");
+        // Read-only: sibling brain byte-identical, Qumi untouched.
+        let after = std::fs::read(qbit_dir(&store, "pip").join(".qumi")).unwrap();
+        assert_eq!(before, after);
+        assert_eq!(store.load().unwrap().edge_weight("moon", "glow"), 0.0);
+        // Unknown sibling / disabled QBits refuse honestly, birth nobody.
+        assert!(play_prev_or_next(&store, "nope", None).is_err());
+        assert!(!qbit_dir(&store, "nope").exists());
+        store.config_set("qbits_enabled", "false").unwrap();
+        assert!(play_prev_or_next(&store, "pip", None).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
