@@ -654,6 +654,19 @@ fn real_main() {
                 }
             }
         }
+        "update-check" => {
+            // Read-only: one short GET to the GitHub releases API.
+            // Installs nothing, downloads nothing, writes no file,
+            // and touches no brain or diary data.
+            let quiet = args.iter().any(|a| a == "--quiet");
+            if let Some(line) = version::check_output(
+                env!("CARGO_PKG_VERSION"),
+                quiet,
+                version::latest_release_json,
+            ) {
+                println!("{line}");
+            }
+        }
         "version" | "--version" => {
             // Read-only support facts: no brain born/loaded/taught/
             // saved, no path or device identifier printed.
@@ -800,6 +813,7 @@ fn real_main() {
             println!("  qq sessions       recent chats (session ids) + QBits menu");
             println!("  qq completions bash|zsh  print shell completions for Termux/desktop (installing is your choice; touches no brain)");
             println!("  qq version [--facts]  version, or paste-able support facts (no brain contents, paths, or device ids; touches no brain)");
+            println!("  qq update-check [--quiet]  ask GitHub Releases for the newest tag; one plain line (--quiet = silent when current or newer; installs nothing, writes no file)");
             println!("  qq icon           her Q icon as ANSI art");
             println!("  --data-dir PATH   where she lives (default ~/.qumi, or $QUMI_HOME)");
             println!("  --portable        use qq.data/ beside the exe (also auto if it exists)");

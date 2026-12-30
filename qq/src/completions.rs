@@ -16,7 +16,7 @@ pub const COMMANDS: &[&str] = &[
     "learn-files", "learn-repo", "media", "memory", "model", "nudge", "pc", "play",
     "qbit", "say", "scrape-internet", "see", "serve", "sessions", "setup",
     "shards", "sizes", "sleep", "stats", "sync", "talk", "termux-setup",
-    "think-train", "tool", "tools", "train", "version", "voice", "why", "work",
+    "think-train", "tool", "tools", "train", "update-check", "version", "voice", "why", "work",
 ];
 
 /// Flags worth completing per command (only ones main.rs really reads).
@@ -36,6 +36,7 @@ fn flags_for(cmd: &str) -> &'static [&'static str] {
         "dream" => &["--seed"],
         "model" => &["--compress", "--context", "--ram-gb", "--free-gb", "--force", "--max"],
         "version" => &["--facts"],
+        "update-check" => &["--quiet"],
         "qbit" => &["spawn", "list", "say", "teach", "stats", "--tiny", "--link-health", "--sequence-health", "check-links", "rhythm", "hubs", "--limit", "play", "tug-of-war", "next-word", "prev-or-next", "share", "export"],
         _ => &[],
     }

@@ -427,6 +427,115 @@ fn http_get_redirect(url: &Url) -> Result<(u16, Vec<u8>, Option<String>), String
     request(url)
 }
 
+/// One short GET for a small HTTPS API reply (`qq update-check`).
+/// No robots.txt lookup and no redirects: exactly one request.
+/// Connect, read and write timeouts are 5 seconds each.
+/// Returns (status, body text).
+pub fn get_text_once(url_str: &str) -> Result<(u16, String), String> {
+    let url = parse_url(url_str)?;
+    let timeout = Duration::from_secs(5);
+    let mut tcp = open_short_tcp(&url, timeout)?;
+    #[cfg(feature = "tls")]
+    if url.scheme == "https" {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        if let Ok(cert_file) = std::env::var("SSL_CERT_FILE") {
+            if let Ok(pem) = std::fs::read_to_string(&cert_file) {
+                for der in pem_certs(&pem) {
+                    let _ = roots.add(rustls::pki_types::CertificateDer::from(der));
+                }
+            }
+        }
+        let config = rustls::ClientConfig::builder_with_provider(
+            std::sync::Arc::new(rustls::crypto::ring::default_provider()),
+        )
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("tls: {e}"))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+        let server_name = rustls::pki_types::ServerName::try_from(url.host.clone())
+            .map_err(|_| format!("bad TLS server name: {}", url.host))?;
+        let conn = rustls::ClientConnection::new(std::sync::Arc::new(config), server_name)
+            .map_err(|e| format!("tls: {e}"))?;
+        let mut stream = rustls::StreamOwned::new(conn, tcp);
+        return short_get_over(&mut stream, &url);
+    }
+    short_get_over(&mut tcp, &url)
+}
+
+fn open_short_tcp(url: &Url, timeout: Duration) -> Result<TcpStream, String> {
+    use std::net::ToSocketAddrs;
+    let mut addrs = (url.host.as_str(), url.port)
+        .to_socket_addrs()
+        .map_err(|e| format!("resolve {}: {e}", url.host))?;
+    let addr = addrs
+        .next()
+        .ok_or_else(|| format!("resolve {}: no address", url.host))?;
+    #[allow(unused_mut)] // reassigned only in tls+proxy build
+    let mut tcp = TcpStream::connect_timeout(&addr, timeout)
+        .map_err(|e| format!("connect {}:{}: {e}", url.host, url.port))?;
+    #[cfg(feature = "tls")]
+    if url.scheme == "https" {
+        if let Some(proxy) = std::env::var("https_proxy")
+            .ok()
+            .or_else(|| std::env::var("HTTPS_PROXY").ok())
+            .filter(|v| !v.is_empty())
+        {
+            tcp = connect_via_proxy(&proxy, &url.host, url.port)?;
+        }
+    }
+    tcp.set_read_timeout(Some(timeout))
+        .map_err(|e| e.to_string())?;
+    tcp.set_write_timeout(Some(timeout))
+        .map_err(|e| e.to_string())?;
+    Ok(tcp)
+}
+
+fn short_get_over<S: Read + Write>(stream: &mut S, url: &Url) -> Result<(u16, String), String> {
+    let request = format!(
+        "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: qq-update-check\r\nAccept: application/vnd.github+json\r\nConnection: close\r\n\r\n",
+        url.path, url.host
+    );
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                raw.extend_from_slice(&buf[..n]);
+                if raw.len() > MAX_BYTES + 64 * 1024 {
+                    break;
+                }
+            }
+            Err(e) => {
+                if raw.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+                return Err(e.to_string());
+            }
+        }
+    }
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or("malformed HTTP response")?;
+    let head = String::from_utf8_lossy(&raw[..split]).to_string();
+    let status: u16 = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .ok_or("malformed HTTP status")?;
+    let mut body = raw[split + 4..].to_vec();
+    if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+        body = dechunk(&body);
+    }
+    body.truncate(MAX_BYTES);
+    Ok((status, String::from_utf8_lossy(&body).to_string()))
+}
+
 /// HTML -> readable text: drop script/style, tags become spaces,
 /// common entities decoded. Plain text passes through.
 pub fn html_to_text(html: &str) -> String {
