@@ -16,7 +16,7 @@ pub const COMMANDS: &[&str] = &[
     "learn-files", "learn-repo", "media", "memory", "model", "nudge", "pc", "play", "restore",
     "qbit", "say", "scrape-internet", "see", "serve", "sessions", "setup",
     "shards", "sizes", "sleep", "stats", "sync", "talk", "termux-setup",
-    "think-train", "tool", "tools", "train", "update-check", "version", "voice", "why", "work",
+    "think-train", "tool", "tools", "train", "update-check", "verify", "version", "voice", "why", "work",
 ];
 
 /// Flags worth completing per command (only ones main.rs really reads).
@@ -128,7 +128,7 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), COMMANDS.len(), "duplicate command in list");
-        for cmd in ["completions", "diary", "chunks", "why", "say", "setup", "help", "version"] {
+        for cmd in ["completions", "diary", "chunks", "why", "say", "setup", "help", "version", "backup", "restore", "verify"] {
             assert!(COMMANDS.contains(&cmd), "missing {cmd}");
         }
     }

@@ -32,6 +32,7 @@ mod senses;
 mod serve;
 mod store;
 mod train;
+mod verify;
 mod version;
 
 use std::io::{BufRead, Write};
@@ -658,6 +659,7 @@ fn real_main() {
         }
         "backup" => backup_qumi(&store, &args),
         "restore" => restore_qumi(&store, &args),
+        "verify" => verify_qumi(&store, &args),
         "update-check" => {
             // Read-only: one short GET to the GitHub releases API.
             // Installs nothing, downloads nothing, writes no file,
@@ -819,6 +821,7 @@ fn real_main() {
             println!("  qq version [--facts]  version, or paste-able support facts (no brain contents, paths, or device ids; touches no brain)");
             println!("  qq backup [--dir <path>]  copy her brain files + diary to one new dated folder under the backup root (default: backups/ beside her data folder); prints one line with path, file count and KB; read-only on her data, never touches older backups");
             println!("  qq restore <backup-folder> [--yes]  copy a saved backup's brain files + diary back to her data folder; first saves the current data to a fresh backups/YYYY-MM-DD-HHMM safety folder; without --yes prints the plan and changes nothing (exit 1); read-only on the backup");
+            println!("  qq verify [backup-folder]  read-only check of a backup folder (or her live data folder with no argument): one counts line, one line per brain file + diary.txt with KB, one closing line saying if it is safe to restore from; exit 1 when a file is missing or unreadable");
             println!("  qq update-check [--quiet]  ask GitHub Releases for the newest tag; one plain line (--quiet = silent when current or newer; installs nothing, writes no file)");
             println!("  qq icon           her Q icon as ANSI art");
             println!("  --data-dir PATH   where she lives (default ~/.qumi, or $QUMI_HOME)");
@@ -886,6 +889,59 @@ fn restore_qumi(store: &store::Store, args: &[String]) {
         Ok(restore::Outcome::Done(report)) => println!("{}", report.line()),
         Err(reason) => {
             eprintln!("qq restore: could not restore — {reason}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `qq verify [backup-folder]`: read-only check of a backup folder, or
+/// of her live data folder when no folder is given. Writes nothing.
+/// Refusals and not-whole reports exit non-zero with honest lines.
+fn verify_qumi(store: &store::Store, args: &[String]) {
+    let mut folder: Option<PathBuf> = None;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--data-dir" => {
+                i += 2;
+            }
+            "--help" | "-h" => {
+                println!("usage: qq verify [backup-folder]");
+                println!("  checks a backup folder (or her live data folder with no argument), read-only.");
+                println!("  Prints one counts line, one line per brain file + diary.txt with KB,");
+                println!("  then one closing line saying if it is safe to restore from.");
+                println!("  Exit 0 when every file is there and readable; 1 when something is missing or damaged.");
+                return;
+            }
+            other if other.starts_with('-') => {
+                eprintln!("qq verify: unknown argument {other} (usage: qq verify [backup-folder])");
+                std::process::exit(2);
+            }
+            path => {
+                if folder.is_some() {
+                    eprintln!("qq verify: usage: qq verify [backup-folder] — only one folder");
+                    std::process::exit(2);
+                }
+                folder = Some(PathBuf::from(path));
+                i += 1;
+            }
+        }
+    }
+    let (target, live) = match folder {
+        Some(path) => (path, false),
+        None => (store.dir.clone(), true),
+    };
+    match verify::run(&target, live) {
+        Ok(report) => {
+            for line in report.lines() {
+                println!("{line}");
+            }
+            if !report.ok() {
+                std::process::exit(1);
+            }
+        }
+        Err(reason) => {
+            eprintln!("qq verify: could not verify — {reason}");
             std::process::exit(1);
         }
     }
