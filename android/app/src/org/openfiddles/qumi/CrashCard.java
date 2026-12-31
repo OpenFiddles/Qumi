@@ -63,7 +63,7 @@ public final class CrashCard {
     }
 
     private static int dp(Activity a, int v) {
-        return (int) (v * a.getResources().getDisplayMetrics().density);
+        return A11yState.touchPx(v, a.getResources().getDisplayMetrics().density);
     }
 
     public boolean isDismissed() {
@@ -94,10 +94,13 @@ public final class CrashCard {
         title.setTextSize(18);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextColor(Appearance.text(a));
+        title.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         card.addView(title);
 
+        String detailText = info == null ? CrashState.unreadable() : CrashState.detail(info);
         TextView what = new TextView(a);
-        what.setText(info == null ? CrashState.unreadable() : CrashState.detail(info));
+        what.setText(detailText);
+        what.setContentDescription(CrashState.HEADLINE + ". " + detailText);
         what.setTextSize(15);
         what.setTextColor(Appearance.text(a));
         what.setPadding(0, dp(a, 6), 0, dp(a, 6));
@@ -107,6 +110,7 @@ public final class CrashCard {
         data.setTextSize(15);
         data.setTextColor(Appearance.text(a));
         data.setPadding(0, dp(a, 4), 0, dp(a, 4));
+        data.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         data.setText(verifyDone ? verifyText : "Checking her data…");
         card.addView(data);
 
@@ -114,8 +118,12 @@ public final class CrashCard {
         backup.setTextSize(15);
         backup.setTextColor(Appearance.text(a));
         backup.setPadding(0, dp(a, 4), 0, dp(a, 4));
+        backup.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         if (backupText.isEmpty()) backup.setVisibility(View.GONE);
-        else backup.setText(backupText);
+        else {
+            backup.setText(backupText);
+            backup.setContentDescription(backupText);
+        }
         card.addView(backup);
 
         LinearLayout row = new LinearLayout(a);
@@ -124,9 +132,11 @@ public final class CrashCard {
 
         final Button save = new Button(a);
         save.setText("Save a backup");
+        save.setContentDescription(A11yState.LABEL_SAVE_BACKUP);
         save.setAllCaps(false);
         save.setTextSize(15);
-        save.setMinHeight(dp(a, 48));
+        save.setMinHeight(dp(a, A11yState.MIN_TOUCH_DP));
+        save.setMinWidth(dp(a, A11yState.MIN_TOUCH_DP));
         save.setTextColor(Appearance.text(a));
         GradientDrawable sbg = new GradientDrawable();
         sbg.setColor(Appearance.surface(a));
@@ -134,13 +144,17 @@ public final class CrashCard {
         sbg.setStroke(dp(a, 1), Appearance.accent(a));
         save.setBackground(sbg);
         save.setEnabled(!backupRunning && !backupDone);
-        row.addView(save, new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        saveLp.setMargins(0, 0, dp(a, 8), 0);
+        row.addView(save, saveLp);
 
         Button start = new Button(a);
         start.setText("Start Qumi");
+        start.setContentDescription(A11yState.LABEL_START_QUMI);
         start.setAllCaps(false);
         start.setTextSize(15);
-        start.setMinHeight(dp(a, 48));
+        start.setMinHeight(dp(a, A11yState.MIN_TOUCH_DP));
+        start.setMinWidth(dp(a, A11yState.MIN_TOUCH_DP));
         start.setTextColor(0xFFFFFFFF);
         GradientDrawable pbg = new GradientDrawable();
         pbg.setColor(Appearance.accent(a));
@@ -175,6 +189,7 @@ public final class CrashCard {
                     verifyDone = true;
                     verifyText = fLine;
                     data.setText(fLine);
+                    data.setContentDescription(fLine);
                 });
             }, "qumi-crash-verify").start();
         }
@@ -201,6 +216,7 @@ public final class CrashCard {
                     backupText = fLine;
                     backup.setVisibility(View.VISIBLE);
                     backup.setText(fLine);
+                    backup.setContentDescription(fLine);
                     save.setEnabled(!backupDone);
                 });
             }, "qumi-crash-backup").start();
@@ -214,6 +230,9 @@ public final class CrashCard {
         host.addView(card, lp);
         card.bringToFront();
         attachedView = card;
+        // Announce the crash card when it appears (issue #12).
+        final String announce = A11yState.crashAnnouncement(info);
+        card.post(() -> card.announceForAccessibility(announce));
         return true;
     }
 }

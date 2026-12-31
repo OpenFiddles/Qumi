@@ -327,6 +327,36 @@ huge header are gone.
   the default-off permission choices, restricted permissions, brain
   file detection and size text.
 
+## Screen reader and large text (issue #12, v0.8.7)
+
+- **Spoken labels.** Every button and card has a spoken label in plain words.
+  Icon-only top-bar buttons say what they do (`Open the menu`, `Start a new
+  chat`, `Show Qumi in a small floating window`, `Open settings`); the input
+  row says `Talk to Qumi with your voice`, `Share a file with Qumi to learn
+  from`, `Send your message`. Navigation tabs, drawer items, chat bubbles (who
+  said it), the offline line, the crash card, the first-run buttons, the
+  update card and the model card have labels too. Buttons on the model card
+  say `Download this model to the phone` instead of reading a file name.
+- **Large text.** Every text size is in `sp`, so the phone font scale grows
+  it. Fixed heights that could cut text (bottom nav bar, buttons, switches,
+  chart rows) now wrap with at least 48dp height. The stats chart text uses
+  `sp` and the chart grows taller with the font scale.
+- **Touch targets.** Every button, switch, tab, drawer row and clickable chip
+  is at least 48dp by 48dp with space between rows. Size helpers round up so
+  a 48dp target is never smaller.
+- **Announcements.** The offline line, crash card, update check result (when a
+  newer update is found), update download progress, model download progress,
+  download result, first-run errors and permission status are live regions
+  and announce themselves when they change. Progress speaks at the start,
+  every 10 percent and the end, not on every small byte jump.
+- **Solid Ember kept.** No liquid glass on the phone.
+- `build-apk.sh` compiles and runs the pure-Java `A11yStateTest` with the
+  desktop JDK beside the other state tests. It checks plain labels, one-time
+  announcements, progress steps, 48dp targets and `sp` scaling.
+- Phone-untested (TCL K33): TalkBack reading order, real live-region speech,
+  double-tap targets, and large font scale layout on the phone screen. Proven
+  offline: desktop `A11yStateTest` and the Java compile against `android.jar`.
+
 ## Model download card (issue #11, v0.8.6)
 
 - **Settings > Model** lists the model files Qumi can use. The list comes from

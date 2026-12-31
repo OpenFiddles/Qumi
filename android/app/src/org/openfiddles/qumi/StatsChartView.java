@@ -44,9 +44,25 @@ public class StatsChartView extends View {
         return v * getResources().getDisplayMetrics().density;
     }
 
+    /** Text size in sp, so the phone font scale grows it (issue #12). */
+    private float sp(float v) {
+        return A11yState.spPx(v, getResources().getDisplayMetrics().scaledDensity);
+    }
+
+    private float fontScale() {
+        android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+        return Math.max(1f, m.scaledDensity / Math.max(0.1f, m.density));
+    }
+
+    // Line steps follow the text height so large text does not overlap.
+    private float sectionStep() { return Math.max(dp(26), sp(16) + dp(10)); }
+    private float rowStep() { return Math.max(dp(24), sp(13) + dp(11)); }
+
     @Override protected void onMeasure(int wSpec, int hSpec) {
         int w = MeasureSpec.getSize(wSpec);
-        setMeasuredDimension(w, (int) dp(620));
+        // Grow the chart height with the phone font scale.
+        int h = (int) (dp(620) * (0.5f + 0.5f * fontScale()));
+        setMeasuredDimension(w, h);
     }
 
     @Override protected void onDraw(Canvas canvas) {
@@ -88,11 +104,11 @@ public class StatsChartView extends View {
 
     private float section(Canvas canvas, float x, float y, String title) {
         paint.setColor(fg);
-        paint.setTextSize(dp(16));
+        paint.setTextSize(sp(16));
         paint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        canvas.drawText(title, x, y + dp(16), paint);
+        canvas.drawText(title, x, y + sp(16), paint);
         paint.setTypeface(android.graphics.Typeface.DEFAULT);
-        return y + dp(26);
+        return y + sectionStep();
     }
 
     private float countBar(Canvas canvas, float x, float y, float w,
@@ -113,43 +129,47 @@ public class StatsChartView extends View {
     private float bar(Canvas canvas, float x, float y, float w,
                       String label, String valueText, double frac) {
         float labelW = dp(130);
-        paint.setTextSize(dp(13));
+        paint.setTextSize(sp(13));
         paint.setColor(fg);
-        canvas.drawText(label, x, y + dp(14), paint);
+        float textY = y + sp(13);
+        canvas.drawText(label, x, textY, paint);
         float barX = x + labelW;
         float barW = w - labelW - dp(64);
+        float barH = Math.max(dp(14), sp(13) * 0.8f);
         paint.setColor(surface);
-        canvas.drawRoundRect(barX, y + dp(2), barX + barW, y + dp(16),
+        canvas.drawRoundRect(barX, y + dp(2), barX + barW, y + dp(2) + barH,
                 dp(7), dp(7), paint);
         paint.setColor(accent);
         if (frac > 0) {
             canvas.drawRoundRect(barX, y + dp(2),
-                    barX + (float) (barW * frac), y + dp(16), dp(7), dp(7), paint);
+                    barX + (float) (barW * frac), y + dp(2) + barH, dp(7), dp(7), paint);
         }
         paint.setColor(muted);
-        canvas.drawText(valueText, barX + barW + dp(8), y + dp(14), paint);
-        return y + dp(24);
+        canvas.drawText(valueText, barX + barW + dp(8), textY, paint);
+        return y + rowStep();
     }
 
     private float moodBar(Canvas canvas, float x, float y, float w, double mood) {
         float labelW = dp(130);
-        paint.setTextSize(dp(13));
+        paint.setTextSize(sp(13));
         paint.setColor(fg);
-        canvas.drawText("Mood", x, y + dp(14), paint);
+        float textY = y + sp(13);
+        canvas.drawText("Mood", x, textY, paint);
         float barX = x + labelW;
         float barW = w - labelW - dp(64);
         float mid = barX + barW / 2;
+        float barH = Math.max(dp(14), sp(13) * 0.8f);
         paint.setColor(surface);
-        canvas.drawRoundRect(barX, y + dp(2), barX + barW, y + dp(16),
+        canvas.drawRoundRect(barX, y + dp(2), barX + barW, y + dp(2) + barH,
                 dp(7), dp(7), paint);
         paint.setColor(mood >= 0 ? accent : 0xFF7B5CD6);
         float end = mid + (float) (barW / 2 * Math.max(-1, Math.min(1, mood)));
         canvas.drawRoundRect(Math.min(mid, end), y + dp(2),
-                Math.max(mid, end), y + dp(16), dp(7), dp(7), paint);
+                Math.max(mid, end), y + dp(2) + barH, dp(7), dp(7), paint);
         paint.setColor(muted);
         canvas.drawText(String.format(Locale.US, "%+.2f", mood),
-                barX + barW + dp(8), y + dp(14), paint);
-        return y + dp(24);
+                barX + barW + dp(8), textY, paint);
+        return y + rowStep();
     }
 
     private void historyChart(Canvas canvas, float x, float y, float w, float h) {
@@ -157,14 +177,15 @@ public class StatsChartView extends View {
         canvas.drawRoundRect(x, y, x + w, y + h, dp(12), dp(12), paint);
         if (history == null || history.size() < 2) {
             paint.setColor(muted);
-            paint.setTextSize(dp(13));
+            paint.setTextSize(sp(13));
+            float step = Math.max(dp(20), sp(13) + dp(8));
             canvas.drawText("Open Live a few times over days — her growth",
-                    x + dp(12), y + dp(28), paint);
+                    x + dp(12), y + dp(6) + sp(13), paint);
             canvas.drawText("line records real snapshots here.",
-                    x + dp(12), y + dp(48), paint);
+                    x + dp(12), y + dp(6) + sp(13) + step, paint);
             if (history != null && history.size() == 1) {
                 canvas.drawText("1 point so far: " + history.get(0).chunks + " chunks",
-                        x + dp(12), y + dp(72), paint);
+                        x + dp(12), y + dp(6) + sp(13) + step * 2, paint);
             }
             return;
         }
@@ -183,7 +204,7 @@ public class StatsChartView extends View {
         canvas.drawPath(path, paint);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(muted);
-        paint.setTextSize(dp(12));
+        paint.setTextSize(sp(12));
         canvas.drawText(history.get(0).chunks + " → "
                         + history.get(history.size() - 1).chunks + " chunks · "
                         + history.size() + " snapshots",

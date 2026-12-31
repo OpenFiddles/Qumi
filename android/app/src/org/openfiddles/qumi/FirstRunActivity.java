@@ -132,7 +132,7 @@ public class FirstRunActivity extends Activity {
     }
 
     private int dp(int v) {
-        return (int) (v * getResources().getDisplayMetrics().density);
+        return A11yState.touchPx(v, getResources().getDisplayMetrics().density);
     }
 
     private int firstPermStep() { return 2; }
@@ -224,9 +224,12 @@ public class FirstRunActivity extends Activity {
     private Button button(String label, Runnable r) {
         Button b = new Button(this);
         b.setText(label);
+        // Spoken label in plain words (issue #12).
+        b.setContentDescription(A11yState.firstRunLabel(label));
         b.setAllCaps(false);
-        b.setTextSize(16);
-        b.setMinHeight(dp(48));
+        b.setTextSize(16); // sp: grows with the phone font scale
+        b.setMinHeight(dp(A11yState.MIN_TOUCH_DP));
+        b.setMinWidth(dp(A11yState.MIN_TOUCH_DP));
         b.setTextColor(Appearance.text(this));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Appearance.surface(this));
@@ -237,7 +240,7 @@ public class FirstRunActivity extends Activity {
             if (!busy) r.run();
         });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.setMargins(0, dp(5), 0, dp(5));
+        lp.setMargins(0, dp(6), 0, dp(6));
         root.addView(b, lp);
         return b;
     }
@@ -296,8 +299,12 @@ public class FirstRunActivity extends Activity {
         if (!brainError.isEmpty()) {
             TextView e = text(c, brainError, 15, 0xFFB3261E);
             e.setTypeface(Typeface.DEFAULT_BOLD);
+            e.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         }
-        if (!brainNote.isEmpty()) text(c, brainNote, 15, Appearance.accent(this));
+        if (!brainNote.isEmpty()) {
+            TextView n = text(c, brainNote, 15, Appearance.accent(this));
+            n.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        }
 
         if (busy) {
             note("Working…");
@@ -555,8 +562,9 @@ public class FirstRunActivity extends Activity {
         if (granted) status = "Android says: this is ON.";
         else if (asked) status = "Android says: this is still off.";
         else status = "This is off.";
-        text(c, status, 15, granted ? Appearance.accent(this)
+        TextView statusView = text(c, status, 15, granted ? Appearance.accent(this)
                 : Appearance.muted(this));
+        statusView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         if (s.permission == null && s.settingsAction == null) {
             text(c, "There is nothing to grant for this one here. "
                     + "You can use it later in Settings.", 14, Appearance.muted(this));

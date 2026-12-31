@@ -33,6 +33,9 @@ public class SettingsActivity extends Activity {
     private boolean modelDownloading = false;
     private java.util.concurrent.atomic.AtomicBoolean modelCancel;
     private TextView modelProgressView;
+    // Screen-reader progress throttle: spoken at start, every 10%, and end.
+    private int updateLastSpokenPercent = -1;
+    private int modelLastSpokenPercent = -1;
     // Network came back after a skipped check: run one real check, no loop.
     private final ConnectivityWatcher.Listener netListener = line -> runOnUiThread(() -> {
         if (line == null && updateStatus != null && "offline".equals(updateStatus.status)) {
@@ -46,7 +49,7 @@ public class SettingsActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(48, 48, 48, 64);
+        root.setPadding(dp(16), dp(16), dp(16), dp(24));
         root.setBackgroundColor(Appearance.background(this));
         scroll.addView(root);
         setContentView(scroll);
@@ -66,25 +69,37 @@ public class SettingsActivity extends Activity {
         ConnectivityWatcher.remove(netListener);
     }
 
+    private int dp(int v) {
+        return A11yState.touchPx(v, getResources().getDisplayMetrics().density);
+    }
     private TextView title(String s) {
         TextView t = new TextView(this); t.setText(s); t.setTextSize(26);
         t.setTypeface(Typeface.DEFAULT_BOLD); t.setTextColor(Appearance.text(this));
-        t.setPadding(0, 36, 0, 12); root.addView(t); return t;
+        t.setPadding(0, dp(24), 0, dp(8)); root.addView(t); return t;
     }
     private TextView note(String s) {
         TextView t = new TextView(this); t.setText(s); t.setTextSize(14);
-        t.setTextColor(Appearance.muted(this)); t.setPadding(0, 4, 0, 12); root.addView(t); return t;
+        t.setTextColor(Appearance.muted(this)); t.setPadding(0, dp(4), 0, dp(8)); root.addView(t); return t;
     }
     private Button btn(String s, Runnable r) {
         Button b = new Button(this); b.setText(s); b.setAllCaps(false);
-        b.setMinHeight(120); b.setOnClickListener(v -> r.run());
+        // Spoken label is the plain button text unless set explicitly.
+        b.setContentDescription(s);
+        b.setTextSize(16); // sp: grows with the phone font scale
+        b.setMinHeight(dp(A11yState.MIN_TOUCH_DP));
+        b.setMinWidth(dp(A11yState.MIN_TOUCH_DP));
+        b.setOnClickListener(v -> r.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.setMargins(0, 6, 0, 6); b.setLayoutParams(lp); root.addView(b); return b;
+        lp.setMargins(0, dp(8), 0, dp(8)); b.setLayoutParams(lp); root.addView(b); return b;
     }
     private Switch toggle(String s, boolean on, java.util.function.Consumer<Boolean> r) {
         Switch sw = new Switch(this); sw.setText(s); sw.setChecked(on);
-        sw.setTextSize(16); sw.setMinHeight(120);
+        sw.setTextSize(16);
+        sw.setMinHeight(dp(A11yState.MIN_TOUCH_DP));
+        sw.setMinWidth(dp(A11yState.MIN_TOUCH_DP));
         sw.setOnCheckedChangeListener((v, checked) -> r.accept(checked));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, dp(6), 0, dp(6)); sw.setLayoutParams(lp);
         root.addView(sw); return sw;
     }
     private boolean has(String p) {
@@ -316,18 +331,24 @@ public class SettingsActivity extends Activity {
             ? "Installed build: " + UpdateChecker.installedVersion(this)
               + ". Checking GitHub Releases…"
             : updateStatus.line);
-        btn("Check GitHub for updates", this::checkUpdate);
+        updateLineView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        Button check = btn("Check GitHub for updates", this::checkUpdate);
+        check.setContentDescription(A11yState.LABEL_CHECK_UPDATE);
         updateProgressView = note(updateDownload != null && !updateDownload.line.isEmpty()
             ? updateDownload.line : "");
+        updateProgressView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         boolean showAction = updateStatus != null && updateStatus.newer();
         updateActionButton = btn("Download update", this::updateAction);
+        updateActionButton.setContentDescription(A11yState.LABEL_DOWNLOAD_UPDATE);
         updateActionButton.setVisibility(showAction ? View.VISIBLE : View.GONE);
         if (showAction) {
             if (updateDownload != null && updateDownload.ok
                     && updateDownload.file != null && updateDownload.file.isFile()) {
                 updateActionButton.setText("Install update");
+                updateActionButton.setContentDescription(A11yState.LABEL_INSTALL_UPDATE);
             } else {
                 updateActionButton.setText("Download update (" + updateStatus.apkName + ")");
+                updateActionButton.setContentDescription(A11yState.LABEL_DOWNLOAD_UPDATE);
             }
         }
         if (updateStatus == null && !updateCheckStarted) {
@@ -359,6 +380,9 @@ public class SettingsActivity extends Activity {
                 updateStatus = st;
                 updateDownload = null;
                 build();
+                // Speak plainly when a newer update is found (issue #12).
+                String found = A11yState.updateFoundAnnouncement(st.newer(), st.newest);
+                if (found != null) root.announceForAccessibility(found);
             });
         }, "qumi-update-check").start();
     }
@@ -388,8 +412,10 @@ public class SettingsActivity extends Activity {
             return;
         }
         final UpdateChecker.Status st = updateStatus;
+        updateLastSpokenPercent = -1;
         updateActionButton.setEnabled(false);
         updateActionButton.setText("Downloading…");
+        updateActionButton.setContentDescription(A11yState.LABEL_DOWNLOAD_UPDATE);
         updateProgressView.setText("Starting download of " + st.apkName + "…");
         new Thread(() -> {
             UpdateChecker.DownloadResult res = UpdateChecker.downloadApk(this, st, (done, total) -> {
@@ -397,7 +423,17 @@ public class SettingsActivity extends Activity {
                     ? "Downloading " + st.apkName + ": " + (done * 100 / total)
                       + "% (" + (done / 1024) + " / " + (total / 1024) + " KB)"
                     : "Downloading " + st.apkName + ": " + (done / 1024) + " KB";
-                runOnUiThread(() -> updateProgressView.setText(p));
+                runOnUiThread(() -> {
+                    updateProgressView.setText(p);
+                    int pct = total > 0 ? (int) Math.min(100, done * 100 / total) : -1;
+                    boolean finished = total > 0 && done >= total;
+                    if (pct >= 0 && A11yState.shouldSpeakProgress(
+                            updateLastSpokenPercent, pct, finished)) {
+                        updateLastSpokenPercent = pct;
+                        updateProgressView.announceForAccessibility(
+                                A11yState.updateProgressAnnouncement(done, total));
+                    }
+                });
             });
             runOnUiThread(() -> {
                 updateDownload = res;
@@ -405,6 +441,8 @@ public class SettingsActivity extends Activity {
                     updateActionButton.setEnabled(true);
                     updateActionButton.setText(res.ok ? "Install update" : "Download update ("
                         + st.apkName + ")");
+                    updateActionButton.setContentDescription(res.ok
+                        ? A11yState.LABEL_INSTALL_UPDATE : A11yState.LABEL_DOWNLOAD_UPDATE);
                 }
                 if (updateProgressView != null) updateProgressView.setText(res.line);
             });
@@ -429,8 +467,10 @@ public class SettingsActivity extends Activity {
         if (!modelStatusLine.isEmpty()) {
             TextView st = note(modelStatusLine);
             st.setTextColor(Appearance.accent(this));
+            st.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         }
         Button load = btn("Show model files Qumi can use", this::loadModels);
+        load.setContentDescription(A11yState.LABEL_SHOW_MODELS);
         load.setEnabled(!modelDownloading);
         if (modelCatalog != null && !modelCatalog.entries.isEmpty()) {
             for (ModelManager.Entry e : modelCatalog.entries) {
@@ -444,22 +484,27 @@ public class SettingsActivity extends Activity {
                     note(ModelState.fitLine(e.sizeKnown, e.size, freeNow));
                     if (!modelDownloading) {
                         final ModelManager.Entry entry = e;
-                        btn((e.onPhone ? "Replace " : "Download ") + e.name
+                        Button modelBtn = btn((e.onPhone ? "Replace " : "Download ") + e.name
                             + " (" + ModelState.formatBytes(e.size) + ")",
                             () -> askDownload(entry));
+                        // Spoken label is plain words, not the file name (issue #12).
+                        modelBtn.setContentDescription(e.onPhone
+                            ? A11yState.LABEL_MODEL_REPLACE : A11yState.LABEL_MODEL_DOWNLOAD);
                     }
                 }
             }
         }
         if (!modelProgressLine.isEmpty() || modelDownloading) {
             modelProgressView = note(modelProgressLine);
+            modelProgressView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         }
         if (modelDownloading) {
-            btn("Cancel download", () -> {
+            Button cancel = btn("Cancel download", () -> {
                 if (modelCancel != null) modelCancel.set(true);
                 modelProgressLine = "Cancelling…";
                 if (modelProgressView != null) modelProgressView.setText(modelProgressLine);
             });
+            cancel.setContentDescription(A11yState.LABEL_CANCEL_MODEL_DOWNLOAD);
         }
     }
 
@@ -534,6 +579,7 @@ public class SettingsActivity extends Activity {
         }
         modelDownloading = true;
         modelCancel = new java.util.concurrent.atomic.AtomicBoolean(false);
+        modelLastSpokenPercent = -1;
         modelStatusLine = "";
         modelProgressLine = ModelState.progressLine(entry.name, 0, entry.size, entry.size > 0);
         build();
@@ -545,7 +591,18 @@ public class SettingsActivity extends Activity {
                     runOnUiThread(() -> {
                         if (isFinishing()) return;
                         modelProgressLine = line;
-                        if (modelProgressView != null) modelProgressView.setText(line);
+                        if (modelProgressView != null) {
+                            modelProgressView.setText(line);
+                            int pct = totalKnown && total > 0
+                                ? (int) Math.min(100, done * 100 / total) : -1;
+                            boolean finished = totalKnown && total > 0 && done >= total;
+                            if (pct >= 0 && A11yState.shouldSpeakProgress(
+                                    modelLastSpokenPercent, pct, finished)) {
+                                modelLastSpokenPercent = pct;
+                                modelProgressView.announceForAccessibility(
+                                    A11yState.progressAnnouncement(done, total, totalKnown));
+                            }
+                        }
                     });
                 }, cancel);
             runOnUiThread(() -> {
@@ -563,6 +620,10 @@ public class SettingsActivity extends Activity {
                     }
                 }
                 build();
+                // The download result is spoken plainly (issue #12).
+                if (res.line != null && !res.line.isEmpty()) {
+                    root.announceForAccessibility(res.line);
+                }
             });
         }, "qumi-model-download").start();
     }

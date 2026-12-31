@@ -71,7 +71,7 @@ public class MainActivity extends Activity {
     private int surface() { return sleeping ? Appearance.sleepSurface() : Appearance.surface(this); }
     private int fg() { return sleeping ? Appearance.sleepText() : Appearance.text(this); }
     private int accent() { return sleeping ? Appearance.sleepAccent() : Appearance.accent(this); }
-    private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+    private int dp(int v) { return A11yState.touchPx(v, getResources().getDisplayMetrics().density); }
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -148,16 +148,16 @@ public class MainActivity extends Activity {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(8), dp(4), dp(8), dp(4));
         bar.setMinimumHeight(dp(52));
-        bar.addView(barButton("☰", v -> toggleDrawer(!drawerOpen)));
+        bar.addView(barButton("☰", A11yState.LABEL_MENU, v -> toggleDrawer(!drawerOpen)));
         titleView = new TextView(this);
         titleView.setText(titleText());
         titleView.setTextSize(19);
         titleView.setTypeface(Typeface.DEFAULT_BOLD);
         titleView.setTextColor(fg());
         bar.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
-        bar.addView(barButton("＋", v -> newChat()));
-        bar.addView(barButton("PiP", v -> enterPip()));
-        bar.addView(barButton("⚙", v ->
+        bar.addView(barButton("＋", A11yState.LABEL_NEW_CHAT, v -> newChat()));
+        bar.addView(barButton("Mini", A11yState.LABEL_MINI, v -> enterPip()));
+        bar.addView(barButton("⚙", A11yState.LABEL_SETTINGS, v ->
                 startActivity(new Intent(this, SettingsActivity.class))));
         main.addView(bar);
         // Plain offline line, same quiet look as the top bar (issue #10).
@@ -167,7 +167,8 @@ public class MainActivity extends Activity {
         status.setText(serverUp ? "Qumi is awake." : "Waking Qumi up…");
         status.setTextSize(12);
         status.setTextColor(Appearance.muted(this));
-        status.setPadding(dp(16), 0, dp(16), dp(2));
+        status.setPadding(dp(16), dp(4), dp(16), dp(4));
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         main.addView(status);
 
         FrameLayout content = new FrameLayout(this);
@@ -187,7 +188,7 @@ public class MainActivity extends Activity {
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
         inputRow.setPadding(dp(8), dp(6), dp(8), dp(8));
-        inputRow.addView(barButton("🎤", v -> startMic()));
+        inputRow.addView(barButton("🎤", A11yState.LABEL_MIC, v -> startMic()));
         input = new EditText(this);
         input.setHint(sleeping ? "She is sleeping… you can still leave words"
                 : "Talk to " + ("qumi".equals(target) ? "Qumi" : target) + "…");
@@ -199,8 +200,8 @@ public class MainActivity extends Activity {
         input.setBackground(inBg);
         input.setPadding(dp(16), dp(10), dp(16), dp(10));
         inputRow.addView(input, new LinearLayout.LayoutParams(0, -2, 1f));
-        inputRow.addView(barButton("＋📄", v -> pickTrainFile()));
-        Button send = barButton("Send", v -> send());
+        inputRow.addView(barButton("＋📄", A11yState.LABEL_UPLOAD, v -> pickTrainFile()));
+        Button send = barButton("Send", A11yState.LABEL_SEND, v -> send());
         send.setTextColor(Color.WHITE);
         GradientDrawable sendBg = new GradientDrawable();
         sendBg.setColor(accent()); sendBg.setCornerRadius(dp(24));
@@ -216,14 +217,16 @@ public class MainActivity extends Activity {
             navBox.setPadding(dp(6), dp(64), dp(6), dp(6));
             addNav("💬\nChat", "chat"); addNav("💓\nLive", "live");
             addNav("🧩\nQBits", "qbits"); addNav("⚙\nSettings", "settings");
-            root.addView(navBox, new LinearLayout.LayoutParams(dp(84), -1));
+            root.addView(navBox, new LinearLayout.LayoutParams(-2, -1));
             root.addView(main, new LinearLayout.LayoutParams(0, -1, 1f));
         } else {
             navBox.setOrientation(LinearLayout.HORIZONTAL);
+            navBox.setPadding(0, dp(2), 0, dp(2));
             addNav("💬 Chat", "chat"); addNav("💓 Live", "live");
             addNav("🧩 QBits", "qbits"); addNav("⚙ Settings", "settings");
             root.addView(main, new LinearLayout.LayoutParams(-1, 0, 1f));
-            root.addView(navBox, new LinearLayout.LayoutParams(-1, dp(60)));
+            // Wrap height so large text is never cut off (issue #12).
+            root.addView(navBox, new LinearLayout.LayoutParams(-1, -2));
         }
         frame.addView(root);
 
@@ -293,12 +296,15 @@ public class MainActivity extends Activity {
         return who + (sleeping ? "  🌙 sleeping" : "");
     }
 
-    private Button barButton(String label, View.OnClickListener r) {
+    private Button barButton(String label, String spoken, View.OnClickListener r) {
         Button b = new Button(this);
         b.setText(label); b.setAllCaps(false);
+        // Spoken label in plain words for icon-only buttons (issue #12).
+        b.setContentDescription(spoken);
         b.setTextColor(fg());
         b.setBackgroundColor(Color.TRANSPARENT);
-        b.setMinWidth(dp(48)); b.setMinHeight(dp(48));
+        b.setMinWidth(dp(A11yState.MIN_TOUCH_DP));
+        b.setMinHeight(dp(A11yState.MIN_TOUCH_DP));
         b.setOnClickListener(r);
         return b;
     }
@@ -306,9 +312,12 @@ public class MainActivity extends Activity {
     private void addNav(String label, String id) {
         Button b = new Button(this);
         b.setText(label); b.setAllCaps(false); b.setTextSize(13);
+        b.setContentDescription(A11yState.navLabel(id));
         b.setTextColor(id.equals(page) ? accent() : fg());
         b.setTypeface(id.equals(page) ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         b.setBackgroundColor(Color.TRANSPARENT);
+        b.setMinWidth(dp(A11yState.MIN_TOUCH_DP));
+        b.setMinHeight(dp(A11yState.MIN_TOUCH_DP));
         b.setOnClickListener(v -> {
             if ("settings".equals(id)) {
                 startActivity(new Intent(this, SettingsActivity.class));
@@ -316,8 +325,15 @@ public class MainActivity extends Activity {
             }
             page = id; buildUi();
         });
-        if (landscape()) navBox.addView(b, new LinearLayout.LayoutParams(-1, dp(72)));
-        else navBox.addView(b, new LinearLayout.LayoutParams(0, -1, 1f));
+        if (landscape()) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.setMargins(0, dp(2), 0, dp(2));
+            navBox.addView(b, lp);
+        } else {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+            lp.setMargins(dp(2), 0, dp(2), 0);
+            navBox.addView(b, lp);
+        }
     }
 
     // ---- chat ----
@@ -347,6 +363,8 @@ public class MainActivity extends Activity {
         t.setText(text);
         t.setTextSize(16);
         t.setTextColor(mine ? Color.WHITE : fg());
+        // Screen readers say who spoke the bubble.
+        t.setContentDescription((mine ? "You said: " : "Qumi said: ") + text);
         t.setPadding(dp(14), dp(10), dp(14), dp(10));
         GradientDrawable d = new GradientDrawable();
         d.setColor(mine ? accent() : surface());
@@ -451,9 +469,14 @@ public class MainActivity extends Activity {
         messagesBox.addView(head);
         Button refresh = new Button(this);
         refresh.setText("Refresh stats");
+        refresh.setContentDescription(A11yState.LABEL_REFRESH_STATS);
         refresh.setAllCaps(false);
+        refresh.setMinHeight(dp(A11yState.MIN_TOUCH_DP));
+        refresh.setMinWidth(dp(A11yState.MIN_TOUCH_DP));
         refresh.setOnClickListener(v -> showLive());
-        messagesBox.addView(refresh);
+        LinearLayout.LayoutParams refreshLp = new LinearLayout.LayoutParams(-1, -2);
+        refreshLp.setMargins(0, dp(6), 0, dp(6));
+        messagesBox.addView(refresh, refreshLp);
         // Tiny glance chip: Drop #72's counts-only line via
         // /api/tiny (solid Ember, baby sky blue + softened
         // orange, no liquid glass). No chunk names/paths;
@@ -468,10 +491,14 @@ public class MainActivity extends Activity {
         tinyBg.setStroke(dp(1), 0xFFF07840); // softened fiery orange
         tinyChip.setBackground(tinyBg);
         tinyChip.setPadding(dp(12), dp(8), dp(12), dp(8));
+        tinyChip.setMinHeight(dp(A11yState.MIN_TOUCH_DP));
+        tinyChip.setMinWidth(dp(A11yState.MIN_TOUCH_DP));
+        tinyChip.setGravity(Gravity.CENTER_VERTICAL);
+        tinyChip.setContentDescription(A11yState.LABEL_TINY);
         LinearLayout.LayoutParams tinyLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        tinyLp.setMargins(0, dp(4), 0, dp(4));
+        tinyLp.setMargins(0, dp(6), 0, dp(6));
         tinyChip.setLayoutParams(tinyLp);
         messagesBox.addView(tinyChip);
         StatsChartView chart = new StatsChartView(this);
@@ -520,6 +547,7 @@ public class MainActivity extends Activity {
                             .optString("tiny");
                     runOnUiThread(() -> {
                         tinyChip.setText("🐣 " + tiny);
+                        tinyChip.setContentDescription(A11yState.LABEL_TINY + ". " + tiny);
                         tinyChip.setOnClickListener(v -> copy(tiny, "Tiny glance copied"));
                     });
                 } catch (Exception tinyErr) {
@@ -555,10 +583,15 @@ public class MainActivity extends Activity {
                             chipBg.setStroke(dp(1), 0xFFF07840); // softened fiery orange
                             chip.setBackground(chipBg);
                             chip.setPadding(dp(12), dp(8), dp(12), dp(8));
+                            chip.setMinHeight(dp(A11yState.MIN_TOUCH_DP));
+                            chip.setMinWidth(dp(A11yState.MIN_TOUCH_DP));
+                            chip.setGravity(Gravity.CENTER_VERTICAL);
+                            chip.setContentDescription(A11yState.LABEL_COPY_CHUNK + ": "
+                                    + chip.getText().toString());
                             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                                     LinearLayout.LayoutParams.MATCH_PARENT,
                                     LinearLayout.LayoutParams.WRAP_CONTENT);
-                            lp.setMargins(0, dp(4), 0, dp(4));
+                            lp.setMargins(0, dp(6), 0, dp(6));
                             chip.setLayoutParams(lp);
                             chip.setOnClickListener(v -> copy(name, "Chunk copied"));
                             hubsBox.addView(chip);
@@ -610,6 +643,8 @@ public class MainActivity extends Activity {
                   .append("\nTap to copy. Plain HTTP + token, trusted network only.");
                 runOnUiThread(() -> {
                     t.setText(sb.toString());
+                    t.setMinHeight(dp(A11yState.MIN_TOUCH_DP));
+                    t.setContentDescription(A11yState.LABEL_COPY_DASHBOARD);
                     t.setOnClickListener(v -> copy(QumiServer.lanDashboardUrl(this),
                             "Dashboard URL copied"));
                 });
@@ -630,9 +665,14 @@ public class MainActivity extends Activity {
         messagesBox.addView(head);
         Button create = new Button(this);
         create.setText("＋ Create a QBit");
+        create.setContentDescription(A11yState.LABEL_CREATE_QBIT);
         create.setAllCaps(false);
+        create.setMinHeight(dp(A11yState.MIN_TOUCH_DP));
+        create.setMinWidth(dp(A11yState.MIN_TOUCH_DP));
         create.setOnClickListener(v -> createQBitDialog());
-        messagesBox.addView(create);
+        LinearLayout.LayoutParams createLp = new LinearLayout.LayoutParams(-1, -2);
+        createLp.setMargins(0, dp(6), 0, dp(6));
+        messagesBox.addView(create, createLp);
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         messagesBox.addView(list);
@@ -650,9 +690,14 @@ public class MainActivity extends Activity {
                 }
                 Button qumiBtn = new Button(this);
                 qumiBtn.setText("💬 Talk to Qumi");
+                qumiBtn.setContentDescription(A11yState.LABEL_TALK_QUMI);
                 qumiBtn.setAllCaps(false);
+                qumiBtn.setMinHeight(dp(A11yState.MIN_TOUCH_DP));
+                qumiBtn.setMinWidth(dp(A11yState.MIN_TOUCH_DP));
                 qumiBtn.setOnClickListener(v -> switchTarget("qumi"));
-                list.addView(qumiBtn);
+                LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(-1, -2);
+                qLp.setMargins(0, dp(6), 0, dp(6));
+                list.addView(qumiBtn, qLp);
                 if (qbits.isEmpty()) {
                     TextView n = new TextView(this);
                     n.setText("No QBits yet — create one above.");
@@ -664,8 +709,12 @@ public class MainActivity extends Activity {
                     b.setText("🧩 " + q.name + " · " + q.chunks + " chunks · "
                             + q.exchanges + " exchanges · mood " + fmt(q.mood));
                     b.setAllCaps(false);
+                    b.setMinHeight(dp(A11yState.MIN_TOUCH_DP));
+                    b.setMinWidth(dp(A11yState.MIN_TOUCH_DP));
                     b.setOnClickListener(v -> switchTarget(q.name));
-                    list.addView(b);
+                    LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(-1, -2);
+                    bLp.setMargins(0, dp(6), 0, dp(6));
+                    list.addView(b, bLp);
                 }
             });
         }).start();
@@ -766,31 +815,35 @@ public class MainActivity extends Activity {
             drawerItem(drawerList, "🧩 QBits menu (create / open)", () -> {
                 page = "qbits"; toggleDrawer(false); buildUi();
             });
-            drawerItem(drawerList, "Export .neurons", () -> {
+            Button export = drawerItem(drawerList, "Export .neurons", () -> {
                 toggleDrawer(false);
                 Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                 i.setType("application/octet-stream");
                 i.putExtra(Intent.EXTRA_TITLE, "qumi.neurons");
                 startActivityForResult(i, REQ_EXPORT);
             });
-            drawerItem(drawerList, "Import .neurons", () -> {
+            export.setContentDescription(A11yState.LABEL_EXPORT);
+            Button importBtn = drawerItem(drawerList, "Import .neurons", () -> {
                 toggleDrawer(false);
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 i.setType("*/*");
                 startActivityForResult(i, REQ_IMPORT);
             });
+            importBtn.setContentDescription(A11yState.LABEL_IMPORT);
             TextView lan = new TextView(this);
             lan.setText("LAN dashboard:\n" + QumiServer.lanDashboardUrl(this)
                     + "\nTap to copy. Trusted network only.");
             lan.setTextSize(12); lan.setTextColor(Appearance.muted(this));
-            lan.setPadding(0, dp(14), 0, 0);
+            lan.setPadding(dp(8), dp(14), dp(8), dp(14));
+            lan.setMinHeight(dp(A11yState.MIN_TOUCH_DP));
+            lan.setContentDescription(A11yState.LABEL_COPY_DASHBOARD);
             lan.setOnClickListener(v -> copy(QumiServer.lanDashboardUrl(this),
                     "Dashboard URL copied"));
             drawerList.addView(lan);
         });
     }
 
-    private void drawerItem(LinearLayout parent, String label, Runnable r) {
+    private Button drawerItem(LinearLayout parent, String label, Runnable r) {
         Button b = new Button(this);
         b.setText(label); b.setAllCaps(false);
         b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
@@ -799,11 +852,13 @@ public class MainActivity extends Activity {
         bg.setColor(bg()); bg.setCornerRadius(dp(16));
         b.setBackground(bg);
         b.setMinHeight(dp(52));
+        b.setMinWidth(dp(A11yState.MIN_TOUCH_DP));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.setMargins(0, dp(4), 0, dp(4));
+        lp.setMargins(0, dp(6), 0, dp(6));
         b.setLayoutParams(lp);
         b.setOnClickListener(v -> r.run());
         parent.addView(b);
+        return b;
     }
 
     private void toggleDrawer(boolean open) {

@@ -40,22 +40,29 @@ public final class SettingsExtra {
     }
 
     private SharedPreferences prefs() { return QumiService.prefs(a); }
+    private int dp(int v) {
+        return A11yState.touchPx(v, a.getResources().getDisplayMetrics().density);
+    }
     private void title(String s) {
         TextView t = new TextView(a); t.setText(s); t.setTextSize(22);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setTextColor(Appearance.text(a));
-        t.setPadding(0, 40, 0, 10); root.addView(t);
+        t.setPadding(0, dp(24), 0, dp(8)); root.addView(t);
     }
     private void note(String s) {
         TextView t = new TextView(a); t.setText(s); t.setTextSize(14);
         t.setTextColor(Appearance.muted(a));
-        t.setPadding(0, 4, 0, 12); root.addView(t);
+        t.setPadding(0, dp(4), 0, dp(8)); root.addView(t);
     }
     private Button btn(String s, Runnable r) {
         Button b = new Button(a); b.setText(s); b.setAllCaps(false);
-        b.setMinHeight(110); b.setOnClickListener(v -> r.run());
+        b.setContentDescription(s);
+        b.setTextSize(16); // sp: grows with the phone font scale
+        b.setMinHeight(dp(A11yState.MIN_TOUCH_DP));
+        b.setMinWidth(dp(A11yState.MIN_TOUCH_DP));
+        b.setOnClickListener(v -> r.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.setMargins(0, 6, 0, 6); b.setLayoutParams(lp);
+        lp.setMargins(0, dp(8), 0, dp(8)); b.setLayoutParams(lp);
         root.addView(b); return b;
     }
     private void toast(String m) { Toast.makeText(a, m, Toast.LENGTH_LONG).show(); }
@@ -82,9 +89,13 @@ public final class SettingsExtra {
         Switch sw = new Switch(a);
         sw.setText(label);
         sw.setChecked(prefs().getBoolean(prefKey, false));
-        sw.setMinHeight(100);
+        sw.setTextSize(16);
+        sw.setMinHeight(dp(A11yState.MIN_TOUCH_DP));
+        sw.setMinWidth(dp(A11yState.MIN_TOUCH_DP));
         sw.setOnCheckedChangeListener((v, checked) ->
                 prefs().edit().putBoolean(prefKey, checked).apply());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, dp(6), 0, dp(6)); sw.setLayoutParams(lp);
         root.addView(sw);
         return sw;
     }
