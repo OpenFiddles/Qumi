@@ -65,6 +65,7 @@ public class MainActivity extends Activity {
     private boolean drawerOpen = false;
     private TextView streamingBubble;
     private CrashCard crashCard;
+    private OfflineLine offlineLine;
 
     private int bg() { return sleeping ? Appearance.sleepBackground() : Appearance.background(this); }
     private int surface() { return sleeping ? Appearance.sleepSurface() : Appearance.surface(this); }
@@ -87,6 +88,7 @@ public class MainActivity extends Activity {
         session = store.current();
         target = session.target;
         crashCard = CrashCard.load(this);
+        offlineLine = new OfflineLine(this);
         buildUi();
         registerBack();
         QumiServer.ensureStarted(this, (s, up) -> runOnUiThread(() -> {
@@ -117,6 +119,12 @@ public class MainActivity extends Activity {
             }));
         }
         buildUi(); // appearance / sleep / orientation may have changed
+        if (offlineLine != null) offlineLine.start();
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        if (offlineLine != null) offlineLine.stop();
     }
 
     private boolean landscape() {
@@ -152,6 +160,8 @@ public class MainActivity extends Activity {
         bar.addView(barButton("⚙", v ->
                 startActivity(new Intent(this, SettingsActivity.class))));
         main.addView(bar);
+        // Plain offline line, same quiet look as the top bar (issue #10).
+        if (offlineLine != null) offlineLine.attach(main, main.indexOfChild(bar) + 1);
 
         status = new TextView(this);
         status.setText(serverUp ? "Qumi is awake." : "Waking Qumi up…");

@@ -327,6 +327,33 @@ huge header are gone.
   the default-off permission choices, restricted permissions, brain
   file detection and size text.
 
+## Offline line and honest update skip (issue #10, v0.8.5)
+
+- One shared connectivity listener, `ConnectivityWatcher`, is installed
+  once from `QumiApp`. It uses Android's own default network callback
+  (`ACCESS_NETWORK_STATE`, already in the manifest; no new permission)
+  and reads the real network state: a network counts as usable only if
+  Android says it has internet and is validated. No polling loop, no
+  retry loop, no wake lock, no network request of its own.
+- On Main, Settings and First run, `OfflineLine` shows one small plain
+  line at the top when there is no usable network:
+  `Qumi is offline. Talking to her, her memory, her diary and the backups
+  still work.` No pop-up and no dialog. When the network comes back it
+  shows `Qumi is back online.` and hides itself after 3 seconds, with no
+  tap. The pure-Java wording and banner state live in `OfflineState`.
+- The update check in Settings skips when the phone is offline and says
+  `Qumi update check: offline, so I cannot check for a release right now.`
+  It makes no request and does not retry in a loop. When the network
+  comes back while that line is shown, it runs one real check. Nothing is
+  queued or sent later, and her brain and diary are read-only.
+- `build-apk.sh` runs `OfflineStateTest` with the desktop JDK beside the
+  other state tests: the plain words and the banner transitions with
+  explicit caller times. The test never pretends a real network state.
+- Phone-untested (TCL K33): the line on a real phone with airplane mode
+  or no signal, the back-online line hiding itself, and the update skip
+  with the real Android network callback. Proven on desktop: the
+  pure-Java state tests, and the Java compile against `android.jar`.
+
 ## Crash recovery card (issue #9, v0.8.4)
 
 - `QumiApp` installs `QumiCrashHandler` when the process starts. If the

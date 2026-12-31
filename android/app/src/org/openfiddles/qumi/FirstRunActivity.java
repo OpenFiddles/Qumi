@@ -42,6 +42,7 @@ public class FirstRunActivity extends Activity {
     private LinearLayout root;
     private FrameLayout frame;
     private CrashCard crashCard;
+    private OfflineLine offlineLine;
     private List<PermissionCatalog.Spec> specs = new ArrayList<>();
     private final FirstRunState.Choices choices = new FirstRunState.Choices();
     private int step = STEP_HELLO;
@@ -83,6 +84,7 @@ public class FirstRunActivity extends Activity {
         frame.addView(scroll);
         setContentView(frame);
         crashCard = CrashCard.load(this);
+        offlineLine = new OfflineLine(this);
         boolean restart = getIntent() != null
                 && getIntent().getBooleanExtra(EXTRA_RESTART, false);
         if (!FirstRunState.needsGuide(new FirstRunPrefs(this), restart)) {
@@ -96,6 +98,12 @@ public class FirstRunActivity extends Activity {
         super.onResume();
         QumiCrashHandler.setScreen("First run");
         if (root != null && !isFinishing() && !busy) render();
+        if (offlineLine != null) offlineLine.start();
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        if (offlineLine != null) offlineLine.stop();
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
@@ -154,6 +162,7 @@ public class FirstRunActivity extends Activity {
     private void render() {
         if (root == null) return;
         root.removeAllViews();
+        if (offlineLine != null) offlineLine.attach(root, 0);
         int total = doneStep() + 1;
         header("Qumi setup · " + Math.min(step + 1, total) + " of " + total);
         if (step == STEP_HELLO) renderHello();

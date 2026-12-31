@@ -26,6 +26,13 @@ public class SettingsActivity extends Activity {
     private TextView updateProgressView;
     private Button updateActionButton;
     private boolean updateCheckStarted = false;
+    private OfflineLine offlineLine;
+    // Network came back after a skipped check: run one real check, no loop.
+    private final ConnectivityWatcher.Listener netListener = line -> runOnUiThread(() -> {
+        if (line == null && updateStatus != null && "offline".equals(updateStatus.status)) {
+            startCheck();
+        }
+    });
     private static final int REQ_FOLDER = 20, REQ_EXPORT = 21, REQ_IMPORT = 22, REQ_CAMERA = 23;
 
     @Override protected void onCreate(Bundle b) {
@@ -37,12 +44,20 @@ public class SettingsActivity extends Activity {
         root.setBackgroundColor(Appearance.background(this));
         scroll.addView(root);
         setContentView(scroll);
+        offlineLine = new OfflineLine(this);
         build();
     }
     @Override protected void onResume() {
         super.onResume();
         QumiCrashHandler.setScreen("Settings");
+        offlineLine.start();
+        ConnectivityWatcher.add(netListener);
         build();
+    }
+    @Override protected void onPause() {
+        super.onPause();
+        offlineLine.stop();
+        ConnectivityWatcher.remove(netListener);
     }
 
     private TextView title(String s) {
@@ -78,6 +93,7 @@ public class SettingsActivity extends Activity {
 
     private void build() {
         root.removeAllViews();
+        offlineLine.attach(root, 0);
         title("Qumi Settings");
         status = note("");
         SharedPreferences p = prefs();
@@ -319,6 +335,17 @@ public class SettingsActivity extends Activity {
     }
 
     private void startCheck() {
+        if (!ConnectivityWatcher.isOnline(this)) {
+            // Offline: say the check was skipped. No request, no retry loop.
+            UpdateChecker.Status st = new UpdateChecker.Status();
+            st.installed = UpdateChecker.installedVersion(this);
+            st.status = "offline";
+            st.line = OfflineState.UPDATE_SKIPPED_LINE;
+            updateStatus = st;
+            updateDownload = null;
+            build();
+            return;
+        }
         new Thread(() -> {
             UpdateChecker.Status st = UpdateChecker.check(this);
             runOnUiThread(() -> {

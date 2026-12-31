@@ -81,6 +81,13 @@ public final class UpdateChecker {
     public static Status check(Context c) {
         Status s = new Status();
         s.installed = installedVersion(c);
+        // Offline: skip plainly, do not wait on a request, do not queue.
+        String skip = OfflineState.updateSkipLine(ConnectivityWatcher.isOnline(c));
+        if (skip != null) {
+            s.status = "offline";
+            s.line = skip;
+            return s;
+        }
         try {
             JSONObject o = QumiApi.getJson(c,
                     "/api/update?installed=" + Uri.encode(s.installed));

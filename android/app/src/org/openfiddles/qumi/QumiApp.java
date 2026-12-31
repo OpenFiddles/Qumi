@@ -7,5 +7,6 @@ public class QumiApp extends Application {
     @Override public void onCreate() {
         super.onCreate();
         QumiCrashHandler.install(this);
+        ConnectivityWatcher.install(this);
     }
 }
