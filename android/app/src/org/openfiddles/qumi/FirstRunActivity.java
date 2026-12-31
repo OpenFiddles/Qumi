@@ -12,6 +12,7 @@ import android.provider.DocumentsContract;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -39,6 +40,8 @@ public class FirstRunActivity extends Activity {
             + "They stay off.";
 
     private LinearLayout root;
+    private FrameLayout frame;
+    private CrashCard crashCard;
     private List<PermissionCatalog.Spec> specs = new ArrayList<>();
     private final FirstRunState.Choices choices = new FirstRunState.Choices();
     private int step = STEP_HELLO;
@@ -76,7 +79,10 @@ public class FirstRunActivity extends Activity {
         root.setPadding(pad, pad, pad, dp(28));
         root.setBackgroundColor(Appearance.background(this));
         scroll.addView(root);
-        setContentView(scroll);
+        frame = new FrameLayout(this);
+        frame.addView(scroll);
+        setContentView(frame);
+        crashCard = CrashCard.load(this);
         boolean restart = getIntent() != null
                 && getIntent().getBooleanExtra(EXTRA_RESTART, false);
         if (!FirstRunState.needsGuide(new FirstRunPrefs(this), restart)) {
@@ -88,6 +94,7 @@ public class FirstRunActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        QumiCrashHandler.setScreen("First run");
         if (root != null && !isFinishing() && !busy) render();
     }
 
@@ -154,6 +161,10 @@ public class FirstRunActivity extends Activity {
         else if (step < qbitsStep()) renderPermission(step - firstPermStep());
         else if (step == qbitsStep()) renderQBits();
         else renderDone();
+        // Crash recovery card from the last run, above everything else.
+        if (frame != null && crashCard != null && !crashCard.isDismissed()) {
+            crashCard.attach(this, frame);
+        }
     }
 
     private void header(String text) {

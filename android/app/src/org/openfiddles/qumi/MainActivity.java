@@ -64,6 +64,7 @@ public class MainActivity extends Activity {
     private View scrim, starField;
     private boolean drawerOpen = false;
     private TextView streamingBubble;
+    private CrashCard crashCard;
 
     private int bg() { return sleeping ? Appearance.sleepBackground() : Appearance.background(this); }
     private int surface() { return sleeping ? Appearance.sleepSurface() : Appearance.surface(this); }
@@ -73,6 +74,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        QumiCrashHandler.setScreen("Main");
         // First run on a fresh install: greet, explain, and let the person
         // choose. The "first-run" marker is in the app's own preferences,
         // so a second launch (and an install-over update) skips this.
@@ -84,6 +86,7 @@ public class MainActivity extends Activity {
         store = new ChatStore(this);
         session = store.current();
         target = session.target;
+        crashCard = CrashCard.load(this);
         buildUi();
         registerBack();
         QumiServer.ensureStarted(this, (s, up) -> runOnUiThread(() -> {
@@ -105,6 +108,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        QumiCrashHandler.setScreen("Main");
         // Token rotate / LAN toggle in Settings requests a restart.
         if (QumiService.prefs(this).getBoolean("server_restart_requested", false)) {
             QumiService.prefs(this).edit().putBoolean("server_restart_requested", false).apply();
@@ -221,6 +225,10 @@ public class MainActivity extends Activity {
         drawer = buildDrawer();
         frame.addView(drawer, new FrameLayout.LayoutParams(dp(300), -1, Gravity.START));
         drawer.post(() -> drawer.setTranslationX(-dp(320)));
+        // Crash recovery card from the last run, above everything else.
+        if (crashCard != null && !crashCard.isDismissed()) {
+            crashCard.attach(this, frame);
+        }
 
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             int top, bottom;

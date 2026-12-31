@@ -39,7 +39,11 @@ public class SettingsActivity extends Activity {
         setContentView(scroll);
         build();
     }
-    @Override protected void onResume() { super.onResume(); build(); }
+    @Override protected void onResume() {
+        super.onResume();
+        QumiCrashHandler.setScreen("Settings");
+        build();
+    }
 
     private TextView title(String s) {
         TextView t = new TextView(this); t.setText(s); t.setTextSize(26);

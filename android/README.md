@@ -326,3 +326,38 @@ huge header are gone.
   JDK before the APK build. It covers the `first-run` marker, restart,
   the default-off permission choices, restricted permissions, brain
   file detection and size text.
+
+## Crash recovery card (issue #9, v0.8.4)
+
+- `QumiApp` installs `QumiCrashHandler` when the process starts. If the
+  main thread dies from an uncaught error, it writes one small line to
+  `files/last-crash.txt` (unix time, error type, last screen name from
+  `QumiCrashHandler.setScreen`, set by Main, Settings and First run),
+  then hands the error to Android's own handler. Android still shows
+  its normal crash dialog. Nothing is hidden and nothing is sent
+  anywhere.
+- On the next start, when that file exists, `CrashCard` sits at the top
+  of the first screen (above the top bar and drawer; also on the
+  first-run screen). It says what happened, when, and that it was the
+  last run. Two buttons: `Save a backup` runs the real `qq backup`
+  binary (`QumiService.runQqReadOnly`) and the card shows where the
+  copy went, or plainly that the backup could not be made and why;
+  `Start Qumi` dismisses the card and deletes the crash file, so one
+  crash shows at most one card.
+- A third line runs the real `qq verify` binary on live data
+  (`runQqReadOnly`, read-only, same check as `qq verify`, no second
+  copy of the logic). Honest states: `Her data is whole: N of M files
+  are readable.`, `Her data is not whole: <file> is missing/unreadable/
+  not valid ...`, or `Her data could not be checked: <reason>.`
+- `runQqReadOnly` never writes `crash.log` into her data folder when
+  qq exits non-zero, so verify's exit 1 and a refused backup stay
+  read-only on her brain and diary.
+- `build-apk.sh` runs `CrashStateTest` with the desktop JDK beside
+  `FirstRunStateTest`: the crash line, time text, card words, and the
+  parsing of real `qq verify` and `qq backup` output. The tests never
+  trigger a crash in the app.
+- Phone-untested (TCL K33): real crash dialog after the handler writes
+  the note, the card on screen after a real crash, the backup button
+  and verify line on live phone data. Proven on desktop: the pure-Java
+  state tests, and the existing Rust tests that pin the `qq verify` and
+  `qq backup` output formats this card reads.

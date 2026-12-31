@@ -75,6 +75,15 @@ public class QumiService extends Service {
         return new File(c.getApplicationInfo().nativeLibraryDir, "libqq.so");
     }
     public static String runQq(Context c, String... args) throws Exception {
+        return runQqInternal(c, true, args);
+    }
+    /** Same real qq run, but writes nothing into her data folder when
+     *  qq exits non-zero (no crash.log entry). Used by read-only checks
+     *  and backups, where exit 1 is an honest report, not a crash. */
+    public static String runQqReadOnly(Context c, String... args) throws Exception {
+        return runQqInternal(c, false, args);
+    }
+    private static String runQqInternal(Context c, boolean logFailure, String... args) throws Exception {
         String[] cmd = new String[args.length + 3];
         cmd[0] = qqBin(c).getAbsolutePath();
         System.arraycopy(args, 0, cmd, 1, args.length);
@@ -93,7 +102,7 @@ public class QumiService extends Service {
         }
         int code = proc.waitFor();
         String out = bos.toString("UTF-8");
-        if (code != 0) {
+        if (code != 0 && logFailure) {
             // Native crash evidence for Settings (panic/OOM/abort).
             try (FileOutputStream fos = new FileOutputStream(
                     new File(dataDir(c), "crash.log"), true)) {
