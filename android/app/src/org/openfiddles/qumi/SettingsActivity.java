@@ -79,6 +79,10 @@ public class SettingsActivity extends Activity {
         SharedPreferences p = prefs();
         buildAppearance(p);
         buildUpdate();
+        btn("Restart the guide", () -> startActivity(new Intent(this, FirstRunActivity.class)
+            .putExtra(FirstRunActivity.EXTRA_RESTART, true)));
+        note("Runs the hello, brain folder, permissions and QBits steps again "
+            + "from the start. Nothing is turned on unless you choose it.");
         buildLan(p);
 
         title("Permissions — all optional");

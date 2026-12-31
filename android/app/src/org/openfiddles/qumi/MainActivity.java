@@ -73,6 +73,14 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        // First run on a fresh install: greet, explain, and let the person
+        // choose. The "first-run" marker is in the app's own preferences,
+        // so a second launch (and an install-over update) skips this.
+        if (FirstRunState.needsGuide(new FirstRunPrefs(this))) {
+            startActivity(new Intent(this, FirstRunActivity.class));
+            finish();
+            return;
+        }
         store = new ChatStore(this);
         session = store.current();
         target = session.target;

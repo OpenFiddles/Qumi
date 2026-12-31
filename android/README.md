@@ -301,3 +301,28 @@ huge header are gone.
   ChatStore .bak restore fallback + restore report, landscape
   rail / rotation without losing chat.
 - Phone-untested (TCL K33); no emulator/screenshot claim.
+
+## First-run guide (issue #8, v0.8.3)
+
+- A fresh install opens `FirstRunActivity` before the main screen. The
+  guide is: hello card, brain folder, each permission in
+  `PermissionCatalog` one at a time (one plain sentence on what it does
+  for her and one on what it costs the person), QBits left off, then a
+  summary. `Skip for now` at hello or `Open Qumi` writes the
+  `first-run` marker in Qumi's own SharedPreferences. The second launch
+  and install-over updates skip the guide.
+- Every permission starts off and stays off unless the person taps to
+  ask Android. Skipping records nothing. Accessibility, notification
+  access and device admin are never offered or enabled by the guide,
+  and the guide says so. The guide never creates anything in the brain
+  folder until the person chooses. A chosen folder is read through
+  Android's folder picker: a `.neurons` export is imported with the real
+  `qq import`, brain state files are copied only after yes, and an
+  unreadable folder shows a plain error so the person can pick again.
+  Her working brain always stays in Qumi's private `files/qumi` folder.
+- Settings has a `Restart the guide` row that opens it again from step
+  one without writing or turning on anything.
+- `build-apk.sh` compiles and runs `FirstRunStateTest` with the desktop
+  JDK before the APK build. It covers the `first-run` marker, restart,
+  the default-off permission choices, restricted permissions, brain
+  file detection and size text.

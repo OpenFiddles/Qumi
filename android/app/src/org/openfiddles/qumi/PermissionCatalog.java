@@ -43,6 +43,54 @@ public final class PermissionCatalog {
             this.ageGatedTeenPlus = ageGatedTeenPlus;
             this.assistantFeature = assistantFeature;
         }
+
+        /** One plain sentence for the first-run guide: what it does for her. */
+        public String firstRunWhy() {
+            switch (id) {
+                case "screen_stream": return "I can see your screen while you share it, so I can help with what is on it.";
+                case "notifications": return "I can send you a reminder or a nudge when I have something to say.";
+                case "files": return "I can look at photos or files you pick, so I can learn from them.";
+                case "mic": return "You can talk to me with your voice when you tap the microphone.";
+                case "camera": return "I can look at a photo you take, so I can see what you show me.";
+                case "email": return "I can open your mail app with a draft for you to check and send.";
+                case "car": return "I can show a small Qumi screen in Android Auto when you drive.";
+                case "body_sensors": return "I can feel your heart rate so I can check how you are doing.";
+                case "activity": return "I can tell when you walk or move, so I can keep my nudges quiet.";
+                case "overlay": return "A small Qumi bubble can float over other apps and open me when you tap it.";
+                case "modes": return "I can stay quiet when your phone is in Focus or Do Not Disturb mode.";
+                case "media_output": return "I can pick which speaker or headphones my voice plays on.";
+                case "pip": return "I can stay in a small window while you use another app.";
+                case "install_apps": return "I can hand my own update to Android's install screen for you.";
+                case "alarms": return "I can set reminders at an exact time instead of a rough time.";
+                case "fullscreen_notif": return "I can show an urgent alert across the whole screen, like a call.";
+                case "wifi": return "I can see Wi-Fi state so I can explain the local dashboard link.";
+                default: return assistantFeature;
+            }
+        }
+
+        /** One plain sentence for the first-run guide: what it costs the person. */
+        public String firstRunCost() {
+            switch (id) {
+                case "screen_stream": return "Android asks you every time, and your screen is recorded while you share it.";
+                case "notifications": return "My reminders and alerts can interrupt you.";
+                case "files": return "I can see the photos and files you allow, so pick only what you want to share.";
+                case "mic": return "I can hear what you say while the microphone is on.";
+                case "camera": return "I can use the camera only when you tap, but a photo can show private things.";
+                case "email": return "I cannot read your inbox: you still check and send each message yourself.";
+                case "car": return "It is a stub in this build, and Android Auto must also approve the app.";
+                case "body_sensors": return "Heart data is very private, and this is only for people aged 13 or older.";
+                case "activity": return "It shows your daily movement, and this is only for people aged 13 or older.";
+                case "overlay": return "A floating window can trick taps or watch your screen, so Android hides it in special access.";
+                case "modes": return "It lets me see and one day change your quiet-mode settings, and it is a stub now.";
+                case "media_output": return "It may only work on some phones, and it is a stub now.";
+                case "pip": return "Android controls this in its own settings, so nothing is granted here.";
+                case "install_apps": return "Android always asks you to confirm each install, but this lets Qumi offer installs.";
+                case "alarms": return "Your phone may wake at that exact minute, which uses a little battery.";
+                case "fullscreen_notif": return "It can take over your whole screen, and it is a stub now.";
+                case "wifi": return "It shows nearby Wi-Fi names on newer Android, and no scanning runs in this build now.";
+                default: return why;
+            }
+        }
     }
 
     public static List<Spec> specs() {

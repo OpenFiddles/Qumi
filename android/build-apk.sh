@@ -10,6 +10,14 @@ NDK_BIN="${QUMI_NDK_BIN:-$SDK/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x8
 OUT="$PWD/out"
 mkdir -p "$OUT" build/classes build/dex
 
+echo "== first-run state tests (desktop JDK) =="
+rm -rf build/test-classes
+mkdir -p build/test-classes
+javac -source 17 -target 17 -d build/test-classes \
+  app/src/org/openfiddles/qumi/FirstRunState.java \
+  test/org/openfiddles/qumi/FirstRunStateTest.java
+java -cp build/test-classes org.openfiddles.qumi.FirstRunStateTest
+
 if [ "${QUMI_SKIP_QQ_BUILD:-0}" = "1" ]; then
   echo "== qq Rust binaries: SKIPPED (QUMI_SKIP_QQ_BUILD=1, using app/lib libqq.so as-is) =="
   test -f app/lib/arm64-v8a/libqq.so && test -f app/lib/x86_64/libqq.so
