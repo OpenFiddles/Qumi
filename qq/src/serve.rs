@@ -1045,6 +1045,20 @@ pub fn handle_request(
                 ),
             )
         }
+        ("GET", "/api/models") => {
+            // Read-only model-file facts for the Android model card:
+            // lists .gguf assets in the newest GitHub release with size
+            // (null when not known) and SHA-256 (null when not published).
+            // Takes no brain lock, writes no file, downloads nothing.
+            (
+                200,
+                "application/json",
+                crate::version::models_json(
+                    crate::version::latest_release_json,
+                    crate::version::fetch_release_asset_text,
+                ),
+            )
+        }
         ("GET", "/api/doctor") => {
             // Read-only, path-free doctor facts for the Android
             // Settings card. Same token gate as every /api route;

@@ -27,6 +27,12 @@ public class SettingsActivity extends Activity {
     private Button updateActionButton;
     private boolean updateCheckStarted = false;
     private OfflineLine offlineLine;
+    private ModelManager.Catalog modelCatalog;
+    private String modelStatusLine = "";
+    private String modelProgressLine = "";
+    private boolean modelDownloading = false;
+    private java.util.concurrent.atomic.AtomicBoolean modelCancel;
+    private TextView modelProgressView;
     // Network came back after a skipped check: run one real check, no loop.
     private final ConnectivityWatcher.Listener netListener = line -> runOnUiThread(() -> {
         if (line == null && updateStatus != null && "offline".equals(updateStatus.status)) {
@@ -99,6 +105,7 @@ public class SettingsActivity extends Activity {
         SharedPreferences p = prefs();
         buildAppearance(p);
         buildUpdate();
+        buildModel();
         btn("Restart the guide", () -> startActivity(new Intent(this, FirstRunActivity.class)
             .putExtra(FirstRunActivity.EXTRA_RESTART, true)));
         note("Runs the hello, brain folder, permissions and QBits steps again "
@@ -402,6 +409,162 @@ public class SettingsActivity extends Activity {
                 if (updateProgressView != null) updateProgressView.setText(res.line);
             });
         }, "qumi-update-download").start();
+    }
+
+    private void buildModel() {
+        title("Model");
+        note("Model files Qumi can use. A model goes in the folder Qumi already uses "
+            + "for her brain (qq.agent/models). Her .neurons data and diary are never "
+            + "touched. Nothing downloads on its own: you tap once to say yes.");
+        long free = ModelManager.freeBytes(this);
+        note(ModelState.freeSpaceLine(free));
+        java.util.List<ModelManager.Entry> local = ModelManager.installed(this);
+        if (local.isEmpty()) {
+            note("No model is on the phone yet.");
+        } else {
+            for (ModelManager.Entry m : local) {
+                note("On the phone: " + ModelState.itemLine(m.name, m.sizeKnown, m.size, true));
+            }
+        }
+        if (!modelStatusLine.isEmpty()) {
+            TextView st = note(modelStatusLine);
+            st.setTextColor(Appearance.accent(this));
+        }
+        Button load = btn("Show model files Qumi can use", this::loadModels);
+        load.setEnabled(!modelDownloading);
+        if (modelCatalog != null && !modelCatalog.entries.isEmpty()) {
+            for (ModelManager.Entry e : modelCatalog.entries) {
+                note(ModelState.itemLine(e.name, e.sizeKnown, e.size, e.onPhone));
+                long freeNow = ModelManager.freeBytes(this);
+                ModelState.Check chk = ModelState.check(
+                    ConnectivityWatcher.isOnline(this), e.sizeKnown, e.size, freeNow);
+                if (!"ok".equals(chk.status)) {
+                    note(chk.line);
+                } else {
+                    note(ModelState.fitLine(e.sizeKnown, e.size, freeNow));
+                    if (!modelDownloading) {
+                        final ModelManager.Entry entry = e;
+                        btn((e.onPhone ? "Replace " : "Download ") + e.name
+                            + " (" + ModelState.formatBytes(e.size) + ")",
+                            () -> askDownload(entry));
+                    }
+                }
+            }
+        }
+        if (!modelProgressLine.isEmpty() || modelDownloading) {
+            modelProgressView = note(modelProgressLine);
+        }
+        if (modelDownloading) {
+            btn("Cancel download", () -> {
+                if (modelCancel != null) modelCancel.set(true);
+                modelProgressLine = "Cancelling…";
+                if (modelProgressView != null) modelProgressView.setText(modelProgressLine);
+            });
+        }
+    }
+
+    private void loadModels() {
+        if (modelDownloading) return;
+        if (!ConnectivityWatcher.isOnline(this)) {
+            modelStatusLine = ModelState.NO_NETWORK_LINE;
+            build();
+            return;
+        }
+        modelStatusLine = "Checking for published model files…";
+        build();
+        new Thread(() -> {
+            ModelManager.Catalog cat;
+            try {
+                cat = ModelManager.fetchCatalog(this, ModelManager.installed(this));
+            } catch (Exception e) {
+                cat = new ModelManager.Catalog();
+                cat.status = "failed";
+                cat.line = "Could not read the model list: " + e.getMessage();
+            }
+            final ModelManager.Catalog result = cat;
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                modelCatalog = result;
+                modelStatusLine = result.line.isEmpty() ? ModelState.NO_MODEL_LINE : result.line;
+                build();
+            });
+        }, "qumi-model-list").start();
+    }
+
+    private void askDownload(ModelManager.Entry entry) {
+        if (modelDownloading) return;
+        if (!ConnectivityWatcher.isOnline(this)) {
+            modelStatusLine = ModelState.NO_NETWORK_LINE;
+            build();
+            return;
+        }
+        long free = ModelManager.freeBytes(this);
+        ModelState.Check chk = ModelState.check(true, entry.sizeKnown, entry.size, free);
+        if (!"ok".equals(chk.status)) {
+            modelStatusLine = chk.line;
+            build();
+            return;
+        }
+        if (entry.onPhone) {
+            new AlertDialog.Builder(this)
+                .setTitle("Replace the model already on the phone?")
+                .setMessage(entry.name + " is already in her brain folder. Replace deletes "
+                    + "the old file only after the new copy arrives and passes its check. "
+                    + "Cancel keeps the old model.")
+                .setPositiveButton("Replace", (d, w) -> doDownload(entry, true))
+                .setNegativeButton("Cancel", null).show();
+            return;
+        }
+        doDownload(entry, false);
+    }
+
+    private void doDownload(ModelManager.Entry entry, boolean allowReplace) {
+        if (modelDownloading) return;
+        if (!ConnectivityWatcher.isOnline(this)) {
+            modelStatusLine = ModelState.NO_NETWORK_LINE;
+            build();
+            return;
+        }
+        long free = ModelManager.freeBytes(this);
+        ModelState.Check chk = ModelState.check(true, entry.sizeKnown, entry.size, free);
+        if (!"ok".equals(chk.status)) {
+            modelStatusLine = chk.line;
+            build();
+            return;
+        }
+        modelDownloading = true;
+        modelCancel = new java.util.concurrent.atomic.AtomicBoolean(false);
+        modelStatusLine = "";
+        modelProgressLine = ModelState.progressLine(entry.name, 0, entry.size, entry.size > 0);
+        build();
+        final java.util.concurrent.atomic.AtomicBoolean cancel = modelCancel;
+        new Thread(() -> {
+            ModelManager.DownloadResult res = ModelManager.download(this, entry, allowReplace,
+                (done, total, totalKnown) -> {
+                    String line = ModelState.progressLine(entry.name, done, total, totalKnown);
+                    runOnUiThread(() -> {
+                        if (isFinishing()) return;
+                        modelProgressLine = line;
+                        if (modelProgressView != null) modelProgressView.setText(line);
+                    });
+                }, cancel);
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                modelDownloading = false;
+                modelCancel = null;
+                modelProgressLine = "";
+                modelStatusLine = res.line;
+                if (modelCatalog != null) {
+                    java.util.List<ModelManager.Entry> now = ModelManager.installed(this);
+                    for (ModelManager.Entry e : modelCatalog.entries) {
+                        ModelManager.Entry ex = ModelManager.findExisting(now, e.name);
+                        e.onPhone = ex != null;
+                        e.existing = ex == null ? null : ex.existing;
+                    }
+                }
+                build();
+            });
+        }, "qumi-model-download").start();
     }
 
     private void buildLan(SharedPreferences p) {

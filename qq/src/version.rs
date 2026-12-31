@@ -155,11 +155,27 @@ pub fn latest_release_json() -> Result<String, String> {
     Ok(body)
 }
 
-/// One asset file of a GitHub release (name + download URL).
+/// Read one unsigned integer field from the small JSON reply.
+fn json_u64_field(json: &str, key: &str) -> Option<u64> {
+    let needle = format!("\"{key}\"");
+    let pos = json.find(&needle)?;
+    let after = &json[pos + needle.len()..];
+    let rest = after.trim_start().strip_prefix(':')?.trim_start();
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse().ok()
+    }
+}
+
+/// One asset file of a GitHub release (name + download URL + size).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseAsset {
     pub name: String,
     pub url: String,
+    /// Asset size in bytes when GitHub reports it; None = not known.
+    pub size: Option<u64>,
 }
 
 /// Parsed GitHub release: tag plus its assets.
@@ -190,6 +206,14 @@ impl ReleaseInfo {
         self.assets
             .iter()
             .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS"))
+    }
+
+    /// Model files Qumi can download from the release (`.gguf` assets).
+    pub fn models(&self) -> Vec<&ReleaseAsset> {
+        self.assets
+            .iter()
+            .filter(|a| a.name.to_ascii_lowercase().ends_with(".gguf"))
+            .collect()
     }
 }
 
@@ -247,7 +271,8 @@ fn parse_assets(json: &str) -> Vec<ReleaseAsset> {
                                 let name = json_string_field(obj, "name");
                                 let url = json_string_field(obj, "browser_download_url");
                                 if let (Some(name), Some(url)) = (name, url) {
-                                    out.push(ReleaseAsset { name, url });
+                                    let size = json_u64_field(obj, "size");
+                                    out.push(ReleaseAsset { name, url, size });
                                 }
                             }
                         }
@@ -460,6 +485,149 @@ where
         }
     }
     report
+}
+
+/// One published model file Qumi can offer for download.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublishedModel {
+    pub name: String,
+    pub url: String,
+    /// Size in bytes when GitHub reports it; None = not known.
+    pub size: Option<u64>,
+    /// SHA-256 from the release SHA256SUMS, when present.
+    pub sha256: Option<String>,
+}
+
+/// Result of looking for model files in the newest release. `kind` is
+/// one honest state: ok, no_release, no_models, github_no, no_network.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelsReport {
+    pub kind: &'static str,
+    pub line: String,
+    pub release: Option<String>,
+    pub models: Vec<PublishedModel>,
+}
+
+fn models_failure(reason: &str) -> ModelsReport {
+    let clean = reason.replace(['\r', '\n'], " ");
+    let kind = if clean.contains("no published release yet") {
+        "no_release"
+    } else if clean.contains("GitHub says no") {
+        "github_no"
+    } else {
+        "no_network"
+    };
+    let line = match kind {
+        "no_release" => "Qumi models: no model is published yet — GitHub says there is no published release.".to_string(),
+        "github_no" => format!("Qumi models: could not check — {clean}"),
+        _ => format!("Qumi models: could not check — no network: {clean}"),
+    };
+    ModelsReport {
+        kind,
+        line,
+        release: None,
+        models: Vec::new(),
+    }
+}
+
+/// Build the published-model report behind two small fetch functions so
+/// tests need no network: `fetch` returns the release JSON, `fetch_text`
+/// returns a release asset's text (for SHA256SUMS). No download happens
+/// here; every URL must be an OpenFiddles/Qumi GitHub release link.
+pub fn models_report<F, S>(fetch: F, fetch_text: S) -> ModelsReport
+where
+    F: FnOnce() -> Result<String, String>,
+    S: FnOnce(&str) -> Result<String, String>,
+{
+    let json = match fetch() {
+        Ok(j) => j,
+        Err(reason) => return models_failure(&reason),
+    };
+    let info = match parse_release_info(&json) {
+        Ok(i) => i,
+        Err(reason) => return models_failure(&reason),
+    };
+    let tag = info.tag.clone();
+    let found: Vec<&ReleaseAsset> = info
+        .models()
+        .into_iter()
+        .filter(|a| is_release_asset_url(&a.url))
+        .collect();
+    if found.is_empty() {
+        return ModelsReport {
+            kind: "no_models",
+            line: format!("Qumi models: no model is published yet in release {tag}."),
+            release: Some(tag),
+            models: Vec::new(),
+        };
+    }
+    let sums_url = info
+        .sums()
+        .map(|s| s.url.clone())
+        .filter(|u| is_release_asset_url(u));
+    let sums_text = match sums_url {
+        Some(url) => fetch_text(&url).ok(),
+        None => None,
+    };
+    let models: Vec<PublishedModel> = found
+        .iter()
+        .map(|a| PublishedModel {
+            name: a.name.clone(),
+            url: a.url.clone(),
+            size: a.size,
+            sha256: sums_text
+                .as_deref()
+                .and_then(|t| parse_sha256sums(t, &a.name)),
+        })
+        .collect();
+    ModelsReport {
+        kind: "ok",
+        line: format!(
+            "Qumi models: release {tag} has {} model file(s).",
+            models.len()
+        ),
+        release: Some(tag),
+        models,
+    }
+}
+
+/// JSON reply for `GET /api/models` on qq serve: the model files in the
+/// newest release, with size (null when not known) and SHA-256 (null
+/// when not published). Read-only; no download, no file write.
+pub fn models_json<F, S>(fetch: F, fetch_text: S) -> String
+where
+    F: FnOnce() -> Result<String, String>,
+    S: FnOnce(&str) -> Result<String, String>,
+{
+    let r = models_report(fetch, fetch_text);
+    let esc = crate::serve::json_escape;
+    let opt_str = |v: &Option<String>| match v {
+        Some(s) => format!("\"{}\"", esc(s)),
+        None => "null".to_string(),
+    };
+    let items: Vec<String> = r
+        .models
+        .iter()
+        .map(|m| {
+            format!(
+                "{{\"name\":\"{}\",\"size\":{},\"url\":\"{}\",\"sha256\":{}}}",
+                esc(&m.name),
+                match m.size {
+                    Some(n) => n.to_string(),
+                    None => "null".to_string(),
+                },
+                esc(&m.url),
+                opt_str(&m.sha256)
+            )
+        })
+        .collect();
+    format!(
+        "{{\"status\":\"{}\",\"line\":\"{}\",\"release\":{},\"models\":[{}]}}",
+        r.kind,
+        esc(&r.line),
+        opt_str(&r.release),
+        items.join(",")
+    )
 }
 
 /// JSON reply for `GET /api/update?installed=<app build>` on qq serve.
@@ -796,6 +964,69 @@ mod tests {
         assert!(json.contains("qumi-debug.apk"));
         assert!(json.contains(APK_HASH));
         assert!(!json.contains('\n'));
+    }
+
+    #[test]
+    fn models_report_has_one_honest_state_for_each_case() {
+        let rel = r#"{"tag_name":"v0.9.0","assets":[{"name":"tiny-q4.gguf","browser_download_url":"https://github.com/OpenFiddles/Qumi/releases/download/v0.9.0/tiny-q4.gguf","size":123456789},{"name":"small.gguf","browser_download_url":"https://github.com/OpenFiddles/Qumi/releases/download/v0.9.0/small.gguf"},{"name":"SHA256SUMS","browser_download_url":"https://github.com/OpenFiddles/Qumi/releases/download/v0.9.0/SHA256SUMS","size":80},{"name":"qumi-debug.apk","browser_download_url":"https://github.com/OpenFiddles/Qumi/releases/download/v0.9.0/qumi-debug.apk"}]}"#;
+        let r = models_report(|| Ok(rel.to_string()), |_| {
+            Ok(format!("{}  tiny-q4.gguf\n", APK_HASH))
+        });
+        assert_eq!(r.kind, "ok");
+        assert_eq!(r.release.as_deref(), Some("v0.9.0"));
+        assert_eq!(r.models.len(), 2);
+        assert_eq!(r.models[0].name, "tiny-q4.gguf");
+        assert_eq!(r.models[0].size, Some(123456789));
+        assert_eq!(r.models[0].sha256.as_deref(), Some(APK_HASH));
+        // Missing size or checksum stays honestly unknown.
+        assert_eq!(r.models[1].name, "small.gguf");
+        assert_eq!(r.models[1].size, None);
+        assert_eq!(r.models[1].sha256, None);
+        // Release with no model asset.
+        let no_models = r#"{"tag_name":"v0.9.0","assets":[{"name":"qumi-debug.apk","browser_download_url":"https://github.com/OpenFiddles/Qumi/releases/download/v0.9.0/qumi-debug.apk"}]}"#;
+        let r = models_report(|| Ok(no_models.to_string()), |_| unreachable!());
+        assert_eq!(r.kind, "no_models");
+        assert!(r.line.contains("no model is published yet"));
+        // No release published yet (GitHub 404).
+        let r = models_report(
+            || Err("GitHub says this repository has no published release yet (HTTP 404)".into()),
+            |_| unreachable!(),
+        );
+        assert_eq!(r.kind, "no_release");
+        assert!(r.line.contains("no model is published yet"));
+        // GitHub says no.
+        let r = models_report(|| Err("GitHub says no (HTTP 403)".into()), |_| unreachable!());
+        assert_eq!(r.kind, "github_no");
+        // No network.
+        let r = models_report(
+            || Err("connect api.github.com: network unreachable".into()),
+            |_| unreachable!(),
+        );
+        assert_eq!(r.kind, "no_network");
+        assert!(r.line.contains("no network"));
+        // An asset link outside this repo is refused.
+        let evil = r#"{"tag_name":"v0.9.0","assets":[{"name":"tiny.gguf","browser_download_url":"https://evil.example/tiny.gguf","size":10}]}"#;
+        let r = models_report(|| Ok(evil.to_string()), |_| unreachable!());
+        assert_eq!(r.kind, "no_models");
+        assert!(r.models.is_empty());
+    }
+
+    #[test]
+    fn models_json_is_plain_and_keeps_unknowns_null() {
+        let rel = r#"{"tag_name":"v0.9.0","assets":[{"name":"tiny.gguf","browser_download_url":"https://github.com/OpenFiddles/Qumi/releases/download/v0.9.0/tiny.gguf"}]}"#;
+        let json = models_json(|| Ok(rel.to_string()), |_| unreachable!());
+        assert!(json.contains("\"status\":\"ok\""));
+        assert!(json.contains("\"release\":\"v0.9.0\""));
+        assert!(json.contains("\"size\":null"));
+        assert!(json.contains("\"sha256\":null"));
+        assert!(!json.contains('\n'));
+        let json = models_json(
+            || Err("GitHub says this repository has no published release yet (HTTP 404)".into()),
+            |_| unreachable!(),
+        );
+        assert!(json.contains("\"status\":\"no_release\""));
+        assert!(json.contains("\"models\":[]"));
+        assert!(json.contains("no model is published yet"));
     }
 
     #[test]

@@ -327,6 +327,38 @@ huge header are gone.
   the default-off permission choices, restricted permissions, brain
   file detection and size text.
 
+## Model download card (issue #11, v0.8.6)
+
+- **Settings > Model** lists the model files Qumi can use. The list comes from
+  her local `qq serve` (`GET /api/models`), which reads the newest GitHub release
+  through the same release parser as issue #7. Only `.gguf` assets from an
+  `OpenFiddles/Qumi` release link are accepted. Each file shows its name, size
+  and whether it is already on the phone. When GitHub reports no size, the card
+  says plainly `size not known`.
+- **Space check first.** The card shows the real free space on the phone and
+  whether the model fits. A download never starts offline, for an unknown size,
+  or when the model does not fit.
+- **One tap, no background fetch.** Nothing downloads at launch or in the
+  background. Tapping Download starts the real download once. Replacing a model
+  already on the phone needs a clear yes in a confirm dialog; the old file is
+  deleted only after the new copy arrives and passes its check.
+- **Progress and cancel.** The card shows percent and bytes while it runs. Cancel
+  stops it and deletes the `.part` half file.
+- **Checksum.** When the release `SHA256SUMS` has an entry, the finished file is
+  checked against it and the line says whether it matches. A mismatch deletes
+  the file. Without a published checksum the line says plainly that it was not
+  checked.
+- **Folder.** The model goes in `files/qumi/qq.agent/models/<name>/` with a
+  `model.txt` manifest, the folder qq already uses for her models. Her `.neurons`
+  data and diary are never touched. Honest states: no network, no free space,
+  download failed, download cancelled, download done, checksum mismatch, no
+  model published yet.
+- Reuses `ConnectivityWatcher` from issue #10, `QumiApi`, `UpdateChecker.sha256Hex`
+  and the Rust release parser from issue #7. `build-apk.sh` runs `ModelStateTest`.
+- Phone-untested (TCL K33): the card, real GitHub download, cancel and replace
+  dialog need on-device verification. Proven offline: desktop `ModelStateTest`
+  and Rust `version` tests.
+
 ## Offline line and honest update skip (issue #10, v0.8.5)
 
 - One shared connectivity listener, `ConnectivityWatcher`, is installed

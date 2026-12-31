@@ -10,19 +10,22 @@ NDK_BIN="${QUMI_NDK_BIN:-$SDK/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x8
 OUT="$PWD/out"
 mkdir -p "$OUT" build/classes build/dex
 
-echo "== desktop state tests (first-run, crash card, offline line) =="
+echo "== desktop state tests (first-run, crash card, offline line, model card) =="
 rm -rf build/test-classes
 mkdir -p build/test-classes
 javac -source 17 -target 17 -d build/test-classes \
   app/src/org/openfiddles/qumi/FirstRunState.java \
   app/src/org/openfiddles/qumi/CrashState.java \
   app/src/org/openfiddles/qumi/OfflineState.java \
+  app/src/org/openfiddles/qumi/ModelState.java \
   test/org/openfiddles/qumi/FirstRunStateTest.java \
   test/org/openfiddles/qumi/CrashStateTest.java \
-  test/org/openfiddles/qumi/OfflineStateTest.java
+  test/org/openfiddles/qumi/OfflineStateTest.java \
+  test/org/openfiddles/qumi/ModelStateTest.java
 java -cp build/test-classes org.openfiddles.qumi.FirstRunStateTest
 java -cp build/test-classes org.openfiddles.qumi.CrashStateTest
 java -cp build/test-classes org.openfiddles.qumi.OfflineStateTest
+java -cp build/test-classes org.openfiddles.qumi.ModelStateTest
 
 if [ "${QUMI_SKIP_QQ_BUILD:-0}" = "1" ]; then
   echo "== qq Rust binaries: SKIPPED (QUMI_SKIP_QQ_BUILD=1, using app/lib libqq.so as-is) =="
