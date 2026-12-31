@@ -239,6 +239,28 @@ huge header are gone.
   via Android installer; full-screen → urgent alerts only.
   All off-by-default, warned, denial = feature off.
 
+## Update check, APK download, Android install screen (2026-12-31)
+
+- **Settings > Update** asks her local `qq serve` (`GET /api/update?installed=<app build>`).
+  The Rust side reuses the same GitHub release parser and version compare as
+  `qq update-check`, and also reads the release `SHA256SUMS` asset when present.
+- One plain line shows the installed build, newest release, and whether a newer
+  one is out. Honest states: no network, GitHub says no, no release published yet,
+  release has no APK file, download failed, download done. Never claims a fake build.
+- When a newer release with an APK exists, a button downloads it into app storage
+  (`files/updates/`) with percentage progress. SHA-256 is checked against the
+  release `SHA256SUMS` when it is there; when it is missing, the line says so plainly.
+- When the download finishes, the button opens Android's own install screen
+  (`UpdateApkProvider` serves the APK over `content://`; no androidx/FileProvider
+  needed). **Never silent:** the user taps Install. If Android has not allowed
+  installs from Qumi yet, the button opens that one system setting first.
+- Read-only on her brain and diary. `REQUEST_INSTALL_PACKAGES` added to the
+  manifest. `build-apk.sh` now builds qq with `--features tls` so the bundled
+  binary can reach GitHub over HTTPS, and copies `Cargo.lock` for pinning.
+- Phone-untested (TCL K33): update card, real GitHub download, permission prompt,
+  content URI install hand-off. Proven offline: Rust parser/hash/status tests and
+  real `no release published yet` reply from GitHub.
+
 ## AREA B additions (2026-12-26 evening, uncommitted working tree)
 
 - **Screen streaming (real encoder):** `ScreenStreamService` —

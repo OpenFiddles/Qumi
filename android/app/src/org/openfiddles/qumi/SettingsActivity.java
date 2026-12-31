@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.os.*;
 import android.provider.*;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.*;
 import java.io.*;
 import java.net.*;
@@ -19,6 +20,12 @@ import java.util.*;
 public class SettingsActivity extends Activity {
     private LinearLayout root;
     private TextView status;
+    private UpdateChecker.Status updateStatus;
+    private UpdateChecker.DownloadResult updateDownload;
+    private TextView updateLineView;
+    private TextView updateProgressView;
+    private Button updateActionButton;
+    private boolean updateCheckStarted = false;
     private static final int REQ_FOLDER = 20, REQ_EXPORT = 21, REQ_IMPORT = 22, REQ_CAMERA = 23;
 
     @Override protected void onCreate(Bundle b) {
@@ -71,6 +78,7 @@ public class SettingsActivity extends Activity {
         status = note("");
         SharedPreferences p = prefs();
         buildAppearance(p);
+        buildUpdate();
         buildLan(p);
 
         title("Permissions — all optional");
@@ -268,6 +276,99 @@ public class SettingsActivity extends Activity {
                     + (a.equals(Appearance.accentName(this)) ? " (current)" : ""),
                 () -> { p.edit().putString("appearance_accent", a).apply(); recreate(); });
     }
+    private void buildUpdate() {
+        title("Update");
+        note("Checks GitHub Releases from OpenFiddles/Qumi. Qumi never installs "
+            + "silently: Android always shows its own install screen and you tap Install. "
+            + "Her brain and diary are not touched.");
+        updateLineView = note(updateStatus == null
+            ? "Installed build: " + UpdateChecker.installedVersion(this)
+              + ". Checking GitHub Releases…"
+            : updateStatus.line);
+        btn("Check GitHub for updates", this::checkUpdate);
+        updateProgressView = note(updateDownload != null && !updateDownload.line.isEmpty()
+            ? updateDownload.line : "");
+        boolean showAction = updateStatus != null && updateStatus.newer();
+        updateActionButton = btn("Download update", this::updateAction);
+        updateActionButton.setVisibility(showAction ? View.VISIBLE : View.GONE);
+        if (showAction) {
+            if (updateDownload != null && updateDownload.ok
+                    && updateDownload.file != null && updateDownload.file.isFile()) {
+                updateActionButton.setText("Install update");
+            } else {
+                updateActionButton.setText("Download update (" + updateStatus.apkName + ")");
+            }
+        }
+        if (updateStatus == null && !updateCheckStarted) {
+            updateCheckStarted = true;
+            startCheck();
+        }
+    }
+
+    private void checkUpdate() {
+        updateProgressView.setText("Checking GitHub Releases…");
+        startCheck();
+    }
+
+    private void startCheck() {
+        new Thread(() -> {
+            UpdateChecker.Status st = UpdateChecker.check(this);
+            runOnUiThread(() -> {
+                updateStatus = st;
+                updateDownload = null;
+                build();
+            });
+        }, "qumi-update-check").start();
+    }
+
+    private void updateAction() {
+        if (updateStatus == null || !updateStatus.newer()) return;
+        if (updateDownload != null && updateDownload.ok
+                && updateDownload.file != null && updateDownload.file.isFile()) {
+            if (!UpdateChecker.canInstall(this)) {
+                updateProgressView.setText("Android must allow Qumi to install apps. "
+                    + "Turn on \"Allow from this source\", then come back and tap Install update.");
+                try {
+                    UpdateChecker.openInstallPermissionSettings(this);
+                } catch (Exception e) {
+                    toast("Open Android Settings > Apps > Special access > Install unknown apps > Qumi");
+                }
+                return;
+            }
+            try {
+                startActivity(UpdateChecker.installIntent(this, updateDownload.file));
+                updateProgressView.setText("Android's install screen is open. "
+                    + "Qumi never installs silently — you tap Install.");
+            } catch (Exception e) {
+                updateProgressView.setText("Could not open the Android install screen: "
+                    + e.getMessage());
+            }
+            return;
+        }
+        final UpdateChecker.Status st = updateStatus;
+        updateActionButton.setEnabled(false);
+        updateActionButton.setText("Downloading…");
+        updateProgressView.setText("Starting download of " + st.apkName + "…");
+        new Thread(() -> {
+            UpdateChecker.DownloadResult res = UpdateChecker.downloadApk(this, st, (done, total) -> {
+                String p = total > 0
+                    ? "Downloading " + st.apkName + ": " + (done * 100 / total)
+                      + "% (" + (done / 1024) + " / " + (total / 1024) + " KB)"
+                    : "Downloading " + st.apkName + ": " + (done / 1024) + " KB";
+                runOnUiThread(() -> updateProgressView.setText(p));
+            });
+            runOnUiThread(() -> {
+                updateDownload = res;
+                if (updateActionButton != null) {
+                    updateActionButton.setEnabled(true);
+                    updateActionButton.setText(res.ok ? "Install update" : "Download update ("
+                        + st.apkName + ")");
+                }
+                if (updateProgressView != null) updateProgressView.setText(res.line);
+            });
+        }, "qumi-update-download").start();
+    }
+
     private void buildLan(SharedPreferences p) {
         title("Local network dashboard");
         note("Her server binds all addresses (0.0.0.0) with a token gate, "

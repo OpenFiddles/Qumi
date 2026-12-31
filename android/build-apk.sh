@@ -15,14 +15,14 @@ if [ "${QUMI_SKIP_QQ_BUILD:-0}" = "1" ]; then
   test -f app/lib/arm64-v8a/libqq.so && test -f app/lib/x86_64/libqq.so
 else
 echo "== qq Rust binaries (arm64 + x86_64) =="
-rm -rf qq-build/src qq-build/data qq-build/Cargo.toml
+rm -rf qq-build/src qq-build/data qq-build/Cargo.toml qq-build/Cargo.lock
 mkdir -p qq-build
-cp -r ../qq/src ../qq/data ../qq/Cargo.toml qq-build/
+cp -r ../qq/src ../qq/data ../qq/Cargo.toml ../qq/Cargo.lock qq-build/
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android26-clang"
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK_BIN/x86_64-linux-android26-clang"
 export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android26-clang"
 export CC_x86_64_linux_android="$NDK_BIN/x86_64-linux-android26-clang"
-(cd qq-build && "${CARGO:-$HOME/.cargo/bin/cargo}" build --release --target aarch64-linux-android --target x86_64-linux-android)
+(cd qq-build && "${CARGO:-$HOME/.cargo/bin/cargo}" build --release --features tls --target aarch64-linux-android --target x86_64-linux-android)
 mkdir -p app/lib/arm64-v8a app/lib/x86_64
 cp qq-build/target/aarch64-linux-android/release/qq app/lib/arm64-v8a/libqq.so
 cp qq-build/target/x86_64-linux-android/release/qq app/lib/x86_64/libqq.so

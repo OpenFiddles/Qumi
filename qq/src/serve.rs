@@ -1015,6 +1015,36 @@ pub fn handle_request(
             let guard = state.inner.lock().unwrap();
             (200, "application/json", stats_json(&guard.store, &guard.brain))
         }
+        ("GET", "/api/update") => {
+            // Read-only update facts for the Android update card: same
+            // GitHub release parser and version compare as `qq
+            // update-check`. Takes no brain lock, writes no file and
+            // touches no brain or diary data. `installed` is the app
+            // build asking (defaults to this qq version).
+            let asked = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("installed="))
+                .unwrap_or("");
+            let installed = if !asked.is_empty()
+                && asked.len() <= 32
+                && asked
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
+            {
+                asked.to_string()
+            } else {
+                env!("CARGO_PKG_VERSION").to_string()
+            };
+            (
+                200,
+                "application/json",
+                crate::version::update_json(
+                    &installed,
+                    crate::version::latest_release_json,
+                    crate::version::fetch_release_asset_text,
+                ),
+            )
+        }
         ("GET", "/api/doctor") => {
             // Read-only, path-free doctor facts for the Android
             // Settings card. Same token gate as every /api route;

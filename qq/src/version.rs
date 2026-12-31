@@ -150,9 +150,343 @@ pub fn latest_release_json() -> Result<String, String> {
         return Err("GitHub says this repository has no published release yet (HTTP 404)".into());
     }
     if status != 200 {
+        return Err(format!("GitHub says no (HTTP {status})"));
+    }
+    Ok(body)
+}
+
+/// One asset file of a GitHub release (name + download URL).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseAsset {
+    pub name: String,
+    pub url: String,
+}
+
+/// Parsed GitHub release: tag plus its assets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseInfo {
+    pub tag: String,
+    pub assets: Vec<ReleaseAsset>,
+}
+
+impl ReleaseInfo {
+    /// The APK to download: `qumi-debug.apk` when present, else the
+    /// first asset ending in `.apk`. None means the release has no APK.
+    pub fn apk(&self) -> Option<&ReleaseAsset> {
+        if let Some(exact) = self
+            .assets
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case("qumi-debug.apk"))
+        {
+            return Some(exact);
+        }
+        self.assets
+            .iter()
+            .find(|a| a.name.to_ascii_lowercase().ends_with(".apk"))
+    }
+
+    /// The release's SHA256SUMS asset, when it has one.
+    pub fn sums(&self) -> Option<&ReleaseAsset> {
+        self.assets
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS"))
+    }
+}
+
+/// Grab the `"assets": [ ... ]` objects from the release JSON. Small
+/// hand scanner (no JSON crate), string- and escape-aware so braces
+/// inside URLs or descriptions do not end an object early.
+fn parse_assets(json: &str) -> Vec<ReleaseAsset> {
+    let key = "\"assets\"";
+    let Some(pos) = json.find(key) else {
+        return Vec::new();
+    };
+    let bytes = json.as_bytes();
+    let mut i = pos + key.len();
+    while i < bytes.len() && bytes[i] != b'[' {
+        if bytes[i] == b':' || bytes[i].is_ascii_whitespace() {
+            i += 1;
+        } else {
+            return Vec::new();
+        }
+    }
+    if i >= bytes.len() {
+        return Vec::new();
+    }
+    i += 1; // past '['
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut start: Option<usize> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+        } else {
+            match b {
+                b'"' => in_string = true,
+                b'{' => {
+                    if depth == 0 {
+                        start = Some(i);
+                    }
+                    depth += 1;
+                }
+                b'}' => {
+                    if depth > 0 {
+                        depth -= 1;
+                        if depth == 0 {
+                            if let Some(s) = start.take() {
+                                let obj = &json[s..=i];
+                                let name = json_string_field(obj, "name");
+                                let url = json_string_field(obj, "browser_download_url");
+                                if let (Some(name), Some(url)) = (name, url) {
+                                    out.push(ReleaseAsset { name, url });
+                                }
+                            }
+                        }
+                    }
+                }
+                b']' if depth == 0 => break,
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Parse a GitHub `releases/latest` reply into tag + assets.
+pub fn parse_release_info(json: &str) -> Result<ReleaseInfo, String> {
+    let tag = parse_release_tag(json)?;
+    Ok(ReleaseInfo {
+        tag,
+        assets: parse_assets(json),
+    })
+}
+
+/// Find the SHA-256 for `filename` in a `SHA256SUMS` file (`hash`, then
+/// two spaces and name, or ` *name` for binary mode). None if absent.
+pub fn parse_sha256sums(text: &str, filename: &str) -> Option<String> {
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        let hash = parts.next()?;
+        let name = match parts.next() {
+            Some(n) => n,
+            None => continue,
+        };
+        if hash.len() != 64 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
+            continue;
+        }
+        let name = name.strip_prefix('*').unwrap_or(name);
+        let base = name.rsplit('/').next().unwrap_or(name);
+        if base == filename {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+/// Honest state of one update check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateKind {
+    Newer,
+    Same,
+    Older,
+    NoRelease,
+    GithubNo,
+    NoNetwork,
+    NoApk,
+}
+
+impl UpdateKind {
+    pub fn code(self) -> &'static str {
+        match self {
+            UpdateKind::Newer => "newer",
+            UpdateKind::Same => "same",
+            UpdateKind::Older => "older",
+            UpdateKind::NoRelease => "no_release",
+            UpdateKind::GithubNo => "github_no",
+            UpdateKind::NoNetwork => "no_network",
+            UpdateKind::NoApk => "no_apk",
+        }
+    }
+}
+
+/// Everything the Android update card needs from one check. Read-only:
+/// no file is written and no brain/diary data is read or changed.
+#[derive(Debug, Clone)]
+pub struct UpdateReport {
+    pub installed: String,
+    pub kind: UpdateKind,
+    pub line: String,
+    pub newest: Option<String>,
+    pub apk_name: Option<String>,
+    pub apk_url: Option<String>,
+    pub sums_url: Option<String>,
+    pub apk_sha256: Option<String>,
+    pub checksum_note: String,
+}
+
+/// Only OpenFiddles/Qumi release asset links may be fetched for local
+/// checksum data (never an arbitrary URL from a reply).
+pub fn is_release_asset_url(url: &str) -> bool {
+    url.starts_with("https://github.com/OpenFiddles/Qumi/releases/download/")
+}
+
+/// Fetch a small text release asset (SHA256SUMS) from GitHub. Honest
+/// error otherwise; no file write.
+pub fn fetch_release_asset_text(url: &str) -> Result<String, String> {
+    if !is_release_asset_url(url) {
+        return Err("asset link is not an OpenFiddles/Qumi GitHub release link".into());
+    }
+    let (status, body) = crate::scrape::get_text_once(url)?;
+    if status != 200 {
         return Err(format!("GitHub replied HTTP {status}"));
     }
     Ok(body)
+}
+
+fn failure_report(installed: &str, reason: &str) -> UpdateReport {
+    let clean = reason.replace(['\r', '\n'], " ");
+    let kind = if clean.contains("no published release yet") {
+        UpdateKind::NoRelease
+    } else if clean.contains("GitHub says no") {
+        UpdateKind::GithubNo
+    } else {
+        UpdateKind::NoNetwork
+    };
+    let line = match kind {
+        UpdateKind::NoRelease => format!("Qumi update check: could not check — {clean}"),
+        UpdateKind::GithubNo => format!("Qumi update check: could not check — {clean}"),
+        _ => format!("Qumi update check: could not check — no network: {clean}"),
+    };
+    UpdateReport {
+        installed: installed.to_string(),
+        kind,
+        line,
+        newest: None,
+        apk_name: None,
+        apk_url: None,
+        sums_url: None,
+        apk_sha256: None,
+        checksum_note: String::new(),
+    }
+}
+
+/// Build the update report behind two small fetch functions so tests
+/// need no network: `fetch` returns the release JSON, `fetch_text`
+/// returns a release asset's text (for SHA256SUMS).
+pub fn update_report<F, S>(installed: &str, fetch: F, fetch_text: S) -> UpdateReport
+where
+    F: FnOnce() -> Result<String, String>,
+    S: FnOnce(&str) -> Result<String, String>,
+{
+    let json = match fetch() {
+        Ok(j) => j,
+        Err(reason) => return failure_report(installed, &reason),
+    };
+    let info = match parse_release_info(&json) {
+        Ok(i) => i,
+        Err(reason) => return failure_report(installed, &reason),
+    };
+    let tag = info.tag.clone();
+    let cmp = match compare_versions(installed, &tag) {
+        Ok(c) => c,
+        Err(reason) => return failure_report(installed, &reason),
+    };
+    let mut report = UpdateReport {
+        installed: installed.to_string(),
+        kind: match cmp {
+            UpdateState::Newer => UpdateKind::Newer,
+            UpdateState::Same => UpdateKind::Same,
+            UpdateState::Older => UpdateKind::Older,
+        },
+        line: format_line(installed, &tag).unwrap_or_else(|e| e),
+        newest: Some(tag.clone()),
+        apk_name: None,
+        apk_url: None,
+        sums_url: None,
+        apk_sha256: None,
+        checksum_note: String::new(),
+    };
+    if cmp != UpdateState::Newer {
+        return report;
+    }
+    let Some(apk) = info.apk() else {
+        report.kind = UpdateKind::NoApk;
+        report.line = format!(
+            "Qumi update check: installed {installed}, newest release {tag}: the release has no APK file"
+        );
+        return report;
+    };
+    report.apk_name = Some(apk.name.clone());
+    report.apk_url = Some(apk.url.clone());
+    match info.sums() {
+        None => {
+            report.checksum_note = "SHA256SUMS missing from the release".to_string();
+        }
+        Some(sums) => {
+            report.sums_url = Some(sums.url.clone());
+            if !is_release_asset_url(&sums.url) {
+                report.checksum_note =
+                    "SHA256SUMS link is not an OpenFiddles/Qumi GitHub release link".to_string();
+            } else {
+                match fetch_text(&sums.url) {
+                    Err(reason) => {
+                        report.checksum_note = format!(
+                            "SHA256SUMS could not be read ({})",
+                            reason.replace(['\r', '\n'], " ")
+                        );
+                    }
+                    Ok(text) => match parse_sha256sums(&text, &apk.name) {
+                        Some(hash) => {
+                            report.apk_sha256 = Some(hash);
+                            report.checksum_note = "SHA256SUMS has the APK checksum".to_string();
+                        }
+                        None => {
+                            report.checksum_note =
+                                format!("SHA256SUMS has no entry for {}", apk.name);
+                        }
+                    },
+                }
+            }
+        }
+    }
+    report
+}
+
+/// JSON reply for `GET /api/update?installed=<app build>` on qq serve.
+/// Reuses the same release parser and version compare as update-check.
+pub fn update_json<F, S>(installed: &str, fetch: F, fetch_text: S) -> String
+where
+    F: FnOnce() -> Result<String, String>,
+    S: FnOnce(&str) -> Result<String, String>,
+{
+    let r = update_report(installed, fetch, fetch_text);
+    let esc = crate::serve::json_escape;
+    let opt = |v: &Option<String>| match v {
+        Some(s) => format!("\"{}\"", esc(s)),
+        None => "null".to_string(),
+    };
+    format!(
+        "{{\"installed\":\"{}\",\"status\":\"{}\",\"line\":\"{}\",\"newest\":{},\"apk_name\":{},\"apk_url\":{},\"sums_url\":{},\"apk_sha256\":{},\"checksum_note\":\"{}\"}}",
+        esc(&r.installed),
+        r.kind.code(),
+        esc(&r.line),
+        opt(&r.newest),
+        opt(&r.apk_name),
+        opt(&r.apk_url),
+        opt(&r.sums_url),
+        opt(&r.apk_sha256),
+        esc(&r.checksum_note)
+    )
 }
 
 /// Full check behind a small fetch function so tests need no network.
@@ -310,5 +644,170 @@ mod tests {
             RELEASES_LATEST_URL,
             "https://api.github.com/repos/OpenFiddles/Qumi/releases/latest"
         );
+    }
+
+    const RELEASE_JSON: &str = r#"{
+        "url": "https://api.github.com/repos/OpenFiddles/Qumi/releases/1",
+        "tag_name": "v0.9.0",
+        "name": "Qumi 0.9.0",
+        "draft": false,
+        "assets": [
+            {"name": "notes.txt", "browser_download_url": "https://github.com/OpenFiddles/Qumi/releases/download/v0.9.0/notes.txt"},
+            {"name": "qumi-debug.apk", "browser_download_url": "https://github.com/OpenFiddles/Qumi/releases/download/v0.9.0/qumi-debug.apk"},
+            {"name": "SHA256SUMS", "browser_download_url": "https://github.com/OpenFiddles/Qumi/releases/download/v0.9.0/SHA256SUMS"}
+        ]
+    }"#;
+
+    const APK_HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn parse_release_info_finds_apk_and_sha256sums_assets() {
+        let info = parse_release_info(RELEASE_JSON).unwrap();
+        assert_eq!(info.tag, "v0.9.0");
+        assert_eq!(info.assets.len(), 3);
+        assert_eq!(info.apk().unwrap().name, "qumi-debug.apk");
+        assert!(info
+            .apk()
+            .unwrap()
+            .url
+            .ends_with("/v0.9.0/qumi-debug.apk"));
+        assert_eq!(info.sums().unwrap().name, "SHA256SUMS");
+
+        let no_apk = r#"{"tag_name":"v0.9.0","assets":[{"name":"notes.txt","browser_download_url":"https://github.com/OpenFiddles/Qumi/releases/download/v0.9.0/notes.txt"}]}"#;
+        let info = parse_release_info(no_apk).unwrap();
+        assert!(info.apk().is_none());
+        assert!(info.sums().is_none());
+    }
+
+    #[test]
+    fn parse_sha256sums_reads_plain_and_binary_lines() {
+        let text = format!(
+            "{}  qumi-debug.apk\n{} *other.apk\nnot-a-hash  qumi-debug.apk\n",
+            "a".repeat(64),
+            APK_HASH
+        );
+        assert_eq!(
+            parse_sha256sums(&text, "qumi-debug.apk").unwrap(),
+            "a".repeat(64)
+        );
+        assert_eq!(
+            parse_sha256sums(&text, "other.apk").unwrap(),
+            APK_HASH
+        );
+        assert!(parse_sha256sums(&text, "missing.apk").is_none());
+        assert!(parse_sha256sums("", "qumi-debug.apk").is_none());
+    }
+
+    #[test]
+    fn update_report_has_one_honest_state_for_each_case() {
+        // Newer release with APK + SHA256SUMS: checksum is found.
+        let r = update_report("0.8.1", || Ok(RELEASE_JSON.to_string()), |_| {
+            Ok(format!("{}  qumi-debug.apk\n", APK_HASH))
+        });
+        assert_eq!(r.kind, UpdateKind::Newer);
+        assert_eq!(r.newest.as_deref(), Some("v0.9.0"));
+        assert_eq!(r.apk_name.as_deref(), Some("qumi-debug.apk"));
+        assert_eq!(r.apk_sha256.as_deref(), Some(APK_HASH));
+        assert!(r.line.contains("installed 0.8.1"));
+        assert!(r.line.contains("newest release v0.9.0"));
+        assert!(r.line.contains("newer build is out"));
+
+        // Same / older: never claims a new build.
+        let same = r#"{"tag_name":"v0.8.1","assets":[]}"#;
+        let r = update_report("0.8.1", || Ok(same.to_string()), |_| unreachable!());
+        assert_eq!(r.kind, UpdateKind::Same);
+        assert!(r.line.contains("same as installed"));
+        assert!(r.apk_url.is_none());
+        let older = r#"{"tag_name":"v0.7.0","assets":[]}"#;
+        let r = update_report("0.8.1", || Ok(older.to_string()), |_| unreachable!());
+        assert_eq!(r.kind, UpdateKind::Older);
+        assert!(r.line.contains("older than installed"));
+
+        // No release published yet (GitHub 404).
+        let r = update_report(
+            "0.8.1",
+            || Err("GitHub says this repository has no published release yet (HTTP 404)".into()),
+            |_| unreachable!(),
+        );
+        assert_eq!(r.kind, UpdateKind::NoRelease);
+        assert!(r.line.contains("no published release yet"));
+        assert!(!r.line.contains("newer"));
+
+        // GitHub says no (other HTTP error).
+        let r = update_report("0.8.1", || Err("GitHub says no (HTTP 403)".into()), |_| {
+            unreachable!()
+        });
+        assert_eq!(r.kind, UpdateKind::GithubNo);
+        assert!(r.line.contains("HTTP 403"));
+
+        // No network.
+        let r = update_report(
+            "0.8.1",
+            || Err("connect api.github.com: network unreachable".into()),
+            |_| unreachable!(),
+        );
+        assert_eq!(r.kind, UpdateKind::NoNetwork);
+        assert!(r.line.contains("no network"));
+        assert!(r.line.contains("network unreachable"));
+
+        // Newer release with no APK file.
+        let no_apk = r#"{"tag_name":"v0.9.0","assets":[{"name":"notes.txt","browser_download_url":"https://github.com/OpenFiddles/Qumi/releases/download/v0.9.0/notes.txt"}]}"#;
+        let r = update_report("0.8.1", || Ok(no_apk.to_string()), |_| unreachable!());
+        assert_eq!(r.kind, UpdateKind::NoApk);
+        assert!(r.line.contains("has no APK file"));
+        assert!(r.apk_url.is_none());
+
+        // SHA256SUMS missing: plain note, download still possible.
+        let no_sums = r#"{"tag_name":"v0.9.0","assets":[{"name":"qumi-debug.apk","browser_download_url":"https://github.com/OpenFiddles/Qumi/releases/download/v0.9.0/qumi-debug.apk"}]}"#;
+        let r = update_report("0.8.1", || Ok(no_sums.to_string()), |_| {
+            unreachable!()
+        });
+        assert_eq!(r.kind, UpdateKind::Newer);
+        assert!(r.sums_url.is_none());
+        assert!(r.apk_sha256.is_none());
+        assert!(r.checksum_note.contains("SHA256SUMS missing"));
+
+        // SHA256SUMS has no line for the APK: plain note, no hash.
+        let r = update_report("0.8.1", || Ok(RELEASE_JSON.to_string()), |_| {
+            Ok("deadbeef  something-else.apk\n".to_string())
+        });
+        assert!(r.apk_sha256.is_none());
+        assert!(r.checksum_note.contains("no entry for qumi-debug.apk"));
+    }
+
+    #[test]
+    fn update_json_never_invents_a_release_and_escapes_text() {
+        let json = update_json(
+            "0.8.1",
+            || Err("GitHub says this repository has no published release yet (HTTP 404)".into()),
+            |_| unreachable!(),
+        );
+        assert!(json.contains("\"status\":\"no_release\""));
+        assert!(json.contains("\"newest\":null"));
+        assert!(json.contains("\"apk_url\":null"));
+        assert!(json.contains("\"installed\":\"0.8.1\""));
+        assert!(!json.contains("v0."));
+
+        let json = update_json("0.8.1", || Ok(RELEASE_JSON.to_string()), |_| {
+            Ok(format!("{}  qumi-debug.apk\n", APK_HASH))
+        });
+        assert!(json.contains("\"status\":\"newer\""));
+        assert!(json.contains("\"newest\":\"v0.9.0\""));
+        assert!(json.contains("qumi-debug.apk"));
+        assert!(json.contains(APK_HASH));
+        assert!(!json.contains('\n'));
+    }
+
+    #[test]
+    fn release_asset_urls_are_limited_to_this_repo() {
+        assert!(is_release_asset_url(
+            "https://github.com/OpenFiddles/Qumi/releases/download/v0.9.0/SHA256SUMS"
+        ));
+        assert!(!is_release_asset_url(
+            "https://evil.example/OpenFiddles/Qumi/releases/download/v0.9.0/SHA256SUMS"
+        ));
+        assert!(!is_release_asset_url(
+            "http://github.com/OpenFiddles/Qumi/releases/download/v0.9.0/SHA256SUMS"
+        ));
     }
 }
