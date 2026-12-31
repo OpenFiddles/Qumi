@@ -16,6 +16,7 @@ if [ "${QUMI_SKIP_QQ_BUILD:-0}" = "1" ]; then
 else
 echo "== qq Rust binaries (arm64 + x86_64) =="
 rm -rf qq-build/src qq-build/data qq-build/Cargo.toml
+mkdir -p qq-build
 cp -r ../qq/src ../qq/data ../qq/Cargo.toml qq-build/
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android26-clang"
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK_BIN/x86_64-linux-android26-clang"
