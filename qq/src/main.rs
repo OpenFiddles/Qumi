@@ -23,6 +23,7 @@ mod growth;
 mod life;
 mod model;
 mod quant;
+mod restore;
 mod tools;
 mod work;
 mod neurons;
@@ -656,6 +657,7 @@ fn real_main() {
             }
         }
         "backup" => backup_qumi(&store, &args),
+        "restore" => restore_qumi(&store, &args),
         "update-check" => {
             // Read-only: one short GET to the GitHub releases API.
             // Installs nothing, downloads nothing, writes no file,
@@ -816,6 +818,7 @@ fn real_main() {
             println!("  qq completions bash|zsh  print shell completions for Termux/desktop (installing is your choice; touches no brain)");
             println!("  qq version [--facts]  version, or paste-able support facts (no brain contents, paths, or device ids; touches no brain)");
             println!("  qq backup [--dir <path>]  copy her brain files + diary to one new dated folder under the backup root (default: backups/ beside her data folder); prints one line with path, file count and KB; read-only on her data, never touches older backups");
+            println!("  qq restore <backup-folder> [--yes]  copy a saved backup's brain files + diary back to her data folder; first saves the current data to a fresh backups/YYYY-MM-DD-HHMM safety folder; without --yes prints the plan and changes nothing (exit 1); read-only on the backup");
             println!("  qq update-check [--quiet]  ask GitHub Releases for the newest tag; one plain line (--quiet = silent when current or newer; installs nothing, writes no file)");
             println!("  qq icon           her Q icon as ANSI art");
             println!("  --data-dir PATH   where she lives (default ~/.qumi, or $QUMI_HOME)");
@@ -831,6 +834,63 @@ fn real_main() {
 /// `qq backup [--dir <path>]`: copy brain files + diary to a new
 /// dated folder. Read-only on her data; older backups never touched.
 /// Refusals print one plain line and exit non-zero.
+fn restore_qumi(store: &store::Store, args: &[String]) {
+    let mut backup_dir: Option<PathBuf> = None;
+    let mut yes = false;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--data-dir" => {
+                i += 2;
+            }
+            "--yes" => {
+                yes = true;
+                i += 1;
+            }
+            "--help" | "-h" => {
+                println!("usage: qq restore <backup-folder> [--yes]");
+                println!("  copies the brain files and diary.txt from a saved backup back to her data folder.");
+                println!("  Before writing anything, saves the current brain and diary to a fresh");
+                println!("  backups/YYYY-MM-DD-HHMM safety folder beside her data folder.");
+                println!("  Without --yes it prints what it would do and changes nothing (exit 1).");
+                println!("  Read-only on the backup it restores from.");
+                return;
+            }
+            other if other.starts_with('-') => {
+                eprintln!("qq restore: unknown argument {other} (usage: qq restore <backup-folder> [--yes])");
+                std::process::exit(2);
+            }
+            path => {
+                if backup_dir.is_some() {
+                    eprintln!("qq restore: usage: qq restore <backup-folder> [--yes] — only one backup folder");
+                    std::process::exit(2);
+                }
+                backup_dir = Some(PathBuf::from(path));
+                i += 1;
+            }
+        }
+    }
+    let Some(backup_dir) = backup_dir else {
+        eprintln!("qq restore: usage: qq restore <backup-folder> [--yes] — needs a backup folder");
+        std::process::exit(2);
+    };
+    let safety_root = backup::default_backup_root(store);
+    let stamp = backup::stamp_from_unix(life::now_unix(), backup::local_offset_seconds());
+    match restore::run(store, &backup_dir, &safety_root, &stamp, yes) {
+        Ok(restore::Outcome::Preview(preview)) => {
+            for line in preview.lines() {
+                println!("{line}");
+            }
+            std::process::exit(1);
+        }
+        Ok(restore::Outcome::Done(report)) => println!("{}", report.line()),
+        Err(reason) => {
+            eprintln!("qq restore: could not restore — {reason}");
+            std::process::exit(1);
+        }
+    }
+}
+
 fn backup_qumi(store: &store::Store, args: &[String]) {
     let mut root: Option<PathBuf> = None;
     let mut i = 1;
