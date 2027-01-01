@@ -86,6 +86,12 @@ public final class A11yState {
     public static final String LABEL_THINKING_FOLD =
             "Qumi's thinking, open. Tap to fold it.";
 
+    // ---- read a reply out loud (issue #17) ----
+    public static final String LABEL_SPEAK_REPLY = "Read this reply out loud";
+    public static final String LABEL_STOP_SPEAK = "Stop reading this reply";
+    public static final String LABEL_TTS_SETTINGS =
+            "Open the phone's text to speech settings";
+
     private static final String[] ALL_LABELS = {
             LABEL_MENU, LABEL_NEW_CHAT, LABEL_MINI, LABEL_SETTINGS, LABEL_MIC,
             LABEL_UPLOAD, LABEL_SEND, LABEL_NAV_CHAT, LABEL_NAV_LIVE, LABEL_NAV_QBITS,
@@ -100,7 +106,8 @@ public final class A11yState {
             LABEL_MODEL_REPLACE, LABEL_CANCEL_MODEL_DOWNLOAD,
             LABEL_DIARY_SEARCH, LABEL_DIARY_SEARCH_ACTION, LABEL_DIARY_REFRESH,
             LABEL_DIARY_MOOD_LOW, LABEL_DIARY_MOOD_MID, LABEL_DIARY_MOOD_HIGH,
-            LABEL_CLEAR_DRAFT, LABEL_THINKING_OPEN, LABEL_THINKING_FOLD
+            LABEL_CLEAR_DRAFT, LABEL_THINKING_OPEN, LABEL_THINKING_FOLD,
+            LABEL_SPEAK_REPLY, LABEL_STOP_SPEAK, LABEL_TTS_SETTINGS
     };
 
     /** Every spoken label this app sets on a control. */

@@ -2,8 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     package="org.openfiddles.qumi"
-    android:versionCode="20"
-    android:versionName="0.9.4">
+    android:versionCode="21"
+    android:versionName="0.9.5">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Each permission is optional, explained in-app with plain-words
@@ -82,6 +82,11 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- Package visibility: detect Termux + Health Connect only. -->
     <queries>
+        <!-- The phone's own text to speech engine (issue #17): Android
+             11+ needs this to see installed voices. No permission. -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
         <package android:name="com.termux" />
         <package android:name="com.google.android.apps.healthdata" />
         <package android:name="moe.shizuku.privileged.api" />

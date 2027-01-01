@@ -3,6 +3,46 @@
 Qumi as a real Android app for Alyshia's TCL. She lives on the phone:
 no cloud, no account.
 
+## Read Qumi's reply out loud (issue #17, v0.9.5, versionCode 21)
+
+- **Speaker button next to each of her replies.** A 48dp icon button
+  sits next to every reply from Qumi (not on your own bubbles). Its
+  plain spoken label is `Read this reply out loud` while idle and
+  `Stop reading this reply` while that reply is reading (added to
+  `A11yState`).
+- **Phone's own text to speech:** a tap reads that reply out loud with
+  Android's `TextToSpeech` engine (`Speaker.kt`). The voice and the
+  speed come from the phone settings, not from Qumi. It works offline
+  because the phone's own voice does the work. No new permission. The
+  manifest `<queries>` entry for `TTS_SERVICE` only lets Android 11+
+  see installed voices.
+- **One reply at a time:** tapping the same speaker again stops it;
+  tapping another reply's speaker stops the first and starts the new
+  one. The reading stops when the person leaves the chat (another tab,
+  another chat, New chat), closes the app (`onStop`) or the engine
+  finishes. `SpeakState` holds this decision logic in pure Java.
+- **No voice installed:** one plain line says `This phone has no voice
+  installed, so Qumi cannot read replies out loud.` with a 48dp link
+  `Text to speech settings` that opens the phone's own text to speech
+  settings (`com.android.settings.TTS_SETTINGS`). Never crashes and
+  never stays silent. Tapping a speaker again re-checks for a voice.
+- **Kept:** Material 3 look, the #12 accessibility work (labels, 48dp
+  targets, `sp` text, live region), the #10 offline banner, #13 share
+  in, #14 diary search, #15 chat and draft resume, and #16 thinking
+  card.
+- `android/app/src/org/openfiddles/qumi/SpeakState.java` holds the
+  pure-Java state and `android/test/org/openfiddles/qumi/SpeakStateTest.java`
+  the desktop test (start reading, stop reading, switch to another
+  reply, no voice installed with plain line and settings link, stop on
+  leave, blank guard, spoken labels, 48dp target). `test-state.sh` and
+  CI run it.
+- Phone-untested (TCL K33): real speech from the phone's voice engine,
+  voice and speed following the phone settings, tap to switch and
+  stop on the real screen, TalkBack reading of the speaker labels, and
+  the no-voice line with a phone that has no engine. Proven: desktop
+  `SpeakStateTest` and the other state tests, the shared Java +
+  Compose Kotlin compile, and the CI APK build.
+
 ## Folded "Qumi's thinking" card above her reply (issue #16, v0.9.4, versionCode 20)
 
 - **Folded card above each reply that carries thinking text.** The

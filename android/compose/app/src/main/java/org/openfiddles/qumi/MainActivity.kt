@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -57,6 +58,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -102,6 +104,10 @@ class MainActivity : ComponentActivity() {
     /** Set by the Compose chat so the activity can save what is on screen. */
     var snapshotProvider: (() -> ChatResumeState.Snapshot?)? = null
 
+    /** Set by the Compose chat so closing or leaving the app stops
+     *  reading a reply out loud (issue #17). */
+    var speakerStop: (() -> Unit)? = null
+
     /** Read the restored snapshot once, then let live screen state replace it. */
     fun takeResumeSnapshot(): ChatResumeState.Snapshot? {
         val s = resumeSnapshot
@@ -121,6 +127,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        speakerStop?.invoke()
         saveResumeSnapshot()
     }
 
@@ -278,6 +285,20 @@ fun QumiApp(activity: MainActivity) {
     var recentTick by remember { mutableStateOf(0) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    // Read her replies out loud with the phone's own voice (issue #17).
+    val speaker = remember { Speaker(context) }
+    var speakingId by remember { mutableStateOf("") }
+    var noVoice by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        speaker.onPlayingChanged = { id -> speakingId = id }
+        speaker.onNoVoice = { noVoice = true; speakingId = "" }
+    }
+    DisposableEffect(Unit) {
+        activity.speakerStop = { speaker.stopAll() }
+        onDispose { speaker.release() }
+    }
+    // Leaving the chat stops the reading.
+    LaunchedEffect(page) { if (page != "chat") speaker.stopAll() }
 
     // Shared text from another app (issue #13): it only lands in the
     // message box and opens Chat. Qumi never sends it by herself and
@@ -450,6 +471,8 @@ fun QumiApp(activity: MainActivity) {
     }
 
     fun loadSession(s: ChatStore.Session) {
+        // Clearing or switching the chat stops the reading (issue #17).
+        speaker.stopAll()
         session = s; target = s.target; store.select(s.id)
         messages.clear(); messages.addAll(s.messages.map { Msg(it.role, it.text) })
         page = "chat"; recentTick++
@@ -489,7 +512,7 @@ fun QumiApp(activity: MainActivity) {
                     QumiLogo(size = 140.dp)
                     Text("Qumi", style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold)
-                    Text("0.9.4", style = MaterialTheme.typography.bodyMedium)
+                    Text("0.9.5", style = MaterialTheme.typography.bodyMedium)
                 }
             }
             return@QumiTheme
@@ -707,6 +730,21 @@ fun QumiApp(activity: MainActivity) {
                                             try { uploadLauncher.launch(arrayOf("text/*", "application/json", "*/*")) }
                                             catch (e: Exception) { status = "File picker is unavailable." }
                                         },
+                                        speakingId = speakingId,
+                                        noVoice = noVoice,
+                                        onSpeak = { id, text ->
+                                            speaker.tap(id, text)
+                                            speakingId = speaker.state.playingId()
+                                            noVoice = !speaker.state.isVoiceAvailable()
+                                        },
+                                        onOpenTtsSettings = {
+                                            try {
+                                                context.startActivity(
+                                                    Intent(SpeakState.SETTINGS_ACTION))
+                                            } catch (e: Exception) {
+                                                status = "Could not open the phone's text to speech settings."
+                                            }
+                                        },
                                         onSend = {
                                             val text = input.trim()
                                             if (text.isNotEmpty()) {
@@ -802,6 +840,10 @@ private fun ChatPage(
     onMic: () -> Unit,
     onUpload: () -> Unit,
     onSend: () -> Unit,
+    speakingId: String,
+    noVoice: Boolean,
+    onSpeak: (String, String) -> Unit,
+    onOpenTtsSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxSize().imePadding()) {
@@ -825,7 +867,7 @@ private fun ChatPage(
                         modifier = Modifier.padding(8.dp))
                 }
             }
-            items(messages) { m ->
+            itemsIndexed(messages) { i, m ->
                 androidx.compose.animation.AnimatedVisibility(
                     visible = true,
                     enter = androidx.compose.animation.fadeIn(
@@ -842,9 +884,36 @@ private fun ChatPage(
                     modifier = Modifier.animateItem(
                         placementSpec = androidx.compose.animation.core.spring(
                             dampingRatio = 0.7f, stiffness = 260f)),
-                ) { ReplyItem(m) }
+                ) {
+                    val mid = "msg-$i"
+                    ReplyItem(m, id = mid, speaking = speakingId == mid,
+                        onSpeak = { onSpeak(mid, m.text) })
+                }
             }
             if (streaming != null) item { Bubble(target, streaming) }
+        }
+        // No voice installed (issue #17): one plain line and a link to
+        // the phone's text to speech settings. Never silent, never crash.
+        if (noVoice) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    SpeakState.NO_VOICE_LINE,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                TextButton(
+                    onClick = onOpenTtsSettings,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = A11yState.LABEL_TTS_SETTINGS },
+                ) { Text(SpeakState.SETTINGS_LINK_TEXT) }
+            }
         }
         // Plain honest lines after a restore (issue #15): restored,
         // nothing to restore, older text dropped, server waiting.
@@ -907,7 +976,7 @@ private fun ChatPage(
 }
 
 @Composable
-private fun ReplyItem(m: Msg) {
+private fun ReplyItem(m: Msg, id: String, speaking: Boolean, onSpeak: () -> Unit) {
     val mine = m.role == "you"
     val hasThink = !mine && ThinkingState.hasThinking(m.think)
     Column(
@@ -917,7 +986,32 @@ private fun ReplyItem(m: Msg) {
         // Folded card above her reply (issue #16): only when the reply
         // carries real thinking text. Folded at first, one tap opens or folds.
         if (hasThink) ThinkingCard(m.think)
-        Bubble(m.role, m.text)
+        if (mine) {
+            Bubble(m.role, m.text)
+        } else {
+            // Speaker next to her reply (issue #17): 48dp target, plain
+            // spoken label, reads the reply with the phone's own voice.
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Box(Modifier.weight(1f)) { Bubble(m.role, m.text) }
+                IconButton(
+                    onClick = onSpeak,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .semantics {
+                            contentDescription = SpeakState.labelFor(speaking)
+                        },
+                ) {
+                    Text(
+                        if (speaking) "\u23F9" else "\uD83D\uDD0A",
+                        modifier = Modifier.clearAndSetSemantics { },
+                    )
+                }
+            }
+        }
         // No thinking text = no card, and one plain line says so.
         if (!mine && !hasThink) {
             Text(
