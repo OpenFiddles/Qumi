@@ -239,7 +239,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class Msg(val role: String, val text: String)
+private data class Msg(val role: String, val text: String, val think: String = "")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -489,7 +489,7 @@ fun QumiApp(activity: MainActivity) {
                     QumiLogo(size = 140.dp)
                     Text("Qumi", style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold)
-                    Text("0.9.3", style = MaterialTheme.typography.bodyMedium)
+                    Text("0.9.4", style = MaterialTheme.typography.bodyMedium)
                 }
             }
             return@QumiTheme
@@ -726,7 +726,7 @@ fun QumiApp(activity: MainActivity) {
                                                                 "She could not answer: ${r.error}"))
                                                         } else {
                                                             store.append(session.id, who, r.reply)
-                                                            messages.add(Msg(who, r.reply))
+                                                            messages.add(Msg(who, r.reply, r.think ?: ""))
                                                             status = if (r.streamed)
                                                                 "Streamed live from qq."
                                                             else "Reply via /api/say (this qq build has no " +
@@ -842,7 +842,7 @@ private fun ChatPage(
                     modifier = Modifier.animateItem(
                         placementSpec = androidx.compose.animation.core.spring(
                             dampingRatio = 0.7f, stiffness = 260f)),
-                ) { Bubble(m.role, m.text) }
+                ) { ReplyItem(m) }
             }
             if (streaming != null) item { Bubble(target, streaming) }
         }
@@ -902,6 +902,74 @@ private fun ChatPage(
                     .size(48.dp)
                     .semantics { contentDescription = A11yState.LABEL_SEND },
             ) { Text("➤", modifier = Modifier.clearAndSetSemantics { }) }
+        }
+    }
+}
+
+@Composable
+private fun ReplyItem(m: Msg) {
+    val mine = m.role == "you"
+    val hasThink = !mine && ThinkingState.hasThinking(m.think)
+    Column(
+        Modifier.fillMaxWidth(),
+        horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+    ) {
+        // Folded card above her reply (issue #16): only when the reply
+        // carries real thinking text. Folded at first, one tap opens or folds.
+        if (hasThink) ThinkingCard(m.think)
+        Bubble(m.role, m.text)
+        // No thinking text = no card, and one plain line says so.
+        if (!mine && !hasThink) {
+            Text(
+                ThinkingState.noThinkLine(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                modifier = Modifier.padding(start = 8.dp, top = 2.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ThinkingCard(rawThink: String) {
+    val think = ThinkingState.clean(rawThink)
+    var folded by remember(think) { mutableStateOf(ThinkingState.startsFolded()) }
+    Card(
+        onClick = { folded = ThinkingState.toggle(folded) },
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        modifier = Modifier
+            .widthIn(max = 560.dp)
+            .heightIn(min = ThinkingState.MIN_CARD_TOUCH_DP.dp)
+            .semantics { contentDescription = ThinkingState.spokenLabel(folded) },
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(
+                Modifier.heightIn(min = 32.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    if (folded) "\u25B8" else "\u25BE",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.clearAndSetSemantics { },
+                )
+                Text(
+                    ThinkingState.CARD_TITLE,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            // Read-only plain text, in sp so it follows the phone font scale.
+            if (!folded) {
+                Text(
+                    think,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
         }
     }
 }

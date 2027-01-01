@@ -15,6 +15,7 @@ javac -source 17 -target 17 -d build/test-classes \
   app/src/org/openfiddles/qumi/ShareState.java \
   app/src/org/openfiddles/qumi/DiarySearchState.java \
   app/src/org/openfiddles/qumi/ChatResumeState.java \
+  app/src/org/openfiddles/qumi/ThinkingState.java \
   test/org/openfiddles/qumi/FirstRunStateTest.java \
   test/org/openfiddles/qumi/CrashStateTest.java \
   test/org/openfiddles/qumi/OfflineStateTest.java \
@@ -22,7 +23,8 @@ javac -source 17 -target 17 -d build/test-classes \
   test/org/openfiddles/qumi/A11yStateTest.java \
   test/org/openfiddles/qumi/ShareStateTest.java \
   test/org/openfiddles/qumi/DiarySearchStateTest.java \
-  test/org/openfiddles/qumi/ChatResumeStateTest.java
+  test/org/openfiddles/qumi/ChatResumeStateTest.java \
+  test/org/openfiddles/qumi/ThinkingStateTest.java
 java -cp build/test-classes org.openfiddles.qumi.FirstRunStateTest
 java -cp build/test-classes org.openfiddles.qumi.CrashStateTest
 java -cp build/test-classes org.openfiddles.qumi.OfflineStateTest
@@ -31,3 +33,4 @@ java -cp build/test-classes org.openfiddles.qumi.A11yStateTest
 java -cp build/test-classes org.openfiddles.qumi.ShareStateTest
 java -cp build/test-classes org.openfiddles.qumi.DiarySearchStateTest
 java -cp build/test-classes org.openfiddles.qumi.ChatResumeStateTest
+java -cp build/test-classes org.openfiddles.qumi.ThinkingStateTest

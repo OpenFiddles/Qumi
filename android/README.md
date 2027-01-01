@@ -3,6 +3,39 @@
 Qumi as a real Android app for Alyshia's TCL. She lives on the phone:
 no cloud, no account.
 
+## Folded "Qumi's thinking" card above her reply (issue #16, v0.9.4, versionCode 20)
+
+- **Folded card above each reply that carries thinking text.** The
+  card is titled `Qumi's thinking`, starts folded, and one tap opens or
+  folds it. The thinking text is shown as plain read-only text in `sp`,
+  so it follows the phone font scale.
+- **Real thinking only.** The reply path reads the `think` field that
+  `qq` `/api/say` returns and the `{"type":"think"}` lines from
+  `/api/say/stream` (`QumiApi.SayResult.think`). `ThinkingState.clean`
+  removes only the `<|think_s>` and `<|think_e>` markers and keeps her
+  real thinking words exactly. No thinking is invented.
+- **No thinking text = no card.** A reply without thinking text shows
+  no card and one small plain line says `No thinking text for this
+  reply.` User bubbles and old saved chat messages carry no thinking
+  text, so they show no card.
+- **TalkBack (issue #12):** the card has a plain spoken label that says
+  a tap opens or folds it (`Qumi's thinking, folded. Tap to open it.` /
+  `Qumi's thinking, open. Tap to fold it.`, added to `A11yState`), and
+  the whole card is a touch target of at least 48dp by 48dp.
+- **Kept:** the offline banner from issue #10 and the resume save,
+  restore, long-draft rule and Clear draft action from issue #15 are
+  unchanged. No new permission.
+- `android/app/src/org/openfiddles/qumi/ThinkingState.java` holds the
+  pure-Java state and `android/test/org/openfiddles/qumi/ThinkingStateTest.java`
+  the desktop test (marker strip, no-thinking plain line, folded
+  start, toggle, spoken labels, 48dp target). `test-state.sh` and CI
+  run it.
+- Phone-untested (TCL K33): the card on the real screen with a real
+  qq reply, tap to open and fold, TalkBack reading of the label and
+  the thinking text, and large font scale. Proven: desktop
+  `ThinkingStateTest` and the other state tests, the shared Java +
+  Compose Kotlin compile, and the CI APK build.
+
 ## Keep chat and draft when Android closes the app (issue #15, v0.9.3, versionCode 19)
 
 - **Saved chat screen state:** the text in the message box and the last
