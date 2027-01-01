@@ -1127,6 +1127,9 @@ mod tests {
             }
         }
         chmod_all(&store.dir, 0o600);
+        // The root folder itself still needs owner execute to create the
+        // loose test file; chmod_all above only tightened child folders.
+        std::fs::set_permissions(&store.dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert!(loose_permission_paths(&store.dir).is_empty());
         let brain_file = store.dir.join("loose-note.txt");
         std::fs::write(&brain_file, "secret-ish").unwrap();
