@@ -2,8 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     package="org.openfiddles.qumi"
-    android:versionCode="16"
-    android:versionName="0.9.0">
+    android:versionCode="17"
+    android:versionName="0.9.1">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Each permission is optional, explained in-app with plain-words
@@ -102,6 +102,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:enableOnBackInvokedCallback="true"
             android:windowSoftInputMode="adjustResize"
             android:supportsPictureInPicture="true"
@@ -115,6 +116,14 @@
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- Share text from any app (issue #13): appears in Android's
+                 share sheet for text/plain only. The text lands in the
+                 message box; Qumi never sends it by herself. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
         <activity android:name=".SettingsActivity" android:exported="false"

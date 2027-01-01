@@ -3,6 +3,36 @@
 Qumi as a real Android app for Alyshia's TCL. She lives on the phone:
 no cloud, no account.
 
+## Share text into Qumi (issue #13, v0.9.1, versionCode 17)
+
+- **Share sheet:** `.MainActivity` has an `ACTION_SEND` filter for
+  `text/plain` only (exported, `singleTop`). Qumi appears in Android's
+  share sheet when text is selected in another app. Images, files,
+  HTML and multi-item shares are ignored.
+- **Text lands in the message box:** the shared text is put in the chat
+  input and the Chat screen opens. Nothing is sent by Qumi, nothing is
+  posted, and no network call runs because of the share. The person
+  still taps send. Normal text is kept exactly: nothing stripped and
+  nothing added. An empty share opens the normal chat with an empty
+  box.
+- **Long text:** text over `ShareState.MAX_CHARS` (20,000 characters)
+  is cut to the first 20,000, and the status line says plainly that the
+  text was too long and the rest was not added. The line is announced
+  by the existing polite live region.
+- **Cold and warm start:** `onCreate` handles a cold start, `onNewIntent`
+  handles a share while Qumi is already open (it replaces the draft and
+  opens Chat). A share that arrives before the first-run guide ends is
+  kept in app preferences and applied when the guide finishes.
+- `android/app/src/org/openfiddles/qumi/ShareState.java` holds the pure
+  logic and `android/test/org/openfiddles/qumi/ShareStateTest.java` the
+  desktop test (exact text, empty share, 20,000 limit and plain note,
+  text/plain only, choose-to-send status line). `test-state.sh` and CI
+  run it.
+- Phone-untested (TCL K33): Android share sheet entry, cold and warm
+  share on the real phone, very large real shares, and TalkBack reading
+  of the share line. Proven: desktop `ShareStateTest`, the shared Java +
+  Compose Kotlin compile, and CI APK build.
+
 ## Shipped APK: Compose Material 3 (0.9.0, versionCode 16)
 
 - **The shipped APK is the Compose Material 3 app in `compose/`.**

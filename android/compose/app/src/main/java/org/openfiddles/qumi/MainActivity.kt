@@ -90,15 +90,49 @@ import kotlin.random.Random
  * ChatStore with the Java fallback build; same package and brain.
  */
 class MainActivity : ComponentActivity() {
+    /** One shared text waiting to land in the message box (issue #13). */
+    val incomingShare = mutableStateOf<ShareState.Result?>(null)
+
+    /** Null when this is not a supported text/plain share. Never sends. */
+    private fun shareFromIntent(intent: Intent?): ShareState.Result? {
+        if (intent == null || intent.action != Intent.ACTION_SEND) return null
+        val r = ShareState.fromShare(intent.type,
+            intent.getCharSequenceExtra(Intent.EXTRA_TEXT))
+        return if (r.accepted) r else null
+    }
+
+    private fun savePendingShare(r: ShareState.Result) {
+        QumiService.prefs(this).edit()
+            .putString("share_pending_text", r.text)
+            .putBoolean("share_pending_trimmed", r.trimmed)
+            .putString("share_pending_note", r.note)
+            .apply()
+    }
+
+    private fun takePendingShare(): ShareState.Result? {
+        val p = QumiService.prefs(this)
+        if (!p.contains("share_pending_text")) return null
+        val text = p.getString("share_pending_text", "") ?: ""
+        val trimmed = p.getBoolean("share_pending_trimmed", false)
+        val note = p.getString("share_pending_note", "") ?: ""
+        p.edit().remove("share_pending_text").remove("share_pending_trimmed")
+            .remove("share_pending_note").apply()
+        return ShareState.Result(true, text, trimmed, note)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val share = shareFromIntent(intent)
         // Fresh install: the first-run guide opens before the main screen.
-        // FirstRunActivity also checks the marker and opens Main when done.
+        // A share that arrives before the guide is kept for when it ends.
         if (FirstRunState.needsGuide(FirstRunPrefs(this))) {
+            if (share != null) savePendingShare(share)
             startActivity(Intent(this, FirstRunActivity::class.java))
             finish()
             return
         }
+        if (share != null) incomingShare.value = share
+        else takePendingShare()?.let { incomingShare.value = it }
         try {
             val svc = Intent(this, QumiService::class.java)
             if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(svc)
@@ -106,6 +140,14 @@ class MainActivity : ComponentActivity() {
         } catch (ignored: Exception) {}
         QumiService.writeDeviceStats(this)
         setContent { QumiApp(this) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // Warm app: a second share replaces the draft and opens Chat.
+        val r = shareFromIntent(intent) ?: return
+        incomingShare.value = r
     }
 
     @Deprecated("startActivityForResult for MediaProjection consent")
@@ -179,6 +221,19 @@ fun QumiApp(activity: MainActivity) {
     var recentTick by remember { mutableStateOf(0) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+
+    // Shared text from another app (issue #13): it only lands in the
+    // message box and opens Chat. Qumi never sends it by herself and
+    // makes no network call because of it.
+    val incoming = activity.incomingShare.value
+    LaunchedEffect(incoming) {
+        val share = incoming ?: return@LaunchedEffect
+        page = "chat"
+        input = share.text
+        val line = ShareState.statusLine(share)
+        if (line.isNotEmpty()) status = line
+        activity.incomingShare.value = null
+    }
 
     // Voice input: Android's own speech recognizer (asks for RECORD_AUDIO
     // first; denial = voice stays off, typing still works).
