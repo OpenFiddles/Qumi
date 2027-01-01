@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package org.openfiddles.qumi
 
 import android.content.ClipData
@@ -8,17 +10,23 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -33,8 +41,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Compose Settings (Material 3). Mirrors SettingsExtra (Java):
@@ -65,18 +78,25 @@ fun SettingsPage(activity: MainActivity, onAppearance: (String, String) -> Unit)
 
         Section("Appearance")
         Text(Appearance.describe(context))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("system", "light", "dark").forEach { m ->
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf("system" to "System", "light" to "Light", "dark" to "Dark").forEach { (m, label) ->
                 FilterChip(
                     selected = Appearance.mode(context) == m,
                     onClick = {
                         prefs.edit().putString("appearance_mode", m).apply()
                         onAppearance(m, Appearance.accentName(context)); refresh()
                     },
-                    label = { Text(m) })
+                    label = { Text(label) },
+                    modifier = Modifier.heightIn(min = 48.dp))
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             listOf("dynamic" to "Material You", "ember" to "Ember",
                    "sky" to "Sky", "grape" to "Grape", "mint" to "Mint").forEach { (a, label) ->
                 FilterChip(
@@ -85,12 +105,25 @@ fun SettingsPage(activity: MainActivity, onAppearance: (String, String) -> Unit)
                         prefs.edit().putString("appearance_accent", a).apply()
                         onAppearance(Appearance.mode(context), a); refresh()
                     },
-                    label = { Text(label) })
+                    label = { Text(label) },
+                    modifier = Modifier.heightIn(min = 48.dp))
             }
         }
         if (!Appearance.dynamicAvailable())
             Text("Material You dynamic color needs Android 12+; Ember palette is used instead.")
+        OutlinedButton(
+            onClick = {
+                val i = Intent(context, FirstRunActivity::class.java)
+                i.putExtra(FirstRunActivity.EXTRA_RESTART, true)
+                context.startActivity(i)
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .semantics { contentDescription = "Restart the setup guide" },
+        ) { Text("Restart the setup guide") }
 
+        UpdateSection(activity)
         DoctorSection(activity)
         AssistantSection(activity, ::refresh)
         TrainSection(context)
@@ -100,7 +133,8 @@ fun SettingsPage(activity: MainActivity, onAppearance: (String, String) -> Unit)
         PermissionsSection(activity, ::refresh)
         HiddenAdbSection(context, ::refresh)
 
-        Section("Models")
+        ModelDownloadSection(activity)
+        Section("Models (sideload from the phone)")
         ModelsSection(activity)
 
         Section("Everything else")
@@ -109,7 +143,7 @@ fun SettingsPage(activity: MainActivity, onAppearance: (String, String) -> Unit)
         Button(onClick = {
             context.startActivity(Intent(context, SettingsActivity::class.java))
         }) { Text("Open full Settings") }
-        Text("Qumi 1.0.0 RC · native Material 3 · no WebView in the main UI")
+        Text("Qumi 0.9.0 · native Material 3 · no WebView in the main UI")
     }
 }
 
@@ -248,13 +282,17 @@ private fun CpuToolsSection(context: Context, refresh: () -> Unit) {
     Text("This phone reports $cores CPU cores. Qumi uses " +
         (if (chosen == 0) "all of them" else "$chosen of them") +
         ". Applies next server start (QQ_CPU_CORES).")
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         listOf(0, 1, 2, 4, 8).filter { it <= cores }.forEach { n ->
             FilterChip(selected = chosen == n, onClick = {
                 prefs.edit().putInt("cpu_cores", n)
                     .putBoolean("server_restart_requested", true).apply()
                 refresh()
-            }, label = { Text(if (n == 0) "all" else "$n") })
+            }, label = { Text(if (n == 0) "all" else "$n") },
+                modifier = Modifier.heightIn(min = 48.dp))
         }
     }
     val termux = remember {
@@ -294,9 +332,12 @@ private fun PermissionsSection(activity: MainActivity, refresh: () -> Unit) {
     PermissionCatalog.specs().forEach { s ->
         val granted = PermissionCatalog.granted(context, s)
         val locked = PermissionCatalog.ignoreLocked(context, s.id)
-        Button(onClick = {
-            if (locked) requestPermission(activity, s) else warnSpec = s
-        }) {
+        Button(
+            onClick = { if (locked) requestPermission(activity, s) else warnSpec = s },
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+        ) {
             Text("${s.label}: ${if (granted) "ON (Android granted)" else "off"}" +
                 (if (s.ageGatedTeenPlus) " · teen+" else "") +
                 (if (locked) " · warnings ignored (locked)" else ""))
@@ -385,15 +426,20 @@ private fun HiddenAdbSection(context: Context, refresh: () -> Unit) {
     var taps by remember { mutableStateOf(0) }
     val revealed = prefs.getBoolean("adb_section_revealed", false) || taps >= 7
     Section("About this build")
-    Button(onClick = {
-        taps++
-        if (taps >= 7) {
-            prefs.edit().putBoolean("adb_section_revealed", true).apply()
-            Toast.makeText(context, "Developer pairing section unlocked below",
-                Toast.LENGTH_SHORT).show()
-        }
-        refresh()
-    }) { Text("Qumi 1.0.0 RC · native Material 3 · tap 7 times for developer pairing") }
+    Button(
+        onClick = {
+            taps++
+            if (taps >= 7) {
+                prefs.edit().putBoolean("adb_section_revealed", true).apply()
+                Toast.makeText(context, "Developer pairing section unlocked below",
+                    Toast.LENGTH_SHORT).show()
+            }
+            refresh()
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp),
+    ) { Text("Qumi 0.9.0 · native Material 3 · tap 7 times for developer pairing") }
     if (!revealed) return
     Section("Developer pairing (ADB / Shizuku) — hidden on purpose")
     Text(DeepMenu.statusText(context))
@@ -741,5 +787,378 @@ private fun EnvDashboardSection(context: Context, refresh: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = { dialog = null }) { Text("OK") }
             })
+    }
+}
+
+/**
+ * Update card (issue #7): real GitHub check through her local qq
+ * server, real APK download with progress, real hand-off to Android's
+ * own install screen. Offline skips plainly and never fakes a result.
+ */
+@Composable
+private fun UpdateSection(activity: MainActivity) {
+    val context = LocalContext.current
+    var status by remember { mutableStateOf<UpdateChecker.Status?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    var downloading by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf(0f) }
+    var progressLine by remember { mutableStateOf("") }
+    var spokenLine by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf<UpdateChecker.DownloadResult?>(null) }
+
+    Section("Update")
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
+    ) {
+        Column(
+            Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("Installed build: ${UpdateChecker.installedVersion(context)}",
+                style = MaterialTheme.typography.bodyMedium)
+            if (message.isNotEmpty()) {
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            if (spokenLine.isNotEmpty()) {
+                Text(
+                    spokenLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            if (progressLine.isNotEmpty()) {
+                Text(progressLine, style = MaterialTheme.typography.bodySmall)
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Button(
+                onClick = {
+                    checking = true
+                    message = "Checking GitHub for a newer Qumi…"
+                    result = null
+                    Thread {
+                        val st = UpdateChecker.check(context)
+                        activity.runOnUiThread {
+                            checking = false
+                            status = st
+                            message = st.line
+                        }
+                    }.start()
+                },
+                enabled = !checking && !downloading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .semantics { contentDescription = A11yState.LABEL_CHECK_UPDATE },
+            ) { Text(if (checking) "Checking…" else "Check for updates") }
+
+            val st = status
+            val done = result
+            if (done != null && done.ok && done.file != null) {
+                Button(
+                    onClick = {
+                        val file = done.file ?: return@Button
+                        if (!UpdateChecker.canInstall(context)) {
+                            UpdateChecker.openInstallPermissionSettings(context)
+                            Toast.makeText(context,
+                                "Allow installs from Qumi, then come back and tap Install again.",
+                                Toast.LENGTH_LONG).show()
+                        } else {
+                            try {
+                                context.startActivity(UpdateChecker.installIntent(context, file))
+                            } catch (e: Exception) {
+                                Toast.makeText(context,
+                                    "Android's install screen is unavailable: ${e.message}",
+                                    Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = A11yState.LABEL_INSTALL_UPDATE },
+                ) { Text("Install update") }
+            } else if (st != null && st.newer()) {
+                Button(
+                    onClick = {
+                        if (downloading) return@Button
+                        downloading = true
+                        progress = 0f
+                        spokenLine = ""
+                        progressLine = "Starting the update download…"
+                        val snap = st
+                        Thread {
+                            var lastPct = -1
+                            val res = UpdateChecker.downloadApk(context, snap) { d, t ->
+                                activity.runOnUiThread {
+                                    if (t > 0) progress = (d.toFloat() / t).coerceIn(0f, 1f)
+                                    val pct = if (t > 0) (d * 100 / t).toInt().coerceAtMost(100) else -1
+                                    progressLine = if (t > 0)
+                                        "Downloading update: $pct% ($d / $t bytes)"
+                                    else "Downloading update: $d bytes"
+                                    if (pct >= 0 && A11yState.shouldSpeakProgress(
+                                            lastPct, pct, d >= t && t > 0)) {
+                                        lastPct = pct
+                                        spokenLine = A11yState.updateProgressAnnouncement(d, t)
+                                    }
+                                }
+                            }
+                            activity.runOnUiThread {
+                                downloading = false
+                                progressLine = ""
+                                spokenLine = ""
+                                result = res
+                                message = res.line
+                            }
+                        }.start()
+                    },
+                    enabled = !downloading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = A11yState.LABEL_DOWNLOAD_UPDATE },
+                ) { Text(if (downloading) "Downloading…" else "Download update") }
+            }
+        }
+    }
+}
+
+/**
+ * Model download card (issue #11, Material 3): real list from her qq
+ * server, free-space check first, one real download on tap, progress
+ * and cancel, checksum check when published. Never touches her brain
+ * data or diary.
+ */
+@Composable
+private fun ModelDownloadSection(activity: MainActivity) {
+    val context = LocalContext.current
+    var free by remember { mutableStateOf(ModelManager.freeBytes(context)) }
+    var local by remember { mutableStateOf(ModelManager.installed(context)) }
+    var statusLine by remember { mutableStateOf("") }
+    var catalog by remember { mutableStateOf<ModelManager.Catalog?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    var downloading by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf(0f) }
+    var progressLine by remember { mutableStateOf("") }
+    var spokenLine by remember { mutableStateOf("") }
+    var cancelFlag by remember { mutableStateOf<AtomicBoolean?>(null) }
+    var confirmReplace by remember { mutableStateOf<ModelManager.Entry?>(null) }
+
+    fun startDownload(entry: ModelManager.Entry, allowReplace: Boolean) {
+        if (downloading) return
+        if (!ConnectivityWatcher.isOnline(context)) {
+            statusLine = ModelState.NO_NETWORK_LINE
+            return
+        }
+        val freeNow = ModelManager.freeBytes(context)
+        val chk = ModelState.check(true, entry.sizeKnown, entry.size, freeNow)
+        if (chk.status != "ok") {
+            statusLine = chk.line
+            free = freeNow
+            return
+        }
+        downloading = true
+        spokenLine = ""
+        progress = 0f
+        progressLine = ModelState.progressLine(entry.name, 0, entry.size, entry.size > 0)
+        val flag = AtomicBoolean(false)
+        cancelFlag = flag
+        Thread {
+            var lastPct = -1
+            val res = ModelManager.download(context, entry, allowReplace,
+                ModelManager.Progress { done, total, totalKnown ->
+                    activity.runOnUiThread {
+                        if (totalKnown && total > 0) {
+                            progress = (done.toFloat() / total).coerceIn(0f, 1f)
+                        }
+                        progressLine = ModelState.progressLine(entry.name, done, total, totalKnown)
+                        val pct = if (totalKnown && total > 0)
+                            (done * 100 / total).toInt().coerceAtMost(100) else -1
+                        val finished = totalKnown && total > 0 && done >= total
+                        if (pct >= 0 && A11yState.shouldSpeakProgress(lastPct, pct, finished)) {
+                            lastPct = pct
+                            spokenLine = A11yState.progressAnnouncement(done, total, totalKnown)
+                        }
+                    }
+                }, flag)
+            activity.runOnUiThread {
+                downloading = false
+                cancelFlag = null
+                progressLine = ""
+                spokenLine = ""
+                statusLine = res.line
+                local = ModelManager.installed(context)
+                free = ModelManager.freeBytes(context)
+            }
+        }.start()
+    }
+
+    Section("Model")
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
+    ) {
+        Column(
+            Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("Model files Qumi can use. A model goes in the folder Qumi " +
+                "already uses for her brain (qq.agent/models). Her .neurons data " +
+                "and diary are never touched. Nothing downloads on its own: you " +
+                "tap once to say yes.")
+            Text(ModelState.freeSpaceLine(free), style = MaterialTheme.typography.bodyMedium)
+            if (local.isEmpty()) {
+                Text("No model is on the phone yet.", style = MaterialTheme.typography.bodyMedium)
+            } else {
+                local.forEach { m ->
+                    Text("On the phone: " + ModelState.itemLine(m.name, m.sizeKnown, m.size, true),
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            if (statusLine.isNotEmpty()) {
+                Text(
+                    statusLine,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            Button(
+                onClick = {
+                    if (downloading || loading) return@Button
+                    if (!ConnectivityWatcher.isOnline(context)) {
+                        statusLine = ModelState.NO_NETWORK_LINE
+                        return@Button
+                    }
+                    loading = true
+                    statusLine = "Checking for published model files…"
+                    Thread {
+                        val cat = try {
+                            ModelManager.fetchCatalog(context, ModelManager.installed(context))
+                        } catch (e: Exception) {
+                            ModelManager.Catalog().apply {
+                                status = "failed"
+                                line = "Could not read the model list: ${e.message}"
+                            }
+                        }
+                        activity.runOnUiThread {
+                            loading = false
+                            catalog = cat
+                            statusLine = cat.line.ifEmpty { ModelState.NO_MODEL_LINE }
+                            local = ModelManager.installed(context)
+                            free = ModelManager.freeBytes(context)
+                        }
+                    }.start()
+                },
+                enabled = !downloading && !loading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .semantics { contentDescription = A11yState.LABEL_SHOW_MODELS },
+            ) { Text(if (loading) "Checking…" else "Show model files Qumi can use") }
+
+            val cat = catalog
+            if (cat != null) {
+                cat.entries.forEach { e ->
+                    val onPhone = ModelManager.findExisting(local, e.name) != null
+                    Text(ModelState.itemLine(e.name, e.sizeKnown, e.size, onPhone),
+                        style = MaterialTheme.typography.bodyMedium)
+                    val chk = ModelState.check(
+                        ConnectivityWatcher.isOnline(context), e.sizeKnown, e.size, free)
+                    if (chk.status != "ok") {
+                        Text(chk.line, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Text(ModelState.fitLine(e.sizeKnown, e.size, free),
+                            style = MaterialTheme.typography.bodySmall)
+                        if (!downloading) {
+                            Button(
+                                onClick = {
+                                    if (onPhone) confirmReplace = e
+                                    else startDownload(e, false)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .semantics {
+                                        contentDescription = if (onPhone)
+                                            A11yState.LABEL_MODEL_REPLACE
+                                        else A11yState.LABEL_MODEL_DOWNLOAD
+                                    },
+                            ) {
+                                Text((if (onPhone) "Replace " else "Download ") +
+                                    e.name + " (" + ModelState.formatBytes(e.size) + ")")
+                            }
+                        }
+                    }
+                }
+            }
+            if (downloading) {
+                if (spokenLine.isNotEmpty()) {
+                    Text(
+                        spokenLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
+                if (progressLine.isNotEmpty()) {
+                    Text(progressLine, style = MaterialTheme.typography.bodySmall)
+                }
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedButton(
+                    onClick = {
+                        cancelFlag?.set(true)
+                        progressLine = "Cancelling…"
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = A11yState.LABEL_CANCEL_MODEL_DOWNLOAD },
+                ) { Text("Cancel download") }
+            }
+        }
+    }
+
+    confirmReplace?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { confirmReplace = null },
+            title = { Text("Replace this model?") },
+            text = { Text("A model with this name is already on the phone. " +
+                "The old file is deleted only after the new copy arrives and " +
+                "passes its check.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReplace = null
+                    startDownload(entry, true)
+                }) { Text("Yes, replace it") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReplace = null }) { Text("Cancel") }
+            },
+        )
     }
 }

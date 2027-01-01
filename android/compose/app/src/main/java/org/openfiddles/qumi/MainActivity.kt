@@ -1,9 +1,13 @@
 package org.openfiddles.qumi
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.rememberScrollState
@@ -18,7 +22,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -30,6 +38,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -59,10 +68,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 import kotlin.random.Random
 
 /**
@@ -76,6 +92,13 @@ import kotlin.random.Random
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Fresh install: the first-run guide opens before the main screen.
+        // FirstRunActivity also checks the marker and opens Main when done.
+        if (FirstRunState.needsGuide(FirstRunPrefs(this))) {
+            startActivity(Intent(this, FirstRunActivity::class.java))
+            finish()
+            return
+        }
         try {
             val svc = Intent(this, QumiService::class.java)
             if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(svc)
@@ -121,6 +144,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        QumiCrashHandler.setScreen("Chat")
         if (QumiService.prefs(this).getBoolean("server_restart_requested", false)) {
             QumiService.prefs(this).edit()
                 .putBoolean("server_restart_requested", false).apply()
@@ -156,6 +180,144 @@ fun QumiApp(activity: MainActivity) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
+    // Voice input: Android's own speech recognizer (asks for RECORD_AUDIO
+    // first; denial = voice stays off, typing still works).
+    val micLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val heard = result.data?.getStringArrayListExtra(
+                android.speech.RecognizerIntent.EXTRA_RESULTS)
+            if (!heard.isNullOrEmpty()) input = heard[0]
+        }
+    }
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            try {
+                micLauncher.launch(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
+            } catch (e: Exception) {
+                status = "Speech input is not available on this phone."
+            }
+        } else {
+            status = "Microphone permission is off, so voice input stays off."
+        }
+    }
+    fun startMic() {
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            status = "Android will ask for the microphone."
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        try {
+            micLauncher.launch(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
+        } catch (e: Exception) {
+            status = "Speech input is not available on this phone."
+        }
+    }
+
+    // Upload a text file: real training through qq /api/train in slices,
+    // the same endpoint as the Java app. Nothing is sent anywhere else.
+    val uploadLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        status = "Training from the picked file…"
+        Thread {
+            try {
+                val text = context.contentResolver.openInputStream(uri)
+                    ?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
+                if (text.isBlank()) {
+                    activity.runOnUiThread {
+                        status = "That file is empty, so nothing was learned."
+                    }
+                    return@Thread
+                }
+                var at = 0
+                var chunks = 0L
+                while (at < text.length) {
+                    var end = minOf(at + 64 * 1024, text.length)
+                    if (end < text.length) {
+                        val nl = text.lastIndexOf('\n', end)
+                        val dot = text.lastIndexOf(". ", end)
+                        val cut = maxOf(nl, dot)
+                        if (cut > at) end = cut + 1
+                    }
+                    val part = text.substring(at, end)
+                    at = end
+                    if (part.isNotBlank()) {
+                        val r = QumiApi.postText(context, "/api/train?epochs=1", part)
+                        chunks += r.optLong("chunks_learned")
+                    }
+                    val frac = at * 100 / text.length
+                    activity.runOnUiThread { status = "Training from the file… $frac%" }
+                }
+                activity.runOnUiThread {
+                    status = "Training done. She learned $chunks chunks from the file."
+                }
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    status = "Training from the file failed: ${e.message}"
+                }
+            }
+        }.start()
+    }
+
+    // Export / import .neurons through Android's own file picker.
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        status = "Saving her brain backup…"
+        Thread {
+            try {
+                val tmp = File(context.cacheDir, "export.neurons")
+                val out = QumiService.runQq(context, "export", tmp.absolutePath)
+                context.contentResolver.openOutputStream(uri)?.use { os ->
+                    tmp.inputStream().use { it.copyTo(os) }
+                } ?: throw Exception("could not open the chosen file")
+                tmp.delete()
+                activity.runOnUiThread {
+                    status = "Backup saved. " + out.trim()
+                }
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    status = "Backup could not be saved: ${e.message}"
+                }
+            }
+        }.start()
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        status = "Importing the backup…"
+        Thread {
+            try {
+                val tmp = File(context.cacheDir, "import.neurons")
+                context.contentResolver.openInputStream(uri)?.use { ins ->
+                    tmp.outputStream().use { os -> ins.copyTo(os) }
+                } ?: throw Exception("could not open the chosen file")
+                val out = QumiService.runQq(context, "import", tmp.absolutePath, "--force")
+                tmp.delete()
+                activity.runOnUiThread {
+                    status = "Imported. " + out.trim() + " Restarting her server…"
+                }
+                QumiServer.restart(context, null)
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    status = "Import failed: ${e.message}"
+                }
+            }
+        }.start()
+    }
+
     fun loadSession(s: ChatStore.Session) {
         session = s; target = s.target; store.select(s.id)
         messages.clear(); messages.addAll(s.messages.map { Msg(it.role, it.text) })
@@ -188,11 +350,12 @@ fun QumiApp(activity: MainActivity) {
                     QumiLogo(size = 140.dp)
                     Text("Qumi", style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold)
-                    Text("1.0.0 RC", style = MaterialTheme.typography.bodyMedium)
+                    Text("0.9.0", style = MaterialTheme.typography.bodyMedium)
                 }
             }
             return@QumiTheme
         }
+        Box(Modifier.fillMaxSize()) {
         ModalNavigationDrawer(
             drawerState = drawerState,
             drawerContent = {
@@ -244,6 +407,26 @@ fun QumiApp(activity: MainActivity) {
                         selected = page == "models",
                         onClick = { scope.launch { drawerState.close() }; page = "models" },
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+                    Text("Backup", fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 4.dp))
+                    NavigationDrawerItem(
+                        label = { Text("Export .neurons") }, selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            exportLauncher.launch("qumi-export.neurons")
+                        },
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 2.dp)
+                            .semantics { contentDescription = A11yState.LABEL_EXPORT })
+                    NavigationDrawerItem(
+                        label = { Text("Import .neurons") }, selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            importLauncher.launch(arrayOf("*/*"))
+                        },
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 2.dp)
+                            .semantics { contentDescription = A11yState.LABEL_IMPORT })
                     Text("LAN dashboard:\n${QumiServer.lanDashboardUrl(context)}\nTrusted network only.",
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(16.dp))
@@ -255,36 +438,65 @@ fun QumiApp(activity: MainActivity) {
                 Row(Modifier.fillMaxSize()) {
                     if (wide) {
                         NavigationRail {
-                            listOf("chat" to "💬", "live" to "💓", "dreams" to "🌙",
-                                   "diary" to "📔", "train" to "🌱",
-                                   "qbits" to "🧩", "models" to "🧠", "settings" to "⚙").forEach { (id, icon) ->
+                            listOf("chat" to "Chat", "live" to "Live", "diary" to "Diary",
+                                   "train" to "Train", "settings" to "Settings").forEach { (id, label) ->
+                                val icon = when (id) {
+                                    "chat" -> "💬"
+                                    "live" -> "💓"
+                                    "diary" -> "📔"
+                                    "train" -> "🌱"
+                                    else -> "⚙"
+                                }
                                 NavigationRailItem(
                                     selected = page == id,
                                     onClick = { page = id },
-                                    icon = { Text(icon) },
-                                    label = { Text(id.replaceFirstChar { it.uppercase() }) })
+                                    icon = { Text(icon,
+                                        modifier = Modifier.clearAndSetSemantics { }) },
+                                    label = { Text(label, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis) },
+                                    modifier = Modifier.semantics {
+                                        contentDescription = A11yState.navLabel(id)
+                                    })
                             }
                         }
                     }
                     Scaffold(
                         modifier = Modifier.weight(1f),
                         topBar = {
-                            // Slim top bar only — no huge header.
+                            // Slim Material 3 top app bar — no huge header.
                             TopAppBar(
                                 title = {
                                     Text((if (target == "qumi") "Qumi" else target) +
                                         if (sleeping) "  🌙 sleeping" else "",
                                         style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold)
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis)
                                 },
                                 navigationIcon = {
-                                    TextButton(onClick = { scope.launch { drawerState.open() } }) {
-                                        Text("☰", style = MaterialTheme.typography.titleLarge)
+                                    IconButton(
+                                        onClick = { scope.launch { drawerState.open() } },
+                                        modifier = Modifier.semantics {
+                                            contentDescription = A11yState.LABEL_MENU
+                                        },
+                                    ) {
+                                        Text("☰", style = MaterialTheme.typography.titleLarge,
+                                            modifier = Modifier.clearAndSetSemantics { })
                                     }
                                 },
                                 actions = {
-                                    TextButton(onClick = { activity.enterPip() }) { Text("PiP") }
-                                    TextButton(onClick = { newChat() }) { Text("＋") }
+                                    TextButton(
+                                        onClick = { activity.enterPip() },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .semantics { contentDescription = A11yState.LABEL_MINI },
+                                    ) { Text("Mini") }
+                                    TextButton(
+                                        onClick = { newChat() },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .semantics { contentDescription = A11yState.LABEL_NEW_CHAT },
+                                    ) { Text("New") }
                                 },
                                 colors = TopAppBarDefaults.topAppBarColors(
                                     containerColor = MaterialTheme.colorScheme.surface),
@@ -293,14 +505,26 @@ fun QumiApp(activity: MainActivity) {
                         bottomBar = {
                             if (!wide) {
                                 NavigationBar {
-                                    listOf("chat" to "💬", "live" to "💓", "dreams" to "🌙",
-                                           "diary" to "📔", "train" to "🌱",
-                                           "settings" to "⚙").forEach { (id, icon) ->
+                                    listOf("chat" to "Chat", "live" to "Live",
+                                           "diary" to "Diary", "train" to "Train",
+                                           "settings" to "Settings").forEach { (id, label) ->
+                                        val icon = when (id) {
+                                            "chat" -> "💬"
+                                            "live" -> "💓"
+                                            "diary" -> "📔"
+                                            "train" -> "🌱"
+                                            else -> "⚙"
+                                        }
                                         NavigationBarItem(
                                             selected = page == id,
                                             onClick = { page = id },
-                                            icon = { Text(icon) },
-                                            label = { Text(id.replaceFirstChar { it.uppercase() }) })
+                                            icon = { Text(icon,
+                                                modifier = Modifier.clearAndSetSemantics { }) },
+                                            label = { Text(label, maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis) },
+                                            modifier = Modifier.semantics {
+                                                contentDescription = A11yState.navLabel(id)
+                                            })
                                     }
                                 }
                             }
@@ -310,9 +534,13 @@ fun QumiApp(activity: MainActivity) {
                                 .background(MaterialTheme.colorScheme.background)) {
                             if (sleeping) StarField(Modifier.fillMaxSize())
                             Column(Modifier.fillMaxSize()) {
+                                OfflineBanner()
                                 Text(status, style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                                        .semantics { liveRegion = LiveRegionMode.Polite })
                                 when (page) {
                                     "live" -> LivePage(activity)
                                     "dreams" -> DreamsPage(activity)
@@ -332,6 +560,11 @@ fun QumiApp(activity: MainActivity) {
                                         target = target,
                                         input = input,
                                         onInput = { input = it },
+                                        onMic = { startMic() },
+                                        onUpload = {
+                                            try { uploadLauncher.launch(arrayOf("text/*", "application/json", "*/*")) }
+                                            catch (e: Exception) { status = "File picker is unavailable." }
+                                        },
                                         onSend = {
                                             val text = input.trim()
                                             if (text.isNotEmpty()) {
@@ -371,6 +604,15 @@ fun QumiApp(activity: MainActivity) {
                     }
                 }
             }
+        }
+        // Crash recovery card sits above everything else when the last
+        // run left a crash note (issue #9).
+        Column(
+            Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 56.dp),
+        ) { CrashRecoveryCard(activity) }
         }
     }
 }
@@ -412,10 +654,12 @@ private fun ChatPage(
     target: String,
     input: String,
     onInput: (String) -> Unit,
+    onMic: () -> Unit,
+    onUpload: () -> Unit,
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.fillMaxSize()) {
+    Column(modifier.fillMaxSize().imePadding()) {
         val listState = rememberLazyListState()
         LaunchedEffect(messages.size, streaming) {
             val total = messages.size + if (streaming != null) 1 else 0
@@ -460,8 +704,14 @@ private fun ChatPage(
         Row(
             Modifier.fillMaxWidth().padding(8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            IconButton(
+                onClick = onUpload,
+                modifier = Modifier
+                    .size(48.dp)
+                    .semantics { contentDescription = A11yState.LABEL_UPLOAD },
+            ) { Text("📎", modifier = Modifier.clearAndSetSemantics { }) }
             OutlinedTextField(
                 value = input,
                 onValueChange = onInput,
@@ -470,7 +720,18 @@ private fun ChatPage(
                 shape = RoundedCornerShape(24.dp),
                 modifier = Modifier.weight(1f),
             )
-            Button(onClick = onSend, shape = RoundedCornerShape(24.dp)) { Text("Send") }
+            IconButton(
+                onClick = onMic,
+                modifier = Modifier
+                    .size(48.dp)
+                    .semantics { contentDescription = A11yState.LABEL_MIC },
+            ) { Text("🎤", modifier = Modifier.clearAndSetSemantics { }) }
+            IconButton(
+                onClick = onSend,
+                modifier = Modifier
+                    .size(48.dp)
+                    .semantics { contentDescription = A11yState.LABEL_SEND },
+            ) { Text("➤", modifier = Modifier.clearAndSetSemantics { }) }
         }
     }
 }
@@ -485,7 +746,11 @@ private fun Bubble(role: String, text: String) {
             colors = CardDefaults.cardColors(
                 containerColor = if (mine) MaterialTheme.colorScheme.primary
                                  else MaterialTheme.colorScheme.surface),
-            modifier = Modifier.widthIn(max = 560.dp),
+            modifier = Modifier
+                .widthIn(max = 560.dp)
+                .clearAndSetSemantics {
+                    contentDescription = (if (mine) "You said: " else "${role} said: ") + text
+                },
         ) {
             Text(text,
                 color = if (mine) MaterialTheme.colorScheme.onPrimary

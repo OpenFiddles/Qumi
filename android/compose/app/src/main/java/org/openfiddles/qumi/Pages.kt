@@ -228,12 +228,13 @@ fun TrainPage(activity: MainActivity) {
                 placeholder = { Text("The sky is blue. Cats sleep warm…") },
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(epochs, { epochs = it.filter { c -> c.isDigit() } },
                     label = { Text("Epochs 1-20") }, shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.width(130.dp))
+                    modifier = Modifier.fillMaxWidth())
                 Button(enabled = !running && text.isNotBlank(),
                     shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     onClick = {
                         val e = (epochs.toIntOrNull() ?: 1).coerceIn(1, 20)
                         val body = text; running = true; status = "Training…"
@@ -250,7 +251,8 @@ fun TrainPage(activity: MainActivity) {
                             }
                         }.start()
                     }) { Text(if (running) "Training…" else "Teach her") }
-                if (running) OutlinedButton(shape = RoundedCornerShape(20.dp), onClick = {
+                if (running) OutlinedButton(shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth(), onClick = {
                     Thread {
                         try { QumiApi.postText(context, "/api/train/cancel", "") } catch (ignored: Exception) {}
                         activity.runOnUiThread { status = "Cancelling… she stops cleanly and says why" }
@@ -338,8 +340,9 @@ private fun DatasetImportCard(activity: MainActivity) {
             }
             Text("Preview = first 8 lines. Sensitive files: check before teaching — " +
                 "what she learns stays in her brain.", style = MaterialTheme.typography.bodySmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(enabled = !importing, shape = RoundedCornerShape(20.dp), onClick = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(enabled = !importing, shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth(), onClick = {
                     importing = true; cancel = false; progress = 0f
                     val full = body; val pairs = usePairs
                     Thread {
@@ -374,8 +377,10 @@ private fun DatasetImportCard(activity: MainActivity) {
                     }.start()
                 }) { Text(if (importing) "Importing…" else "Teach her this dataset") }
                 if (importing) OutlinedButton(shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     onClick = { cancel = true }) { Text("Cancel import") }
                 if (!importing) OutlinedButton(shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     onClick = { body = ""; name = ""; note = "Preview cleared, nothing imported." }) {
                     Text("Clear preview")
                 }

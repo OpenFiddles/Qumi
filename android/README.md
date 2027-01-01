@@ -3,6 +3,59 @@
 Qumi as a real Android app for Alyshia's TCL. She lives on the phone:
 no cloud, no account.
 
+## Shipped APK: Compose Material 3 (0.9.0, versionCode 16)
+
+- **The shipped APK is the Compose Material 3 app in `compose/`.**
+  GitHub Actions (`qumi-android`) builds it with Gradle and uploads
+  `app-debug.apk` as the `qumi-android-debug-apk` artifact. The old
+  hand-drawn Java fallback in `app/` is no longer what ships; its
+  pure-Java state tests still run in CI.
+- **Material 3 / Material You everywhere in the main UI:**
+  `MaterialTheme` with full light/dark Ember color roles (baby sky
+  `#8FD4F5`, softened ember orange `#F07840`), Android 12+ dynamic
+  color (`dynamicLight/DarkColorScheme`) as the default, and the
+  purple night theme with stars while she sleeps. Top app bar,
+  navigation bar (5 tabs: Chat, Live, Diary, Train, Settings) and
+  navigation rail on wide screens, modal drawer (recent chats, her
+  windows, QBits, Models, Export/Import, LAN link), cards, filled and
+  outlined buttons, switches, text fields, filter chips in wrapping
+  rows, progress bars, dialogs and live-region announcements.
+- **Every flow wired in Compose:** first-run guide opens on a fresh
+  install (`FirstRunActivity`, restart row in Settings); chat with
+  streaming, mic voice input, file upload training, export/import
+  `.neurons`; Live stats, Dreams, Diary, Train, QBits, Models
+  (sideload), and Settings with Doctor, Assistant actions, Train A/B/C,
+  Linux env, dashboard, server token, CPU/tools, permissions, hidden
+  developer pairing, Update card (GitHub check, download, install
+  hand-off) and Model download card (free-space check, progress,
+  cancel, Replace confirm, checksum), plus the full legacy settings.
+- **Issue #12 kept in Compose:** plain spoken labels on every icon
+  button and card (no file names or code words), `sp` type scale,
+  48dp minimum touch targets, wrapping text, live-region announcements
+  for offline line, crash card, update check, download progress and
+  errors. No liquid glass.
+- **Crash card and offline line are Compose components** using the
+  same real `qq verify`/`qq backup` and `ConnectivityWatcher` as
+  before. `QumiApp` application class (crash handler + network
+  watcher), `FirstRunActivity` and `UpdateApkProvider` are declared in
+  the Compose manifest.
+- **Stable debug key:** `android/debug.keystore` is committed (debug
+  only, password `android`), so every CI APK from now on has the same
+  signature and installs over the previous one. Builds before this
+  round created a fresh key per run; that old key is gone, so one
+  uninstall is needed once when moving from the old APK (export
+  `.neurons` first).
+- **CI (`qumi-android`):** runs `cargo test` in `qq`, the desktop
+  Java state tests (`android/test-state.sh`: FirstRunState, CrashState,
+  OfflineState, ModelState, A11yState), cross-compiles `qq` for
+  arm64-v8a + x86_64 (`android/build-qq-android.sh`), then
+  `./gradlew :app:assembleDebug` and uploads `app-debug.apk`.
+- Phone-untested (TCL K33): install-over, dynamic color on the real
+  wallpaper, TalkBack reading order, large font scale on the phone
+  screen, mic, SAF file pickers, update/model downloads on a real
+  network. Proven in CI: the Rust tests, the Java state tests, the
+  Compose Kotlin + shared Java compile, and the Gradle debug build.
+
 ## What it is
 
 - Native Java shell (Java chosen over Kotlin: no Kotlin plugin/Gradle

@@ -1,0 +1,24 @@
+#!/bin/bash
+# Pure-Java state tests (desktop JDK). No Android SDK needed.
+# Runs in CI and from build-apk.sh: first-run, crash card, offline line,
+# model card and screen reader state.
+set -euo pipefail
+cd "$(dirname "$0")"
+rm -rf build/test-classes
+mkdir -p build/test-classes
+javac -source 17 -target 17 -d build/test-classes \
+  app/src/org/openfiddles/qumi/FirstRunState.java \
+  app/src/org/openfiddles/qumi/CrashState.java \
+  app/src/org/openfiddles/qumi/OfflineState.java \
+  app/src/org/openfiddles/qumi/ModelState.java \
+  app/src/org/openfiddles/qumi/A11yState.java \
+  test/org/openfiddles/qumi/FirstRunStateTest.java \
+  test/org/openfiddles/qumi/CrashStateTest.java \
+  test/org/openfiddles/qumi/OfflineStateTest.java \
+  test/org/openfiddles/qumi/ModelStateTest.java \
+  test/org/openfiddles/qumi/A11yStateTest.java
+java -cp build/test-classes org.openfiddles.qumi.FirstRunStateTest
+java -cp build/test-classes org.openfiddles.qumi.CrashStateTest
+java -cp build/test-classes org.openfiddles.qumi.OfflineStateTest
+java -cp build/test-classes org.openfiddles.qumi.ModelStateTest
+java -cp build/test-classes org.openfiddles.qumi.A11yStateTest

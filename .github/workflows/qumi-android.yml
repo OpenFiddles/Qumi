@@ -1,6 +1,8 @@
 name: qumi-android
-# Android debug APK via android/build-apk.sh (aapt2+javac+d8, no Gradle).
-# Debug-signed only; no release keystore, no secrets.
+# Ships the Compose Material 3 debug APK (android/compose) built with
+# Gradle, plus the qq Rust tests and the pure-Java state tests.
+# Debug-signed only with the repo debug keystore (stable across builds,
+# so a new APK installs over the old one). No release key, no secrets.
 on:
   push:
     paths: ["android/**", "qq/**", ".github/workflows/qumi-android.yml"]
@@ -17,9 +19,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: "17"}
-      # android-actions/setup-android@v3 failed on main 24b3f76 before any
-      # build step (run 52029439926). ubuntu-latest ships the Android SDK
-      # preinstalled; use it directly instead of that action.
+      # ubuntu-latest ships the Android SDK preinstalled; use it directly
+      # instead of android-actions/setup-android (that action failed on
+      # main 24b3f76 before any build step, run 52029439926).
       - name: Install SDK packages
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
@@ -29,16 +31,30 @@ jobs:
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
       - name: Rust Android targets
         run: rustup target add aarch64-linux-android x86_64-linux-android
-      - name: Build debug APK
+      - name: qq Rust tests
+        working-directory: qq
+        run: cargo test --locked || cargo test
+      - name: Java state tests (first-run, crash card, offline line, model card, screen reader)
+        working-directory: android
+        run: bash test-state.sh
+      - name: Build qq Android binaries
         working-directory: android
         env:
           QUMI_NDK_BIN: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin
           CARGO: cargo
-        run: QUMI_SDK="$ANDROID_HOME" bash build-apk.sh
+        run: bash build-qq-android.sh
+      - name: Build Compose Material 3 debug APK
+        working-directory: android/compose
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+          ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
       - name: Size report
-        run: ls -lh android/out/*.apk
+        run: |
+          ls -lh android/compose/app/build/outputs/apk/debug/*.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose android/compose/app/build/outputs/apk/debug/app-debug.apk | head -5
       - uses: actions/upload-artifact@v4
         with:
           name: qumi-android-debug-apk
-          path: android/out/*.apk
+          path: android/compose/app/build/outputs/apk/debug/*.apk
           retention-days: 14

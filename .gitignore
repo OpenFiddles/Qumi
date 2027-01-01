@@ -13,9 +13,9 @@ android/jdk/
 android/out/
 android/qq-build/
 android/build/
-android/debug.keystore
 *.apk
 *.keystore
+!android/debug.keystore
 *.so
 device.json
 
