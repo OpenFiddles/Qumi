@@ -700,17 +700,27 @@ fn entry_mood(entry: &str) -> Option<f64> {
     None
 }
 
-/// `qq diary --search <words> [--mood low|mid|high] [--limit N]`:
-/// read-only lookup in diary.txt. Each hit is one diary entry that
-/// holds all words (case does not matter) and, when given, a mood
-/// in the selected band. Newest first. Writes no diary entry, saves
-/// no brain, touches no counter.
-pub fn search_diary(
+/// Structured result of a read-only diary lookup. `search_diary`
+/// formats it for the CLI; `/api/diary/search` carries the same
+/// facts to the phone. One matching copy lives here.
+#[derive(Debug, Default)]
+pub struct SearchOutcome {
+    pub lines_searched: usize,
+    pub lines_matched: usize,
+    pub hits: Vec<String>,
+}
+
+/// Read-only lookup helper shared by `qq diary --search/--mood`
+/// and the phone API. Each hit is one diary entry that holds all
+/// words (case does not matter) and, when given, a mood in the
+/// selected band. Newest first. Writes no diary entry, saves no
+/// brain, touches no counter.
+pub fn search_diary_outcome(
     store: &Store,
     words: &[String],
     mood: Option<MoodBand>,
     limit: usize,
-) -> String {
+) -> SearchOutcome {
     let text = std::fs::read_to_string(diary_path(store)).unwrap_or_default();
     let entries: Vec<&str> = text
         .split("\n--- ")
@@ -754,14 +764,30 @@ pub fn search_diary(
             }
         }
     }
+    SearchOutcome {
+        lines_searched: entries.len(),
+        lines_matched: matched,
+        hits,
+    }
+}
+
+/// `qq diary --search <words> [--mood low|mid|high] [--limit N]`:
+/// read-only lookup in diary.txt, formatted for the CLI.
+pub fn search_diary(
+    store: &Store,
+    words: &[String],
+    mood: Option<MoodBand>,
+    limit: usize,
+) -> String {
+    let outcome = search_diary_outcome(store, words, mood, limit);
     let mut out = String::new();
     out.push_str(&format!(
         "lines searched={} lines matched={} shown={} (newest first, read-only)\n",
-        entries.len(),
-        matched,
-        hits.len()
+        outcome.lines_searched,
+        outcome.lines_matched,
+        outcome.hits.len()
     ));
-    for hit in hits {
+    for hit in outcome.hits {
         out.push_str(&hit);
         out.push('\n');
     }

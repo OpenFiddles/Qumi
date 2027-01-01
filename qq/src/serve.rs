@@ -1201,6 +1201,51 @@ pub fn handle_request(
                 ),
             }
         }
+        ("GET", "/api/diary/search") => {
+            // Read-only lookup for the phone Diary page (issue #14).
+            // Same matching and mood bands as `qq diary --search`
+            // and `--mood`, through diary::search_diary_outcome.
+            // Writes no diary line, saves no brain, touches no data.
+            let search = query_value(query, "search").unwrap_or_default();
+            let mood_raw = query_value(query, "mood").unwrap_or_default();
+            let mood = if mood_raw.trim().is_empty() {
+                None
+            } else {
+                match crate::diary::MoodBand::parse(mood_raw.trim()) {
+                    Some(band) => Some(band),
+                    None => {
+                        return (
+                            400,
+                            "application/json",
+                            "{\"error\":\"mood needs low, mid or high\"}".to_string(),
+                        )
+                    }
+                }
+            };
+            let words: Vec<String> =
+                search.split_whitespace().map(|w| w.to_string()).collect();
+            let limit = 20usize;
+            let guard = state.inner.lock().unwrap();
+            let outcome = crate::diary::search_diary_outcome(
+                &guard.store, &words, mood, limit);
+            let items: Vec<String> = outcome
+                .hits
+                .iter()
+                .map(|h| format!("\"{}\"", json_escape(h)))
+                .collect();
+            (
+                200,
+                "application/json",
+                format!(
+                    "{{\"lines_searched\":{},\"lines_matched\":{},\"shown\":{},\"limit\":{},\"hits\":[{}]}}",
+                    outcome.lines_searched,
+                    outcome.lines_matched,
+                    outcome.hits.len(),
+                    limit,
+                    items.join(",")
+                ),
+            )
+        }
         ("POST", "/api/qbits") => {
             // QBit creation API. Still opt-in gated: disabled
             // devices refuse with how to enable, never silently on.
@@ -1838,6 +1883,53 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
+/// One query parameter value from a raw query string, percent-decoded
+/// (`+` and `%20` both mean space). None when the key is absent.
+fn query_value(query: &str, key: &str) -> Option<String> {
+    query.split('&').find_map(|kv| {
+        let (k, v) = kv.split_once('=')?;
+        if k == key {
+            Some(percent_decode(v))
+        } else {
+            None
+        }
+    })
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3])
+                    .ok()
+                    .and_then(|h| u8::from_str_radix(h, 16).ok());
+                match hex {
+                    Some(b) => {
+                        out.push(b);
+                        i += 3;
+                    }
+                    None => {
+                        out.push(b'%');
+                        i += 1;
+                    }
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
 /// Epochs from ?epochs=N (clamped 1..=20, default 1).
 fn query_epochs(query: &str) -> usize {
     query
@@ -2264,6 +2356,59 @@ mod tests {
         let (_, _, page) = handle_request("GET", "/", None, b"", &state);
         assert!(page.contains("id=\"diary-text\""), "diary section missing");
         assert!(page.contains("id=\"mic\""), "mic button missing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn diary_search_api_uses_real_filters_read_only() {
+        let (state, dir) = temp_state("diary-search", None);
+        // Write a real diary file with known moods for the lookup.
+        let entries = [
+            "--- 2026-12-01 (unix 1) mood=-0.60\n[facts]\nmood=-0.60 curiosity=0.50\n[Qumi fragment] Rain and the moon on the roof",
+            "--- 2026-12-02 (unix 2) mood=0.10\n[facts]\nmood=0.10 curiosity=0.40\n[Qumi fragment] Moon bright over the river",
+            "--- 2026-12-03 (unix 3) mood=0.75\n[facts]\nmood=0.75 curiosity=0.60\n[Qumi fragment] Rain stopped and the MOON came out",
+            "--- 2026-12-04 (unix 4) mood=-0.30\n[facts]\nmood=-0.30 curiosity=0.30\n[Qumi fragment] Cold wind by the river",
+        ];
+        let path = {
+            let guard = state.inner.lock().unwrap();
+            let p = crate::diary::diary_path(&guard.store);
+            std::fs::write(&p, entries.join("\n") + "\n").unwrap();
+            p
+        };
+        let before = std::fs::read(&path).unwrap();
+        // Words, any case, newest first with counts.
+        let (status, _, resp) = handle_request(
+            "GET", "/api/diary/search?search=MOON%20rain", None, b"", &state);
+        assert_eq!(status, 200, "{resp}");
+        assert!(resp.contains("\"lines_searched\":4"), "{resp}");
+        assert!(resp.contains("\"lines_matched\":2"), "{resp}");
+        assert!(resp.contains("\"shown\":2"), "{resp}");
+        let newest = resp.find("unix 3").unwrap_or(usize::MAX);
+        let older = resp.find("unix 1").unwrap_or(usize::MAX);
+        assert!(newest < older && newest != usize::MAX, "newest first: {resp}");
+        // Mood filter alone: high keeps unix 3 (and only it here).
+        let (status, _, resp) = handle_request(
+            "GET", "/api/diary/search?mood=high", None, b"", &state);
+        assert_eq!(status, 200, "{resp}");
+        assert!(resp.contains("\"lines_matched\":1") && resp.contains("unix 3"), "{resp}");
+        // Search and mood together: moon + low keeps unix 1.
+        let (status, _, resp) = handle_request(
+            "GET", "/api/diary/search?search=moon&mood=low", None, b"", &state);
+        assert_eq!(status, 200, "{resp}");
+        assert!(resp.contains("\"lines_matched\":1") && resp.contains("unix 1"), "{resp}");
+        // No match reports honest zeros and an empty list.
+        let (status, _, resp) = handle_request(
+            "GET", "/api/diary/search?search=zebra", None, b"", &state);
+        assert_eq!(status, 200, "{resp}");
+        assert!(resp.contains("\"lines_matched\":0") && resp.contains("\"hits\":[]"), "{resp}");
+        // Bad mood is a plain 400, not a guess.
+        let (status, _, resp) = handle_request(
+            "GET", "/api/diary/search?mood=happy", None, b"", &state);
+        assert_eq!(status, 400, "{resp}");
+        assert!(resp.contains("low, mid or high"), "{resp}");
+        // Read-only: the diary file is byte-for-byte unchanged and
+        // no new diary entry was written by the search route.
+        assert_eq!(before, std::fs::read(&path).unwrap(), "search changed the diary file");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

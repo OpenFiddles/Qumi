@@ -69,6 +69,14 @@ public final class A11yState {
     public static final String LABEL_MODEL_REPLACE = "Replace this model on the phone";
     public static final String LABEL_CANCEL_MODEL_DOWNLOAD = "Cancel the model download";
 
+    // ---- diary search and mood picker (issue #14) ----
+    public static final String LABEL_DIARY_SEARCH = "Type words to search her diary";
+    public static final String LABEL_DIARY_SEARCH_ACTION = "Search her diary for these words";
+    public static final String LABEL_DIARY_REFRESH = "Refresh her newest diary lines";
+    public static final String LABEL_DIARY_MOOD_LOW = "Show diary days with low mood";
+    public static final String LABEL_DIARY_MOOD_MID = "Show diary days with mid mood";
+    public static final String LABEL_DIARY_MOOD_HIGH = "Show diary days with high mood";
+
     private static final String[] ALL_LABELS = {
             LABEL_MENU, LABEL_NEW_CHAT, LABEL_MINI, LABEL_SETTINGS, LABEL_MIC,
             LABEL_UPLOAD, LABEL_SEND, LABEL_NAV_CHAT, LABEL_NAV_LIVE, LABEL_NAV_QBITS,
@@ -80,7 +88,9 @@ public final class A11yState {
             LABEL_FIRST_NEXT, LABEL_FIRST_SKIP_PERMISSION, LABEL_FIRST_KEEP_QBITS_OFF,
             LABEL_FIRST_OPEN_QUMI, LABEL_CHECK_UPDATE, LABEL_DOWNLOAD_UPDATE,
             LABEL_INSTALL_UPDATE, LABEL_SHOW_MODELS, LABEL_MODEL_DOWNLOAD,
-            LABEL_MODEL_REPLACE, LABEL_CANCEL_MODEL_DOWNLOAD
+            LABEL_MODEL_REPLACE, LABEL_CANCEL_MODEL_DOWNLOAD,
+            LABEL_DIARY_SEARCH, LABEL_DIARY_SEARCH_ACTION, LABEL_DIARY_REFRESH,
+            LABEL_DIARY_MOOD_LOW, LABEL_DIARY_MOOD_MID, LABEL_DIARY_MOOD_HIGH
     };
 
     /** Every spoken label this app sets on a control. */

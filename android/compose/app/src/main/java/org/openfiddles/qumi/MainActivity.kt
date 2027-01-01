@@ -405,7 +405,7 @@ fun QumiApp(activity: MainActivity) {
                     QumiLogo(size = 140.dp)
                     Text("Qumi", style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold)
-                    Text("0.9.0", style = MaterialTheme.typography.bodyMedium)
+                    Text("0.9.2", style = MaterialTheme.typography.bodyMedium)
                 }
             }
             return@QumiTheme

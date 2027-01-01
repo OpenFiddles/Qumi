@@ -3,6 +3,42 @@
 Qumi as a real Android app for Alyshia's TCL. She lives on the phone:
 no cloud, no account.
 
+## Diary search and mood filter (issue #14, v0.9.2, versionCode 18)
+
+- **Search box and mood picker on the Diary page:** type words and tap
+  **Search her diary** (or the keyboard search key) to find old days.
+  The mood chips are Low, Mid and High; tapping the chosen mood again
+  clears it. Words and mood work together.
+- **Same matching as the CLI:** the phone calls the new read-only route
+  `GET /api/diary/search?search=<words>&mood=low|mid|high` in
+  `qq/src/serve.rs`. It calls the same Rust helper
+  (`diary::search_diary_outcome`) that `qq diary --search` and `--mood`
+  use, so there is no second copy of the matching or the mood bands. The
+  route returns `lines_searched`, `lines_matched`, `shown`, `limit` (20)
+  and `hits` (newest first). No diary line is written, no brain is saved,
+  and no counter is touched.
+- **Plain honest lines:** one counts line above the hits (lines searched
+  and lines matched), a plain no-match line, a plain line when more than
+  20 lines matched, a searching line, the offline line from issue #10,
+  and a plain server-not-ready line. All announced through the polite
+  live region.
+- **Empty search and no mood** shows the newest lines exactly as before
+  (same `/api/diary` call). `.neurons` and the diary file stay read-only.
+- **Material 3 and access:** same Ember palette and cards, plain spoken
+  labels for the search box, search button, refresh button and each mood
+  chip (added to `A11yState`), 48dp minimum touch targets, and `sp` text
+  that follows the phone font scale.
+- `android/app/src/org/openfiddles/qumi/DiarySearchState.java` holds the
+  pure-Java state and `android/test/org/openfiddles/qumi/DiarySearchStateTest.java`
+  the desktop test (search box query path, mood picker toggle, empty
+  result, too-many line, offline/server lines, spoken labels).
+  `test-state.sh` and CI run it.
+- Phone-untested (TCL K33): typing and searching on the real keyboard,
+  mood chips and TalkBack reading on the phone, large font scale, and
+  the real offline switch. Proven: Rust tests for the shared lookup and
+  the new route, desktop `DiarySearchStateTest`, the shared Java +
+  Compose Kotlin compile, and CI APK build.
+
 ## Share text into Qumi (issue #13, v0.9.1, versionCode 17)
 
 - **Share sheet:** `.MainActivity` has an `ACTION_SEND` filter for

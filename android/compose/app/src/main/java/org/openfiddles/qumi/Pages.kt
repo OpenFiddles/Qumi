@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package org.openfiddles.qumi
 
 import androidx.compose.animation.AnimatedVisibility
@@ -7,6 +9,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -16,7 +21,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -123,6 +133,20 @@ fun DiaryPage(activity: MainActivity) {
     var hoursHead by remember { mutableStateOf("") }
     var hoursError by remember { mutableStateOf("") }
     var tick by remember { mutableStateOf(0) }
+    // Diary search box + mood picker (issue #14). The search calls the
+    // real /api/diary/search route, which reuses the same matching and
+    // mood bands as `qq diary --search` and `--mood`. Read-only: a
+    // search never writes a diary line or changes her brain.
+    var searchText by remember { mutableStateOf("") }
+    var mood by remember { mutableStateOf(DiarySearchState.MOOD_NONE) }
+    var searchMode by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
+    var searchNote by remember { mutableStateOf("") }
+    var searchCounts by remember { mutableStateOf("") }
+    var searchTooMany by remember { mutableStateOf("") }
+    var searchHits by remember { mutableStateOf<List<String>?>(null) }
+    var searchTick by remember { mutableStateOf(0) }
+
     LaunchedEffect(tick) {
         Thread {
             try {
@@ -152,6 +176,75 @@ fun DiaryPage(activity: MainActivity) {
             }
         }.start()
     }
+
+    fun runDiarySearch() {
+        val words = searchText
+        val picked = mood
+        if (!DiarySearchState.hasFilter(words, picked)) {
+            // Empty search and no mood: back to the newest lines as before.
+            searchMode = false
+            searching = false
+            searchNote = ""
+            searchCounts = ""
+            searchTooMany = ""
+            searchHits = null
+            tick++
+            return
+        }
+        val offline = ConnectivityWatcher.currentLine(context) == OfflineState.OFFLINE_LINE
+        searchMode = true
+        searchTooMany = ""
+        searchCounts = ""
+        searchHits = null
+        if (offline) {
+            searching = false
+            searchNote = DiarySearchState.offlineLine()
+            return
+        }
+        searching = true
+        searchNote = DiarySearchState.searchingLine(words)
+        val path = DiarySearchState.queryPath(words, picked)
+        Thread {
+            try {
+                val s = QumiApi.getJson(context, path)
+                val arr = s.optJSONArray("hits")
+                val hits = mutableListOf<String>()
+                if (arr != null) for (i in 0 until arr.length()) {
+                    hits.add(arr.optString(i))
+                }
+                val searched = s.optInt("lines_searched", 0)
+                val matched = s.optInt("lines_matched", 0)
+                val shown = s.optInt("shown", hits.size)
+                val counts = DiarySearchState.countsLine(searched, matched)
+                val tooMany = DiarySearchState.tooManyLine(matched, shown)
+                activity.runOnUiThread {
+                    searching = false
+                    searchMode = true
+                    searchCounts = counts
+                    searchHits = hits
+                    searchTooMany = tooMany
+                    searchNote = if (matched == 0) DiarySearchState.NO_MATCH_LINE else ""
+                }
+            } catch (e: Exception) {
+                val stillOffline =
+                    ConnectivityWatcher.currentLine(context) == OfflineState.OFFLINE_LINE
+                activity.runOnUiThread {
+                    searching = false
+                    searchMode = true
+                    searchHits = null
+                    searchCounts = ""
+                    searchTooMany = ""
+                    searchNote = DiarySearchState.errorLine(stillOffline, e.message)
+                }
+            }
+        }.start()
+    }
+
+    LaunchedEffect(searchTick) {
+        if (searchTick == 0) return@LaunchedEffect
+        runDiarySearch()
+    }
+
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         // Hours mini-card: her episode rhythm as labeled facts.
@@ -177,18 +270,94 @@ fun DiaryPage(activity: MainActivity) {
             }
         }
         WindowCard("📔", "Diary", "Her growth, in labeled facts — chunks, mood, firsts.", DiaryColors) {
-            Button(onClick = { tick++ }, shape = RoundedCornerShape(20.dp)) { Text("Refresh diary") }
-            if (error.isNotEmpty()) Text(error)
-            val d = diary
-            when {
-                d == null && error.isEmpty() -> Text("Opening her diary…")
-                d != null && d.isBlank() -> Text("Diary is empty so far — talk with her and it grows.")
-                d != null -> d.split("\n").filter { it.isNotBlank() }.forEach { line ->
-                    Surface(shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.background,
-                        modifier = Modifier.fillMaxWidth()) {
-                        Text(line, style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.padding(12.dp))
+            Button(onClick = {
+                if (searchMode) { searchTick++ } else { tick++ }
+            }, shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.heightIn(min = 48.dp).semantics {
+                    contentDescription = A11yState.LABEL_DIARY_REFRESH
+                }) { Text(if (searchMode) "Refresh search" else "Refresh diary") }
+            OutlinedTextField(
+                value = searchText,
+                onValueChange = { searchText = it },
+                label = { Text("Search her diary") },
+                placeholder = { Text("Words to find in old days") },
+                singleLine = true,
+                shape = RoundedCornerShape(20.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { searchTick++ }),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+                    contentDescription = A11yState.LABEL_DIARY_SEARCH
+                },
+            )
+            Button(onClick = { searchTick++ }, shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+                    contentDescription = A11yState.LABEL_DIARY_SEARCH_ACTION
+                }) { Text("Search her diary") }
+            Text("Mood", style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf(DiarySearchState.MOOD_LOW, DiarySearchState.MOOD_MID,
+                    DiarySearchState.MOOD_HIGH).forEach { m ->
+                    FilterChip(
+                        selected = mood == m,
+                        onClick = {
+                            mood = DiarySearchState.toggleMood(mood, m)
+                            searchTick++
+                        },
+                        label = { Text(DiarySearchState.moodLabel(m)) },
+                        modifier = Modifier.heightIn(min = 48.dp).semantics {
+                            contentDescription = DiarySearchState.moodA11yLabel(m)
+                        },
+                    )
+                }
+            }
+            if (searchMode) {
+                if (searching || searchNote.isNotEmpty()) {
+                    Text(searchNote, style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.fillMaxWidth().semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        })
+                }
+                if (searchCounts.isNotEmpty()) {
+                    Text(searchCounts, fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.fillMaxWidth().semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        })
+                }
+                if (searchTooMany.isNotEmpty()) {
+                    Text(searchTooMany, style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.fillMaxWidth().semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        })
+                }
+                val hits = searchHits
+                if (hits != null) {
+                    hits.forEach { line ->
+                        Surface(shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.background,
+                            modifier = Modifier.fillMaxWidth()) {
+                            Text(line, style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.padding(12.dp))
+                        }
+                    }
+                }
+            } else {
+                if (error.isNotEmpty()) Text(error)
+                val d = diary
+                when {
+                    d == null && error.isEmpty() -> Text("Opening her diary…")
+                    d != null && d.isBlank() -> Text("Diary is empty so far — talk with her and it grows.")
+                    d != null -> d.split("\n").filter { it.isNotBlank() }.forEach { line ->
+                        Surface(shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.background,
+                            modifier = Modifier.fillMaxWidth()) {
+                            Text(line, style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.padding(12.dp))
+                        }
                     }
                 }
             }
