@@ -47,6 +47,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -63,6 +64,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -92,6 +94,41 @@ import kotlin.random.Random
 class MainActivity : ComponentActivity() {
     /** One shared text waiting to land in the message box (issue #13). */
     val incomingShare = mutableStateOf<ShareState.Result?>(null)
+
+    /** Restored chat snapshot read once at start (issue #15). */
+    var resumeSnapshot: ChatResumeState.Snapshot? = null
+        private set
+
+    /** Set by the Compose chat so the activity can save what is on screen. */
+    var snapshotProvider: (() -> ChatResumeState.Snapshot?)? = null
+
+    /** Read the restored snapshot once, then let live screen state replace it. */
+    fun takeResumeSnapshot(): ChatResumeState.Snapshot? {
+        val s = resumeSnapshot
+        resumeSnapshot = null
+        return s
+    }
+
+    companion object {
+        const val KEY_CHAT_RESUME = "qumi_chat_resume_v1"
+    }
+
+    /** Small resume file in the app's own files folder (issue #15). */
+    private fun saveResumeSnapshot() {
+        val snap = snapshotProvider?.invoke() ?: return
+        ChatResumeState.save(filesDir, snap)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        saveResumeSnapshot()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val snap = snapshotProvider?.invoke()
+        if (snap != null) outState.putString(KEY_CHAT_RESUME, ChatResumeState.encode(snap))
+    }
 
     /** Null when this is not a supported text/plain share. Never sends. */
     private fun shareFromIntent(intent: Intent?): ShareState.Result? {
@@ -133,6 +170,13 @@ class MainActivity : ComponentActivity() {
         }
         if (share != null) incomingShare.value = share
         else takePendingShare()?.let { incomingShare.value = it }
+        // Restore the saved chat and typed text (issue #15). Instance
+        // state covers a rotation or process death; the small file in
+        // the app folder covers a cold start after Android closed us.
+        val blob = savedInstanceState?.getString(KEY_CHAT_RESUME)
+        val saved = if (blob != null) ChatResumeState.decode(blob)
+                    else ChatResumeState.load(filesDir)
+        resumeSnapshot = ChatResumeState.guard(saved)
         try {
             val svc = Intent(this, QumiService::class.java)
             if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(svc)
@@ -208,15 +252,28 @@ fun QumiApp(activity: MainActivity) {
     var status by remember { mutableStateOf("Waking Qumi up…") }
     var page by remember { mutableStateOf("chat") }
     var splash by remember { mutableStateOf(true) }
+    // Restored chat and typed text (issue #15): read once, then let the
+    // saved snapshot be replaced by live changes on screen.
+    val resume = remember { activity.takeResumeSnapshot() }
     val store = remember { ChatStore(context) }
-    var session by remember { mutableStateOf(store.current()) }
-    var target by remember { mutableStateOf(session.target) }
+    val restoredSession = remember {
+        resume?.let { r -> store.sessions().firstOrNull { it.id == r.sessionId } }
+    }
+    val initialSession = remember {
+        (restoredSession ?: store.current()).also { if (restoredSession != null) store.select(it.id) }
+    }
+    var session by remember { mutableStateOf(initialSession) }
+    var target by remember {
+        mutableStateOf(resume?.target?.takeIf { it.isNotBlank() } ?: session.target)
+    }
+    val resumeMsgs = resume?.messages?.takeIf { it.isNotEmpty() }?.map { Msg(it.role, it.text) }
     val messages = remember {
         mutableStateListOf<Msg>().apply {
-            addAll(session.messages.map { Msg(it.role, it.text) })
+            addAll(resumeMsgs ?: session.messages.map { Msg(it.role, it.text) })
         }
     }
-    var input by remember { mutableStateOf("") }
+    var input by remember { mutableStateOf(resume?.draft ?: "") }
+    var resumeLines by remember { mutableStateOf(ChatResumeState.lines(resume, true)) }
     var streaming by remember { mutableStateOf<String?>(null) }
     var recentTick by remember { mutableStateOf(0) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -373,6 +430,25 @@ fun QumiApp(activity: MainActivity) {
         }.start()
     }
 
+    // Keep the activity able to save the live chat screen when Android
+    // sends Qumi to the background or closes it (issue #15).
+    SideEffect {
+        activity.snapshotProvider = {
+            ChatResumeState.Snapshot(
+                session.id, target, input, false,
+                messages.map { ChatResumeState.Msg(it.role, it.text) },
+            )
+        }
+    }
+
+    fun clearSavedDraft() {
+        // Only the draft goes: the saved chat history (ChatStore), her
+        // diary and her brain folder are not touched by this action.
+        input = ""
+        ChatResumeState.clearDraftFile(context.filesDir)
+        resumeLines = listOf(ChatResumeState.CLEARED_LINE)
+    }
+
     fun loadSession(s: ChatStore.Session) {
         session = s; target = s.target; store.select(s.id)
         messages.clear(); messages.addAll(s.messages.map { Msg(it.role, it.text) })
@@ -381,8 +457,16 @@ fun QumiApp(activity: MainActivity) {
     fun newChat(who: String = target) = loadSession(store.newSession(who))
 
     LaunchedEffect(Unit) {
-        QumiServer.ensureStarted(context) { s, _ ->
-            activity.runOnUiThread { status = s }
+        QumiServer.ensureStarted(context) { s, up ->
+            activity.runOnUiThread {
+                status = s
+                // If a restore happened while the server is not ready,
+                // say so plainly and keep the saved text in the box.
+                if (!up && resume != null && resume.draft.isNotEmpty()
+                    && !resumeLines.contains(ChatResumeState.SERVER_WAITING_LINE)) {
+                    resumeLines = resumeLines + ChatResumeState.SERVER_WAITING_LINE
+                }
+            }
         }
         while (true) {
             delay(15000)
@@ -405,7 +489,7 @@ fun QumiApp(activity: MainActivity) {
                     QumiLogo(size = 140.dp)
                     Text("Qumi", style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold)
-                    Text("0.9.2", style = MaterialTheme.typography.bodyMedium)
+                    Text("0.9.3", style = MaterialTheme.typography.bodyMedium)
                 }
             }
             return@QumiTheme
@@ -615,6 +699,9 @@ fun QumiApp(activity: MainActivity) {
                                         target = target,
                                         input = input,
                                         onInput = { input = it },
+                                        resumeLines = resumeLines,
+                                        draftPresent = input.isNotEmpty(),
+                                        onClearDraft = { clearSavedDraft() },
                                         onMic = { startMic() },
                                         onUpload = {
                                             try { uploadLauncher.launch(arrayOf("text/*", "application/json", "*/*")) }
@@ -709,6 +796,9 @@ private fun ChatPage(
     target: String,
     input: String,
     onInput: (String) -> Unit,
+    resumeLines: List<String>,
+    draftPresent: Boolean,
+    onClearDraft: () -> Unit,
     onMic: () -> Unit,
     onUpload: () -> Unit,
     onSend: () -> Unit,
@@ -755,6 +845,31 @@ private fun ChatPage(
                 ) { Bubble(m.role, m.text) }
             }
             if (streaming != null) item { Bubble(target, streaming) }
+        }
+        // Plain honest lines after a restore (issue #15): restored,
+        // nothing to restore, older text dropped, server waiting.
+        resumeLines.forEach { line ->
+            Text(
+                line,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 2.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+        if (draftPresent) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                OutlinedButton(
+                    onClick = onClearDraft,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = A11yState.LABEL_CLEAR_DRAFT },
+                ) { Text("Clear draft") }
+            }
         }
         Row(
             Modifier.fillMaxWidth().padding(8.dp),

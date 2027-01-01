@@ -77,6 +77,9 @@ public final class A11yState {
     public static final String LABEL_DIARY_MOOD_MID = "Show diary days with mid mood";
     public static final String LABEL_DIARY_MOOD_HIGH = "Show diary days with high mood";
 
+    // ---- restored chat and draft (issue #15) ----
+    public static final String LABEL_CLEAR_DRAFT = "Clear the saved draft text";
+
     private static final String[] ALL_LABELS = {
             LABEL_MENU, LABEL_NEW_CHAT, LABEL_MINI, LABEL_SETTINGS, LABEL_MIC,
             LABEL_UPLOAD, LABEL_SEND, LABEL_NAV_CHAT, LABEL_NAV_LIVE, LABEL_NAV_QBITS,
@@ -90,7 +93,8 @@ public final class A11yState {
             LABEL_INSTALL_UPDATE, LABEL_SHOW_MODELS, LABEL_MODEL_DOWNLOAD,
             LABEL_MODEL_REPLACE, LABEL_CANCEL_MODEL_DOWNLOAD,
             LABEL_DIARY_SEARCH, LABEL_DIARY_SEARCH_ACTION, LABEL_DIARY_REFRESH,
-            LABEL_DIARY_MOOD_LOW, LABEL_DIARY_MOOD_MID, LABEL_DIARY_MOOD_HIGH
+            LABEL_DIARY_MOOD_LOW, LABEL_DIARY_MOOD_MID, LABEL_DIARY_MOOD_HIGH,
+            LABEL_CLEAR_DRAFT
     };
 
     /** Every spoken label this app sets on a control. */

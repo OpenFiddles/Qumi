@@ -3,6 +3,40 @@
 Qumi as a real Android app for Alyshia's TCL. She lives on the phone:
 no cloud, no account.
 
+## Keep chat and draft when Android closes the app (issue #15, v0.9.3, versionCode 19)
+
+- **Saved chat screen state:** the text in the message box and the last
+  messages shown on screen are saved when Qumi goes to the background
+  (`onStop`) and in `onSaveInstanceState`. The snapshot goes in the
+  activity's saved instance state and in a small file,
+  `files/chat-resume-v1.txt`, in the app's own folder (outside
+  `files/qumi`, separate from `chat-ui-v1.json`). No new permission.
+- **Restored on a cold start:** the box has the same text and the chat
+  shows the same last messages. One plain line says `Picked up where you
+  left off. Your saved text is back in the message box. Nothing was
+  sent.` The app never sends a message by itself.
+- **Long draft:** text over 20,000 characters keeps the newest 20,000
+  characters, and one plain line says older text was dropped.
+- **Server not ready after a restore:** one plain line says the chat is
+  waiting and the saved text stays in the box. Nothing is sent.
+- **Clear draft action:** a plain `Clear draft` button (48dp target,
+  spoken label `Clear the saved draft text`) empties the box and deletes
+  only `chat-resume-v1.txt`. Her saved chat history
+  (`chat-ui-v1.json`), her diary and her brain folder are never touched.
+- **Honest states, one plain line each:** restored, nothing to restore,
+  older text dropped, server not ready so the chat is waiting, draft
+  cleared. All shown in the polite live region with `sp` text.
+- `android/app/src/org/openfiddles/qumi/ChatResumeState.java` holds the
+  pure-Java state and `android/test/org/openfiddles/qumi/ChatResumeStateTest.java`
+  the desktop test (blob round trip, long draft, plain lines, server
+  waiting, 100-message bound, resume file save/load/clear-only-draft,
+  spoken label). `test-state.sh` and CI run it.
+- Phone-untested (TCL K33): real background kill and cold start on the
+  phone, TalkBack reading of the restore lines, large font scale, and
+  the Clear draft button on the real screen. Proven: desktop
+  `ChatResumeStateTest`, the shared Java + Compose Kotlin compile, and
+  the CI APK build.
+
 ## Diary search and mood filter (issue #14, v0.9.2, versionCode 18)
 
 - **Search box and mood picker on the Diary page:** type words and tap
