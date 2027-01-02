@@ -497,6 +497,7 @@ fun QumiApp(activity: MainActivity) {
         // Clearing or switching the chat stops the reading (issue #17).
         speaker.stopAll()
         session = s; target = s.target; store.select(s.id)
+        chats.setQuery("")
         messages.clear(); messages.addAll(s.messages.map { Msg(it.role, it.text) })
         page = "chat"; recentTick++
         refreshChats()
@@ -536,7 +537,7 @@ fun QumiApp(activity: MainActivity) {
                     QumiLogo(size = 140.dp)
                     Text("Qumi", style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold)
-                    Text("0.9.7", style = MaterialTheme.typography.bodyMedium)
+                    Text("0.9.8", style = MaterialTheme.typography.bodyMedium)
                 }
             }
             return@QumiTheme
@@ -751,6 +752,7 @@ fun QumiApp(activity: MainActivity) {
                                         onCancelDelete = {
                                             chats.refuseDelete(); chatsTick++
                                         },
+                                        onSearchChanged = { chatsTick++ },
                                         onConfirmDelete = { id ->
                                             val wasCurrent = id == session.id
                                             val ok = store.deleteSession(id)
@@ -904,10 +906,14 @@ private fun ChatsPage(
     onAskDelete: (String) -> Unit,
     onCancelDelete: () -> Unit,
     onConfirmDelete: (String) -> Unit,
+    onSearchChanged: () -> Unit,
 ) {
-    // tick and currentId are read so the list re-reads after store changes.
-    val rows = remember(tick, currentId) { chatsState.rows() }
-    val line = remember(tick, rows.size) { chatsState.visibleLine() }
+    // tick, currentId and the search words are read so the list re-reads
+    // after store changes or while the person types (issue #20).
+    val query = chatsState.query()
+    val rows = remember(tick, currentId, query) { chatsState.matches() }
+    val line = remember(tick, rows.size, query) { chatsState.visibleLine() }
+    val countText = remember(tick, query) { chatsState.countLine() }
     val asking = remember(tick) { chatsState.isAskingDelete() }
     val ask = remember(tick) { chatsState.pendingDeleteQuestion() }
     Column(
@@ -928,7 +934,31 @@ private fun ChatsPage(
                     .semantics { contentDescription = A11yState.LABEL_NEW_CHAT },
             ) { Text("New chat") }
         }
-        // Honest lines: no past chats yet, chat deleted, chat could not be deleted.
+        // Search box at the top, stays visible above the list. Spoken
+        // label and 48dp target (issue #12, #20).
+        OutlinedTextField(
+            value = query,
+            onValueChange = { chatsState.setQuery(it); onSearchChanged() },
+            singleLine = true,
+            label = { Text("Search chats") },
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .semantics { contentDescription = A11yState.LABEL_CHATS_SEARCH },
+        )
+        // One small line that says how many chats match while searching.
+        if (countText.isNotEmpty()) {
+            Text(
+                countText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+        // Honest lines: no past chats yet, chat deleted, chat could not be deleted,
+        // and no chat holds the search words.
         if (line.isNotEmpty()) {
             Text(
                 line,

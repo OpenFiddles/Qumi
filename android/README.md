@@ -3,6 +3,39 @@
 Qumi as a real Android app for Alyshia's TCL. She lives on the phone:
 no cloud, no account.
 
+## Search your past chats by their words (issue #20, v0.9.8, versionCode 24)
+
+- **Search box at the top of the Chats page.** It stays visible above
+  the list, has a plain spoken label (`Search your past chats`, added
+  to `A11yState`) and a 48dp target (#12).
+- **Filters as you type.** A row matches when any of its messages holds
+  the words, whatever the case (`ChatsState.setQuery`, `ChatsState.matches`).
+  Matching rows still show the short title and the last used day.
+- **Count line.** While a search is on, one small line says
+  `1 chat matches.` or `3 chats match.` in a polite live region.
+- **Tap a row** to open that chat again with its messages, the same as
+  #19. The switch stops any reply being read aloud (#17), and the
+  search box clears.
+- **Honest lines:** an empty box shows every chat again. No match shows
+  one plain line: `No chat holds those words.`
+- **Local only:** the search reads only the chats loaded from
+  `files/chat-ui-v1.json`. No network and no new permission.
+- **Kept:** Material 3 and the Ember look, #10 offline banner, #12
+  TalkBack and large text, #15 keep chat and draft, #16 thinking card,
+  #17 read reply aloud, #18 copy reply and #19 past chats list.
+- `android/app/src/org/openfiddles/qumi/ChatsState.java` holds the
+  search state and `android/test/org/openfiddles/qumi/ChatsSearchStateTest.java`
+  the desktop tests (finds a chat by a word, ignores case, empty box
+  shows all, no match gives one plain line, tapping a result opens that
+  chat, search label and 48dp target). Each result prints `PROVEN`
+  because it really ran; none are seeded, mocked, blocked or untested.
+  `test-state.sh` and CI run it, and all earlier state tests still run.
+- Phone-untested (TCL K33): the search box on the real screen, typing
+  with the phone keyboard, tapping a result, TalkBack reading of the
+  box, count line and no-match line, and large font scale. Proven:
+  desktop `ChatsSearchStateTest` and the other state tests, the shared
+  Java + Compose Kotlin compile, and the CI APK build.
+
 ## Past chats list you can open again (issue #19, v0.9.7, versionCode 23)
 
 - **One Chats page, newest first.** A plain list of past chats from the

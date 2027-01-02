@@ -30,6 +30,9 @@ public final class ChatsState {
     /** One plain line when the chat could not be deleted. Never claims it was. */
     public static final String DELETE_FAILED_LINE = "The chat could not be deleted.";
 
+    /** One plain line when the search words match no chat (issue #20). */
+    public static final String NO_MATCH_LINE = "No chat holds those words.";
+
     /** A chat with no words from the person yet. */
     public static final String NEW_TITLE = "New chat";
 
@@ -61,6 +64,7 @@ public final class ChatsState {
     }
 
     private final List<Chat> chats = new ArrayList<>();
+    private String query = "";
     private String currentId = "";
     private String pendingDeleteId = "";
     private String line = "";
@@ -84,6 +88,65 @@ public final class ChatsState {
 
     public int size() {
         return chats.size();
+    }
+
+    /**
+     * Search words for the Chats page (issue #20). Typing filters the
+     * rows as the person types. The words are trimmed and their spaces
+     * are collapsed. An empty box shows every chat again.
+     */
+    public void setQuery(String q) {
+        query = q == null ? "" : q.trim().replaceAll("\\s+", " ");
+    }
+
+    public String query() {
+        return query;
+    }
+
+    public boolean isSearching() {
+        return !query.isEmpty();
+    }
+
+    /**
+     * Chats to show, newest first. With an empty box this is every chat.
+     * With search words a chat matches when any of its messages holds
+     * the words, whatever the case.
+     */
+    public List<Chat> matches() {
+        List<Chat> all = rows();
+        if (query.isEmpty()) return all;
+        String needle = query.toLowerCase(Locale.US);
+        List<Chat> out = new ArrayList<>();
+        for (Chat c : all) {
+            for (Message m : c.messages) {
+                if (m.text.toLowerCase(Locale.US).contains(needle)) {
+                    out.add(c);
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    public int matchCount() {
+        return matches().size();
+    }
+
+    /**
+     * One small line that says how many chats match. Empty when the box
+     * is empty (all chats show) or when nothing matches (the plain
+     * no-match line shows instead).
+     */
+    public String countLine() {
+        if (query.isEmpty()) return "";
+        int n = matches().size();
+        if (n == 0) return "";
+        return n == 1 ? "1 chat matches." : n + " chats match.";
+    }
+
+    /** Plain spoken label for the search box. */
+    public static String searchLabel() {
+        return A11yState.LABEL_CHATS_SEARCH;
     }
 
     public String currentId() {
@@ -111,6 +174,7 @@ public final class ChatsState {
         if (newId == null || newId.trim().isEmpty()) return null;
         pendingDeleteId = "";
         line = "";
+        query = "";
         Chat fresh = new Chat(newId, NEW_TITLE, target, nowMs, new ArrayList<>());
         chats.add(fresh);
         currentId = fresh.id;
@@ -127,6 +191,7 @@ public final class ChatsState {
         currentId = c.id;
         pendingDeleteId = "";
         line = "";
+        query = "";
         return c;
     }
 
@@ -188,7 +253,9 @@ public final class ChatsState {
     /** The one plain line to show: the action line, else the empty-list line. */
     public String visibleLine() {
         if (!line.isEmpty()) return line;
-        return chats.isEmpty() ? EMPTY_LINE : "";
+        if (chats.isEmpty()) return EMPTY_LINE;
+        if (!query.isEmpty() && matches().isEmpty()) return NO_MATCH_LINE;
+        return "";
     }
 
     public void clearLine() {
