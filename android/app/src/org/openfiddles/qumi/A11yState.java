@@ -104,6 +104,10 @@ public final class A11yState {
     // ---- search past chats (issue #20) ----
     public static final String LABEL_CHATS_SEARCH = "Search your past chats";
 
+    // ---- pin a chat to the top (issue #21) ----
+    public static final String LABEL_PIN_CHAT = "Pin this chat to the top";
+    public static final String LABEL_UNPIN_CHAT = "Unpin this chat";
+
     private static final String[] ALL_LABELS = {
             LABEL_MENU, LABEL_NEW_CHAT, LABEL_MINI, LABEL_SETTINGS, LABEL_MIC,
             LABEL_UPLOAD, LABEL_SEND, LABEL_NAV_CHAT, LABEL_NAV_LIVE, LABEL_NAV_QBITS,
@@ -121,7 +125,7 @@ public final class A11yState {
             LABEL_CLEAR_DRAFT, LABEL_THINKING_OPEN, LABEL_THINKING_FOLD,
             LABEL_SPEAK_REPLY, LABEL_STOP_SPEAK, LABEL_TTS_SETTINGS, LABEL_COPY_REPLY,
             LABEL_NAV_CHATS, LABEL_CHATS, LABEL_OPEN_CHAT, LABEL_DELETE_CHAT,
-            LABEL_CHATS_SEARCH
+            LABEL_CHATS_SEARCH, LABEL_PIN_CHAT, LABEL_UNPIN_CHAT
     };
 
     /** Every spoken label this app sets on a control. */

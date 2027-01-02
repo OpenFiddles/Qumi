@@ -33,6 +33,15 @@ public final class ChatsState {
     /** One plain line when the search words match no chat (issue #20). */
     public static final String NO_MATCH_LINE = "No chat holds those words.";
 
+    /** One plain line after a chat was pinned (issue #21). */
+    public static final String PINNED_LINE = "Chat pinned to the top.";
+
+    /** One plain line after a chat was unpinned (issue #21). */
+    public static final String UNPINNED_LINE = "Chat unpinned.";
+
+    /** One plain line when the pin could not be saved. Never claims it was. */
+    public static final String PIN_FAILED_LINE = "The pin could not be saved.";
+
     /** A chat with no words from the person yet. */
     public static final String NEW_TITLE = "New chat";
 
@@ -51,14 +60,21 @@ public final class ChatsState {
         public final String title;
         public final String target;
         public final long updatedMs;
+        public final boolean pinned;
         public final List<Message> messages;
 
         public Chat(String id, String title, String target, long updatedMs,
                     List<Message> messages) {
+            this(id, title, target, updatedMs, false, messages);
+        }
+
+        public Chat(String id, String title, String target, long updatedMs,
+                    boolean pinned, List<Message> messages) {
             this.id = id == null ? "" : id;
             this.title = title == null || title.trim().isEmpty() ? NEW_TITLE : title;
             this.target = target == null || target.isEmpty() ? "qumi" : target;
             this.updatedMs = updatedMs;
+            this.pinned = pinned;
             this.messages = messages == null ? new ArrayList<>() : new ArrayList<>(messages);
         }
     }
@@ -69,20 +85,26 @@ public final class ChatsState {
     private String pendingDeleteId = "";
     private String line = "";
 
-    /** Replace the rows from the real store, newest first, keeping the current chat. */
+    /** Order for the Chats page: pinned chats first, newest first inside each group (#21). */
+    private static int order(Chat a, Chat b) {
+        if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+        return Long.compare(b.updatedMs, a.updatedMs);
+    }
+
+    /** Replace the rows from the real store, pinned first, keeping the current chat. */
     public void reload(List<Chat> fromStore, String currentChatId) {
         chats.clear();
         if (fromStore != null) {
             for (Chat c : fromStore) if (c != null) chats.add(c);
         }
-        chats.sort((a, b) -> Long.compare(b.updatedMs, a.updatedMs));
+        chats.sort(ChatsState::order);
         currentId = currentChatId == null ? "" : currentChatId;
     }
 
-    /** All chats, newest first (a copy; callers cannot change the state). */
+    /** All chats in page order: pinned first, newest first inside each group (a copy). */
     public List<Chat> rows() {
         List<Chat> out = new ArrayList<>(chats);
-        out.sort((a, b) -> Long.compare(b.updatedMs, a.updatedMs));
+        out.sort(ChatsState::order);
         return out;
     }
 
@@ -108,9 +130,10 @@ public final class ChatsState {
     }
 
     /**
-     * Chats to show, newest first. With an empty box this is every chat.
-     * With search words a chat matches when any of its messages holds
-     * the words, whatever the case.
+     * Chats to show: pinned first, newest first inside each group (#21).
+     * With an empty box this is every chat. With search words a chat
+     * matches when any of its messages holds the words, whatever the
+     * case; pinned matches still sit above the rest (#20).
      */
     public List<Chat> matches() {
         List<Chat> all = rows();
@@ -250,6 +273,43 @@ public final class ChatsState {
         return true;
     }
 
+    /** True when the chat is pinned to the top (#21). */
+    public boolean isPinned(String id) {
+        Chat c = find(id);
+        return c != null && c.pinned;
+    }
+
+    /** How many chats are pinned to the top. */
+    public int pinnedCount() {
+        int n = 0;
+        for (Chat c : chats) if (c.pinned) n++;
+        return n;
+    }
+
+    /**
+     * The person tapped the pin button on one chat (issue #21). The store
+     * really saved the flag when storeSaved is true: the chat toggles
+     * between pinned and unpinned, moves to its group and one plain line
+     * says what happened. When the store refused (or the chat is not
+     * there), the pin stays as it was and one plain line says the pin
+     * could not be saved. Never claims a save that did not happen.
+     */
+    public boolean confirmPin(String id, boolean storeSaved) {
+        Chat c = find(id);
+        if (c == null || !storeSaved) {
+            line = PIN_FAILED_LINE;
+            return false;
+        }
+        boolean want = !c.pinned;
+        int at = chats.indexOf(c);
+        if (at >= 0) {
+            chats.set(at, new Chat(c.id, c.title, c.target, c.updatedMs,
+                    want, c.messages));
+        }
+        line = want ? PINNED_LINE : UNPINNED_LINE;
+        return true;
+    }
+
     /** The one plain line to show: the action line, else the empty-list line. */
     public String visibleLine() {
         if (!line.isEmpty()) return line;
@@ -270,6 +330,27 @@ public final class ChatsState {
     /** Plain spoken label to delete a chat row. */
     public static String labelDelete() {
         return A11yState.LABEL_DELETE_CHAT;
+    }
+
+    /** Plain spoken label to pin a chat row. */
+    public static String labelPin() {
+        return A11yState.LABEL_PIN_CHAT;
+    }
+
+    /** Plain spoken label to unpin a chat row. */
+    public static String labelUnpin() {
+        return A11yState.LABEL_UNPIN_CHAT;
+    }
+
+    /**
+     * Spoken label for the pin button on one row. It says which chat
+     * and whether it is pinned or not (#21).
+     */
+    public static String pinLabel(String title, boolean pinned) {
+        String t = title == null ? "" : title.trim().replaceAll("\\s+", " ");
+        if (t.isEmpty()) t = NEW_TITLE;
+        return (pinned ? "Unpin " : "Pin ") + t
+                + (pinned ? ", pinned" : ", not pinned");
     }
 
     /** Short title from the first thing the person said. */

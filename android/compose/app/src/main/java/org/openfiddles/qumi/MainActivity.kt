@@ -69,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -279,7 +280,7 @@ fun QumiApp(activity: MainActivity) {
     var chatsTick by remember { mutableStateOf(0) }
     fun refreshChats() {
         chats.reload(store.sessions().map { s ->
-            ChatsState.Chat(s.id, s.title, s.target, s.updated,
+            ChatsState.Chat(s.id, s.title, s.target, s.updated, s.pinned,
                 s.messages.map { ChatsState.Message(it.role, it.text) })
         }, session.id)
         chatsTick++
@@ -537,7 +538,7 @@ fun QumiApp(activity: MainActivity) {
                     QumiLogo(size = 140.dp)
                     Text("Qumi", style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold)
-                    Text("0.9.8", style = MaterialTheme.typography.bodyMedium)
+                    Text("0.9.9", style = MaterialTheme.typography.bodyMedium)
                 }
             }
             return@QumiTheme
@@ -753,6 +754,13 @@ fun QumiApp(activity: MainActivity) {
                                             chats.refuseDelete(); chatsTick++
                                         },
                                         onSearchChanged = { chatsTick++ },
+                                        onTogglePin = { id ->
+                                            val before = store.sessions()
+                                                .firstOrNull { it.id == id }?.pinned ?: false
+                                            val saved = store.setPinned(id, !before)
+                                            chats.confirmPin(id, saved)
+                                            refreshChats()
+                                        },
                                         onConfirmDelete = { id ->
                                             val wasCurrent = id == session.id
                                             val ok = store.deleteSession(id)
@@ -907,6 +915,7 @@ private fun ChatsPage(
     onCancelDelete: () -> Unit,
     onConfirmDelete: (String) -> Unit,
     onSearchChanged: () -> Unit,
+    onTogglePin: (String) -> Unit,
 ) {
     // tick, currentId and the search words are read so the list re-reads
     // after store changes or while the person types (issue #20).
@@ -958,7 +967,8 @@ private fun ChatsPage(
             )
         }
         // Honest lines: no past chats yet, chat deleted, chat could not be deleted,
-        // and no chat holds the search words.
+        // no chat holds the search words, chat pinned, chat unpinned and
+        // the pin could not be saved.
         if (line.isNotEmpty()) {
             Text(
                 line,
@@ -990,13 +1000,22 @@ private fun ChatsPage(
                                 .heightIn(min = ChatsState.MIN_ROW_TOUCH_DP.dp)
                                 .semantics {
                                     contentDescription = ChatsState.labelOpen() +
-                                        ": " + c.title + ", " + whenText
+                                        ": " + c.title + ", " + whenText +
+                                        (if (c.pinned) ", pinned" else "")
                                 },
                         ) {
                             Column(
                                 Modifier.fillMaxWidth()
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                             ) {
+                                // Small pin mark shows on every pinned row (#21).
+                                if (c.pinned) {
+                                    Text(
+                                        "📌 Pinned",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
                                 Text(
                                     c.title,
                                     style = MaterialTheme.typography.bodyLarge,
@@ -1012,6 +1031,23 @@ private fun ChatsPage(
                                         .copy(alpha = 0.7f),
                                 )
                             }
+                        }
+                        // Pin button, 48dp target. The spoken label names the
+                        // chat and says whether it is pinned (#21).
+                        IconButton(
+                            onClick = { onTogglePin(c.id) },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics {
+                                    contentDescription = ChatsState.pinLabel(c.title, c.pinned)
+                                },
+                        ) {
+                            Text(
+                                "📌",
+                                modifier = Modifier
+                                    .alpha(if (c.pinned) 1f else 0.35f)
+                                    .clearAndSetSemantics { },
+                            )
                         }
                         IconButton(
                             onClick = { onAskDelete(c.id) },

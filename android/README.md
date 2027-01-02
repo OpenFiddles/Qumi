@@ -3,6 +3,49 @@
 Qumi as a real Android app for Alyshia's TCL. She lives on the phone:
 no cloud, no account.
 
+## Pin a chat to the top of your Chats page (issue #21, v0.9.9, versionCode 25)
+
+- **Pin button on every row.** A 48dp pin button sits next to delete
+  on each Chats page row. Its spoken label names the chat and the pin
+  state: `Pin Talk about apples, not pinned` or `Unpin Talk about
+  apples, pinned` (`ChatsState.pinLabel`). Two plain labels were added
+  to `A11yState` (`Pin this chat to the top`, `Unpin this chat`).
+- **One tap pins, tap again unpins.** Pinned chats sit above the rest,
+  newest first inside each group; unpinned chats keep newest first
+  below (`ChatsState.rows`). A small `📌 Pinned` mark shows on every
+  pinned row, and the pin button is full colour when pinned.
+- **Search keeps pinned first.** The #20 search filters pinned and
+  unpinned rows the same way, and pinned matches stay above the rest
+  (`ChatsState.matches`).
+- **Saved in the chat file.** The pin is a `pinned` true/false flag on
+  each chat in `files/chat-ui-v1.json` (`ChatFile`, pure Java, used by
+  `ChatStore.setPinned`). It survives closing and opening the app. An
+  older chat file with no flag reads as not pinned. Works offline, no
+  new permission, no network call, nothing sent off the phone. Her
+  diary, brain, `.neurons` and model files are never touched.
+- **Honest lines:** `Chat pinned to the top.`, `Chat unpinned.`, and
+  `The pin could not be saved.` (never claims a save that did not
+  happen; a refused save puts the old pin state back). They show as a
+  polite live region for TalkBack.
+- **Kept:** Material 3 and the Ember look, #10 offline banner, #12
+  TalkBack and large text, #15 keep chat and draft, #16 thinking card,
+  #17 read reply aloud, #18 copy reply, #19 past chats list and #20
+  chats search.
+- `android/app/src/org/openfiddles/qumi/ChatsState.java` holds the pin
+  state and `android/app/src/org/openfiddles/qumi/ChatFile.java` the
+  real chat-file save/read. `android/test/org/openfiddles/qumi/ChatsPinStateTest.java`
+  holds the desktop tests: pin, unpin, pinned order, pin saved and read
+  back from a real temp chat file, older file without pin, search
+  order, save refused, and spoken label and 48dp target. Each prints
+  `PROVEN` because it really ran; none are seeded, mocked, blocked or
+  untested. `test-state.sh` and CI run it, and all earlier state tests
+  still run.
+- Phone-untested (TCL K33): the pin button on the real screen, tapping
+  pin and unpin, the pin mark and order after a restart, TalkBack
+  reading of the pin label and the three lines, and large font scale.
+  Proven: desktop `ChatsPinStateTest` and the other state tests, the
+  shared Java + Compose Kotlin compile, and the CI APK build.
+
 ## Search your past chats by their words (issue #20, v0.9.8, versionCode 24)
 
 - **Search box at the top of the Chats page.** It stays visible above

@@ -25,8 +25,8 @@ android {
         applicationId = "org.openfiddles.qumi"
         minSdk = 26
         targetSdk = 36
-        versionCode = 24
-        versionName = "0.9.8"
+        versionCode = 25
+        versionName = "0.9.9"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
