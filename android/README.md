@@ -3,6 +3,45 @@
 Qumi as a real Android app for Alyshia's TCL. She lives on the phone:
 no cloud, no account.
 
+## Past chats list you can open again (issue #19, v0.9.7, versionCode 23)
+
+- **One Chats page, newest first.** A plain list of past chats from the
+  real `ChatStore` / `files/chat-ui-v1.json` (the app already kept more
+  than one chat in that file; no second store was added). Each row
+  shows the first words of the person's first message and when the
+  chat was last used (`ChatsState.titleFor`, `ChatsState.whenLine`).
+  Reach it from the Chats tab (bottom bar or side rail) or the drawer.
+- **New chat button.** The Chats page button (and the existing top bar
+  `New`) keeps the current chat in the list first, then starts a fresh
+  one. Nothing is lost.
+- **Tap a row** to open that chat again with its messages in the same
+  bubbles as today. The reading from #17 stops on the switch.
+- **Delete one chat after a plain ask.** The trash button on a row opens
+  one plain ask that names the chat (`Delete Title? Only this chat is
+  deleted. Her diary and brain stay safe.`). Cancel or the back action
+  says no and deletes nothing. Yes removes only that chat from
+  `chat-ui-v1.json` (`ChatStore.deleteSession`); it never touches her
+  diary, her brain, `.neurons` or any model file.
+- **Honest lines:** `No past chats yet. Your chats will show up here.`,
+  `Chat deleted.`, and `The chat could not be deleted.` (never claims a
+  delete that did not happen). They are spoken polite live regions.
+- **Kept:** Material 3 and the Ember look, the #12 spoken labels and
+  48dp targets, the #10 offline banner, the #16 thinking card, the #17
+  speaker and the #18 copy button. Works offline on the phone only. No
+  new permission.
+- `android/app/src/org/openfiddles/qumi/ChatsState.java` holds the
+  pure-Java page state and `android/test/org/openfiddles/qumi/ChatsStateTest.java`
+  the desktop tests (save a chat, start a new chat, open an old chat,
+  delete a chat, delete refused, empty/failure lines, title and when,
+  labels and 48dp target). Each result prints `PROVEN` because it
+  really ran; none are seeded, mocked, blocked or untested.
+  `test-state.sh` and CI run it.
+- Phone-untested (TCL K33): the page on the real screen, tapping rows,
+  the delete ask and cancel, TalkBack reading of rows/lines/labels, and
+  large font scale. Proven: desktop `ChatsStateTest` and the other
+  state tests, the shared Java + Compose Kotlin compile, and the CI APK
+  build.
+
 ## Copy Qumi's reply with one tap (issue #18, v0.9.6, versionCode 22)
 
 - **Copy button next to the speaker on each of her replies.** A 48dp

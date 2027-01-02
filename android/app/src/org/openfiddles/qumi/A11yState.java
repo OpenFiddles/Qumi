@@ -95,6 +95,12 @@ public final class A11yState {
     // ---- copy a reply with one tap (issue #18) ----
     public static final String LABEL_COPY_REPLY = "Copy this reply";
 
+    // ---- past chats list (issue #19) ----
+    public static final String LABEL_NAV_CHATS = "Chats tab";
+    public static final String LABEL_CHATS = "Open the list of past chats";
+    public static final String LABEL_OPEN_CHAT = "Open this chat";
+    public static final String LABEL_DELETE_CHAT = "Delete this chat";
+
     private static final String[] ALL_LABELS = {
             LABEL_MENU, LABEL_NEW_CHAT, LABEL_MINI, LABEL_SETTINGS, LABEL_MIC,
             LABEL_UPLOAD, LABEL_SEND, LABEL_NAV_CHAT, LABEL_NAV_LIVE, LABEL_NAV_QBITS,
@@ -110,7 +116,8 @@ public final class A11yState {
             LABEL_DIARY_SEARCH, LABEL_DIARY_SEARCH_ACTION, LABEL_DIARY_REFRESH,
             LABEL_DIARY_MOOD_LOW, LABEL_DIARY_MOOD_MID, LABEL_DIARY_MOOD_HIGH,
             LABEL_CLEAR_DRAFT, LABEL_THINKING_OPEN, LABEL_THINKING_FOLD,
-            LABEL_SPEAK_REPLY, LABEL_STOP_SPEAK, LABEL_TTS_SETTINGS, LABEL_COPY_REPLY
+            LABEL_SPEAK_REPLY, LABEL_STOP_SPEAK, LABEL_TTS_SETTINGS, LABEL_COPY_REPLY,
+            LABEL_NAV_CHATS, LABEL_CHATS, LABEL_OPEN_CHAT, LABEL_DELETE_CHAT
     };
 
     /** Every spoken label this app sets on a control. */
@@ -145,6 +152,7 @@ public final class A11yState {
     public static String navLabel(String id) {
         if ("chat".equals(id)) return LABEL_NAV_CHAT;
         if ("live".equals(id)) return LABEL_NAV_LIVE;
+        if ("chats".equals(id)) return LABEL_NAV_CHATS;
         if ("qbits".equals(id)) return LABEL_NAV_QBITS;
         if ("settings".equals(id)) return LABEL_NAV_SETTINGS;
         return "Tab";

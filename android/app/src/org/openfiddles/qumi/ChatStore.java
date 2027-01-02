@@ -63,6 +63,23 @@ public final class ChatStore {
 
     public synchronized void select(String id) { currentId = id; save(); }
 
+    /** Delete only this chat from files/chat-ui-v1.json. Never touches her
+     *  diary, her brain folder, .neurons or any model file. Returns true
+     *  only when the chat was really removed and saved. */
+    public synchronized boolean deleteSession(String id) {
+        if (id == null || id.isEmpty()) return false;
+        Session found = null;
+        for (Session s : sessions) if (s.id.equals(id)) { found = s; break; }
+        if (found == null) return false;
+        sessions.remove(found);
+        if (id.equals(currentId)) {
+            currentId = sessions.isEmpty() ? "" : sessions.get(0).id;
+        }
+        save();
+        for (Session s : sessions) if (s.id.equals(id)) return false;
+        return true;
+    }
+
     public synchronized void append(String sessionId, String role, String text) {
         for (Session s : sessions) {
             if (!s.id.equals(sessionId)) continue;

@@ -273,6 +273,19 @@ fun QumiApp(activity: MainActivity) {
     var target by remember {
         mutableStateOf(resume?.target?.takeIf { it.isNotBlank() } ?: session.target)
     }
+    // Past chats page (issue #19). The real chats live in ChatStore /
+    // chat-ui-v1.json; ChatsState only holds the page state.
+    val chats = remember { ChatsState() }
+    var chatsTick by remember { mutableStateOf(0) }
+    fun refreshChats() {
+        chats.reload(store.sessions().map { s ->
+            ChatsState.Chat(s.id, s.title, s.target, s.updated,
+                s.messages.map { ChatsState.Message(it.role, it.text) })
+        }, session.id)
+        chatsTick++
+    }
+    LaunchedEffect(Unit) { refreshChats() }
+    LaunchedEffect(page) { if (page == "chats") refreshChats() }
     val resumeMsgs = resume?.messages?.takeIf { it.isNotEmpty() }?.map { Msg(it.role, it.text) }
     val messages = remember {
         mutableStateListOf<Msg>().apply {
@@ -486,6 +499,7 @@ fun QumiApp(activity: MainActivity) {
         session = s; target = s.target; store.select(s.id)
         messages.clear(); messages.addAll(s.messages.map { Msg(it.role, it.text) })
         page = "chat"; recentTick++
+        refreshChats()
     }
     fun newChat(who: String = target) = loadSession(store.newSession(who))
 
@@ -522,7 +536,7 @@ fun QumiApp(activity: MainActivity) {
                     QumiLogo(size = 140.dp)
                     Text("Qumi", style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold)
-                    Text("0.9.6", style = MaterialTheme.typography.bodyMedium)
+                    Text("0.9.7", style = MaterialTheme.typography.bodyMedium)
                 }
             }
             return@QumiTheme
@@ -543,6 +557,11 @@ fun QumiApp(activity: MainActivity) {
                         label = { Text("＋ New chat") }, selected = false,
                         onClick = { scope.launch { drawerState.close() }; newChat() },
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                    NavigationDrawerItem(
+                        label = { Text("🗂 Chats") }, selected = page == "chats",
+                        onClick = { scope.launch { drawerState.close() }; page = "chats" },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            .semantics { contentDescription = A11yState.LABEL_CHATS })
                     Text("Recent chats", fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 4.dp))
                     // recentTick read so the list refreshes after changes
@@ -610,10 +629,12 @@ fun QumiApp(activity: MainActivity) {
                 Row(Modifier.fillMaxSize()) {
                     if (wide) {
                         NavigationRail {
-                            listOf("chat" to "Chat", "live" to "Live", "diary" to "Diary",
-                                   "train" to "Train", "settings" to "Settings").forEach { (id, label) ->
+                            listOf("chat" to "Chat", "chats" to "Chats", "live" to "Live",
+                                   "diary" to "Diary", "train" to "Train",
+                                   "settings" to "Settings").forEach { (id, label) ->
                                 val icon = when (id) {
                                     "chat" -> "💬"
+                                    "chats" -> "🗂"
                                     "live" -> "💓"
                                     "diary" -> "📔"
                                     "train" -> "🌱"
@@ -677,11 +698,12 @@ fun QumiApp(activity: MainActivity) {
                         bottomBar = {
                             if (!wide) {
                                 NavigationBar {
-                                    listOf("chat" to "Chat", "live" to "Live",
-                                           "diary" to "Diary", "train" to "Train",
-                                           "settings" to "Settings").forEach { (id, label) ->
+                                    listOf("chat" to "Chat", "chats" to "Chats",
+                                           "live" to "Live", "diary" to "Diary",
+                                           "train" to "Train", "settings" to "Settings").forEach { (id, label) ->
                                         val icon = when (id) {
                                             "chat" -> "💬"
+                                            "chats" -> "🗂"
                                             "live" -> "💓"
                                             "diary" -> "📔"
                                             "train" -> "🌱"
@@ -714,6 +736,29 @@ fun QumiApp(activity: MainActivity) {
                                         .padding(horizontal = 16.dp, vertical = 4.dp)
                                         .semantics { liveRegion = LiveRegionMode.Polite })
                                 when (page) {
+                                    "chats" -> ChatsPage(
+                                        chatsState = chats,
+                                        currentId = session.id,
+                                        tick = chatsTick,
+                                        onNewChat = { newChat() },
+                                        onOpen = { id ->
+                                            val found = store.sessions().firstOrNull { it.id == id }
+                                            if (found != null) loadSession(found)
+                                        },
+                                        onAskDelete = { id ->
+                                            chats.askDelete(id); chatsTick++
+                                        },
+                                        onCancelDelete = {
+                                            chats.refuseDelete(); chatsTick++
+                                        },
+                                        onConfirmDelete = { id ->
+                                            val wasCurrent = id == session.id
+                                            val ok = store.deleteSession(id)
+                                            chats.confirmDelete(id, ok)
+                                            if (ok && wasCurrent) loadSession(store.current())
+                                            refreshChats()
+                                        },
+                                    )
                                     "live" -> LivePage(activity)
                                     "dreams" -> DreamsPage(activity)
                                     "diary" -> DiaryPage(activity)
@@ -846,6 +891,134 @@ private fun StarField(modifier: Modifier = Modifier) {
                 radius * (0.8f + 0.3f * tw),
                 Offset(x * size.width, y * size.height))
         }
+    }
+}
+
+@Composable
+private fun ChatsPage(
+    chatsState: ChatsState,
+    currentId: String,
+    tick: Int,
+    onNewChat: () -> Unit,
+    onOpen: (String) -> Unit,
+    onAskDelete: (String) -> Unit,
+    onCancelDelete: () -> Unit,
+    onConfirmDelete: (String) -> Unit,
+) {
+    // tick and currentId are read so the list re-reads after store changes.
+    val rows = remember(tick, currentId) { chatsState.rows() }
+    val line = remember(tick, rows.size) { chatsState.visibleLine() }
+    val asking = remember(tick) { chatsState.isAskingDelete() }
+    val ask = remember(tick) { chatsState.pendingDeleteQuestion() }
+    Column(
+        Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("Chats", style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold)
+            Button(
+                onClick = onNewChat,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics { contentDescription = A11yState.LABEL_NEW_CHAT },
+            ) { Text("New chat") }
+        }
+        // Honest lines: no past chats yet, chat deleted, chat could not be deleted.
+        if (line.isNotEmpty()) {
+            Text(
+                line,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+        if (rows.isNotEmpty()) {
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(rows, key = { it.id }) { c ->
+                    val whenText = ChatsState.whenLine(c.updatedMs,
+                        System.currentTimeMillis())
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .heightIn(min = ChatsState.MIN_ROW_TOUCH_DP.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Card(
+                            onClick = { onOpen(c.id) },
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = ChatsState.MIN_ROW_TOUCH_DP.dp)
+                                .semantics {
+                                    contentDescription = ChatsState.labelOpen() +
+                                        ": " + c.title + ", " + whenText
+                                },
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                Text(
+                                    c.title,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (c.id == currentId)
+                                        FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    whenText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                        .copy(alpha = 0.7f),
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { onAskDelete(c.id) },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics {
+                                    contentDescription = ChatsState.labelDelete()
+                                },
+                        ) {
+                            Text("🗑", modifier = Modifier.clearAndSetSemantics { })
+                        }
+                    }
+                }
+            }
+        } else {
+            Box(Modifier.weight(1f).fillMaxWidth())
+        }
+    }
+    // One plain ask that names the chat before anything is deleted.
+    if (asking && ask.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = onCancelDelete,
+            title = { Text("Delete this chat?") },
+            text = { Text(ask) },
+            confirmButton = {
+                TextButton(
+                    onClick = { onConfirmDelete(chatsState.pendingDeleteId()) },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = onCancelDelete,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Cancel") }
+            },
+        )
     }
 }
 
