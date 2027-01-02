@@ -3,6 +3,38 @@
 Qumi as a real Android app for Alyshia's TCL. She lives on the phone:
 no cloud, no account.
 
+## Copy Qumi's reply with one tap (issue #18, v0.9.6, versionCode 22)
+
+- **Copy button next to the speaker on each of her replies.** A 48dp
+  icon button sits next to the speaker button from issue #17 on every
+  reply from Qumi (not on your own bubbles). Its plain spoken label is
+  `Copy this reply` (added to `A11yState`). A reply with no text shows
+  no copy button.
+- **Whole reply text, word for word:** one tap puts `m.text` on the
+  phone clipboard with `ClipData.newPlainText` (`ReplyClipboard.kt`).
+  Nothing is stripped and nothing is added. Only her reply text is
+  copied, never the thinking card from #16.
+- **One short plain line:** after the tap, `Reply copied to the
+  clipboard.` shows in a polite live region for TalkBack and hides by
+  itself after 3 seconds (`CopyState.HIDE_AFTER_MS`).
+- **Clipboard refused:** `The copy did not work. The clipboard refused
+  the reply.` shows plainly. Qumi never claims a copy that did not
+  happen.
+- **Offline, no permission:** the clipboard is on the phone, so copy
+  works offline and needs no new permission.
+- **Kept:** Material 3 and the Ember look, the #12 accessibility work,
+  the #10 offline banner, the #16 thinking card and the #17 speaker.
+- `android/app/src/org/openfiddles/qumi/CopyState.java` holds the
+  pure-Java state and `android/test/org/openfiddles/qumi/CopyStateTest.java`
+  the desktop test (copy taken, clipboard refused, reply with no text,
+  copied line hiding again, failed line hiding, word-for-word text,
+  spoken label, 48dp target). `test-state.sh` and CI run it.
+- Phone-untested (TCL K33): real tap on the copy button, pasting into
+  another app, the copied line hiding on screen, TalkBack reading of
+  the line and the button label, and a real clipboard refusal. Proven:
+  desktop `CopyStateTest` and the other state tests, the shared Java +
+  Compose Kotlin compile, and the CI APK build.
+
 ## Read Qumi's reply out loud (issue #17, v0.9.5, versionCode 21)
 
 - **Speaker button next to each of her replies.** A 48dp icon button

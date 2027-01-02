@@ -299,6 +299,16 @@ fun QumiApp(activity: MainActivity) {
     }
     // Leaving the chat stops the reading.
     LaunchedEffect(page) { if (page != "chat") speaker.stopAll() }
+    // Copy a reply with one tap (issue #18). The plain copied line
+    // hides by itself after a few seconds.
+    val copyState = remember { CopyState() }
+    var copyLine by remember { mutableStateOf("") }
+    var copyTick by remember { mutableStateOf(0) }
+    LaunchedEffect(copyTick) {
+        if (copyLine.isEmpty()) return@LaunchedEffect
+        delay(CopyState.HIDE_AFTER_MS)
+        copyLine = copyState.line(android.os.SystemClock.uptimeMillis())
+    }
 
     // Shared text from another app (issue #13): it only lands in the
     // message box and opens Chat. Qumi never sends it by herself and
@@ -512,7 +522,7 @@ fun QumiApp(activity: MainActivity) {
                     QumiLogo(size = 140.dp)
                     Text("Qumi", style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold)
-                    Text("0.9.5", style = MaterialTheme.typography.bodyMedium)
+                    Text("0.9.6", style = MaterialTheme.typography.bodyMedium)
                 }
             }
             return@QumiTheme
@@ -745,6 +755,19 @@ fun QumiApp(activity: MainActivity) {
                                                 status = "Could not open the phone's text to speech settings."
                                             }
                                         },
+                                        copyLine = copyLine,
+                                        onCopy = { id, text ->
+                                            if (copyState.tap(id, text) == CopyState.Action.COPY) {
+                                                val now = android.os.SystemClock.uptimeMillis()
+                                                if (ReplyClipboard.copy(context, text)) {
+                                                    copyState.copied(now)
+                                                } else {
+                                                    copyState.refused(now)
+                                                }
+                                                copyLine = copyState.line(now)
+                                                copyTick++
+                                            }
+                                        },
                                         onSend = {
                                             val text = input.trim()
                                             if (text.isNotEmpty()) {
@@ -844,6 +867,8 @@ private fun ChatPage(
     noVoice: Boolean,
     onSpeak: (String, String) -> Unit,
     onOpenTtsSettings: () -> Unit,
+    copyLine: String,
+    onCopy: (String, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxSize().imePadding()) {
@@ -887,7 +912,9 @@ private fun ChatPage(
                 ) {
                     val mid = "msg-$i"
                     ReplyItem(m, id = mid, speaking = speakingId == mid,
-                        onSpeak = { onSpeak(mid, m.text) })
+                        onSpeak = { onSpeak(mid, m.text) },
+                        copyable = m.text.isNotBlank(),
+                        onCopy = { onCopy(mid, m.text) })
                 }
             }
             if (streaming != null) item { Bubble(target, streaming) }
@@ -914,6 +941,19 @@ private fun ChatPage(
                         .semantics { contentDescription = A11yState.LABEL_TTS_SETTINGS },
                 ) { Text(SpeakState.SETTINGS_LINK_TEXT) }
             }
+        }
+        // One short plain line after a copy tap (issue #18): says the
+        // reply is copied, or plainly that the copy did not work. It is
+        // a live region and hides by itself after a few seconds.
+        if (copyLine.isNotEmpty()) {
+            Text(
+                copyLine,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 2.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
         // Plain honest lines after a restore (issue #15): restored,
         // nothing to restore, older text dropped, server waiting.
@@ -976,7 +1016,14 @@ private fun ChatPage(
 }
 
 @Composable
-private fun ReplyItem(m: Msg, id: String, speaking: Boolean, onSpeak: () -> Unit) {
+private fun ReplyItem(
+    m: Msg,
+    id: String,
+    speaking: Boolean,
+    onSpeak: () -> Unit,
+    copyable: Boolean,
+    onCopy: () -> Unit,
+) {
     val mine = m.role == "you"
     val hasThink = !mine && ThinkingState.hasThinking(m.think)
     Column(
@@ -1009,6 +1056,24 @@ private fun ReplyItem(m: Msg, id: String, speaking: Boolean, onSpeak: () -> Unit
                         if (speaking) "\u23F9" else "\uD83D\uDD0A",
                         modifier = Modifier.clearAndSetSemantics { },
                     )
+                }
+                // Copy next to the speaker (issue #18): 48dp target,
+                // plain spoken label, copies only her reply text. A
+                // reply with no text shows no copy button.
+                if (copyable) {
+                    IconButton(
+                        onClick = onCopy,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .semantics {
+                                contentDescription = A11yState.LABEL_COPY_REPLY
+                            },
+                    ) {
+                        Text(
+                            "\uD83D\uDCCB",
+                            modifier = Modifier.clearAndSetSemantics { },
+                        )
+                    }
                 }
             }
         }
